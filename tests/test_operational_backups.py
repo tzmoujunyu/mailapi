@@ -144,6 +144,28 @@ class OperationalBackupTests(unittest.TestCase):
             self.assertEqual(restored.execute('SELECT value FROM entries').fetchone()[0], 'committed in WAL')
         self.assertFalse(list(destination.rglob('*-wal')))
 
+    def test_backup_preserves_live_wal_locks_across_another_process(self):
+        source = self.data / 'test_features.sqlite3'
+        db = sqlite3.connect(source)
+        self.addCleanup(db.close)
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute("UPDATE entries SET value='before backup'")
+        db.commit()
+        self.manager.create(self.now)
+        subprocess.run([sys.executable, '-c', """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("UPDATE entries SET value='after backup'")
+db.commit()
+db.close()
+""", str(source)], check=True, capture_output=True, timeout=15)
+        self.assertTrue(Path(str(source) + '-wal').exists())
+        self.assertTrue(Path(str(source) + '-shm').exists())
+        self.assertEqual(db.execute('SELECT value FROM entries').fetchone()[0], 'after backup')
+        db.execute("INSERT INTO entries(value) VALUES ('still writable')")
+        db.commit()
+        self.assertEqual(db.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
+
     def test_atomic_database_replacement_retries_snapshot(self):
         replacement = self.root / 'replacement.db'
         with sqlite3.connect(replacement) as db:

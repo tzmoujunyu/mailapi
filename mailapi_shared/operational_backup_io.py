@@ -7,6 +7,8 @@ from pathlib import Path, PurePosixPath
 import shutil
 import sqlite3
 import stat
+import subprocess
+import sys
 import tarfile
 import time
 
@@ -55,11 +57,25 @@ def inventory(sources):
             if name in files:
                 raise ValueError('Duplicate archive mapping')
             files[name] = path
-    databases = []
-    for name, path in files.items():
-        with path.open('rb') as stream:
-            if stream.read(16) == b'SQLite format 3\0':
+    # Closing even a header-only read in this process drops its live SQLite
+    # POSIX locks. Inspect headers in a separate process with no DB connections.
+    probe = subprocess.run([sys.executable, '-c', """
+import json, sys
+databases = []
+try:
+    for name, path in json.load(sys.stdin).items():
+        with open(path, 'rb') as stream:
+            if stream.read(16) == b'SQLite format 3\\0':
                 databases.append(name)
+except FileNotFoundError:
+    sys.exit(2)
+print(json.dumps(databases))
+"""], input=json.dumps({name: str(path) for name, path in files.items()}),
+        text=True, capture_output=True, timeout=60)
+    if probe.returncode == 2:
+        raise FileNotFoundError('A snapshot source vanished during inspection')
+    probe.check_returncode()
+    databases = json.loads(probe.stdout)
     companions = {name + suffix for name in databases for suffix in ('-wal', '-shm', '-journal')}
     return {name: path for name, path in files.items() if name not in companions}, sorted(databases)
 
