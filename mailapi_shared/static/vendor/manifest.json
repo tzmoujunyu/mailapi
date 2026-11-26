@@ -43,5 +43,16 @@
       "source/lib/task-matrix-display.ts": "1c764f18169474b4c516d4dcee4b10e2cc80d5c8ec18d9d1c2ad4083f15c9795",
       "source/types.ts": "2a5a4ffd7a9fdb5cae3ea1dfb35de284c9d5c7b73d7ce7bdafe2c456f89e459a"
     }
+  },
+  {
+    "package": "d3-sankey",
+    "version": "0.12.3",
+    "license": "BSD-3-Clause",
+    "source": "frontend/api-sankey.js",
+    "sha256": {
+      "sankey.js": "b087918863b0f1f6e3ab26feed35627e23f1ac5d955b75bd0d2e6fda35d2cf7b",
+      "dependencies.json": "3d5cba3a2216fb15eff487cb7e7de2d5129f9c43acfb1bd8f021b41ad1083acf",
+      "LICENSES.txt": "cd70976a3e8a1d2fdf327bb21c1b0257ff9bb5e157b93c4769f735d6448aff8b"
+    }
   }
 ]

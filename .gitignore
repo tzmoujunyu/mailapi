@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 .venv/
 runtime/
+runtime-test/
 .env
 .env.test
 credentials.json

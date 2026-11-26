@@ -18,6 +18,7 @@ const apiController = (() => {
     if ((name === 'settings' || name === 'audit') && !isAdmin) return;
     activeTab = name;
     apiRecordsController.activate(name);
+    window.ApiFlowView?.activate(name);
     document.querySelectorAll('[data-api-tab]').forEach(node => node.setAttribute('aria-pressed',String(node.dataset.apiTab === name)));
     document.querySelectorAll('[data-api-panel]').forEach(node => { node.hidden = node.dataset.apiPanel !== name; });
   }
@@ -91,6 +92,7 @@ const apiController = (() => {
     const failure = results.find(result => result.status === 'rejected');
     if (failure) message('api-key-status',failure.reason.message);
     await apiRecordsController.refresh();
+    await window.ApiFlowView?.refresh();
   }
   async function loadChannels() {
     if (!adminGatewayReady) { $('api-channels').textContent = t('请先配置并启用网关连接。'); return; }
@@ -389,5 +391,5 @@ const apiController = (() => {
   window.addEventListener('hashchange',() => { if (location.hash !== '#view-api2api') { document.querySelectorAll('#view-api2api dialog[open]').forEach(node => node.close()); clearSecrets(); } });
   window.addEventListener('pagehide',()=>{if($('api-limits-dialog').open)$('api-limits-dialog').close();clearSecrets();});
   document.addEventListener('site:language',() => { renderKeys(); renderUsage(); renderEngine(); if($('api-limits-dialog').open)renderKeyCalendar();if(isAdmin)renderAdminUsage(); });
-  return {start(admin) { isAdmin = admin; apiRecordsController.start(admin); $('api-admin-tab').hidden = !admin; tab(activeTab); },load,loadAdmin};
+  return {start(admin) { isAdmin = admin; apiRecordsController.start(admin); window.ApiFlowView?.start(); $('api-admin-tab').hidden = !admin; tab(activeTab); },load,loadAdmin};
 })();

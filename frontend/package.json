@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build": "node build-tiptap.mjs",
+    "build:sankey": "node build-api-sankey.mjs",
     "test": "node --test test/*.test.cjs"
   },
   "dependencies": {
@@ -10,7 +11,8 @@
     "@tiptap/pm": "3.33.1",
     "@tiptap/starter-kit": "3.33.1",
     "@tiptap/extension-list": "3.33.1",
-    "@tiptap/extension-file-handler": "3.33.1"
+    "@tiptap/extension-file-handler": "3.33.1",
+    "d3-sankey": "0.12.3"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

@@ -410,6 +410,11 @@ class TestFeatureStore:
         with self._lock, closing(self._connect()) as db, db:
             db.execute('UPDATE newapi_users SET remote_id=?, initialized=1 WHERE origin=? AND user_id=?', (remote_id,origin,user_id))
 
+    def gateway_identities(self, origin):
+        with closing(self._connect()) as db:
+            return [dict(row) for row in db.execute('''SELECT user_id,username,remote_id,initialized
+                FROM newapi_users WHERE origin=? AND initialized=1''', (origin,))]
+
     def register_gateway_key(self, user_id, name, item_id, remote_id, origin, raw, caller_ips=''):
         now = _now()
         with self._lock, closing(self._connect()) as db, db:
@@ -1372,6 +1377,14 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         if store.api2api_config_public().get('engine') != 'newapi':
             return {'engine':'newapi','linked':False,'models':[]}
         return await gateway.info(user['id'])
+
+    @router.get('/api/api2api/flow')
+    async def api_usage_flow(request: Request, period: str='7d'):
+        current_user(request)
+        if set(request.query_params) - {'period'} or period not in {'24h', '7d', '30d'}:
+            raise HTTPException(400, '流向统计时段无效')
+        return JSONResponse(await gateway.flow(period, request.app.state.site_accounts.get_user),
+                            headers={'Cache-Control':'no-store, private'})
 
     @router.get("/api/admin/api2api/config")
     def admin_api_config(request: Request):

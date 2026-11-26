@@ -39,10 +39,12 @@ class NewAPIGateway:
         )
         self.sessions = {}
         self.locks = {}
+        self.flow_cache = {}
 
     async def close(self):
         await self.client.aclose()
         self.sessions.clear()
+        self.flow_cache.clear()
 
     def config(self):
         config = self.store.api2api_config()
@@ -414,6 +416,40 @@ class NewAPIGateway:
         data = await self.request(self.management(config),'GET','/api/channel/',params={'p':1,'size':100})
         return [{key:row.get(key) for key in ('id','name','base_url','models','status','response_time')}
                 for row in data['items']]
+
+    async def flow(self, period, user_for_id):
+        from .api_flow import build_flow, PERIOD_HOURS
+        config = self.config()
+        manager = self.management(config)
+        source = (manager['origin'], manager['username'], hashlib.sha256(manager['password'].encode()).digest())
+        async with self.locks.setdefault(('flow', period), asyncio.Lock()):
+            cached = self.flow_cache.get(period)
+            if cached and cached['source'] == source and cached['expires'] > time.monotonic():
+                return cached['data']
+            end = int(time.time())
+            start = (end // 3600 - PERIOD_HOURS[period] + 1) * 3600
+            account, rows = await asyncio.gather(self.request(manager, 'GET', '/api/user/self'),
+                self.request(manager, 'GET', '/api/data/flow', params={'start_timestamp':start, 'end_timestamp':end}))
+            if not isinstance(account, dict) or type(account.get('role')) is not int or account['role'] < 100:
+                raise NewAPIError('网关管理账户缺少完整流向统计权限', 503)
+            channels = []
+            for page in range(1, 101):
+                data = await self.request(manager, 'GET', '/api/channel/', params={'p':page, 'page_size':100})
+                if not isinstance(data, dict) or not isinstance(data.get('items'), list) or type(data.get('total')) is not int:
+                    raise NewAPIError('网关渠道统计格式无效')
+                channels.extend(data['items'])
+                if len(channels) >= data['total']:
+                    break
+                if not data['items']:
+                    raise NewAPIError('网关渠道列表不完整，请重试')
+            else:
+                raise NewAPIError('网关渠道过多，暂时无法构建流向')
+            identities = self.store.gateway_identities(manager['origin'])
+            result = build_flow(rows, channels, self.store.list_api_keys(), identities, user_for_id, manager['origin'])
+            result.update(period=period, start_timestamp=start, end_timestamp=end,
+                          generated_at=end, granularity='hour')
+            self.flow_cache[period] = {'source':source, 'expires':time.monotonic()+45, 'data':result}
+            return result
 
     async def add_channel(self, payload):
         config = self.config()
