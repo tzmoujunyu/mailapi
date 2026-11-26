@@ -2709,7 +2709,7 @@ async def access_guard(request: FastAPIRequest, call_next):
             origin is not None and not same_origin(origin, request.url.scheme, request.headers.get("host", ""))
         ):
             return JSONResponse({"detail": "不允许跨站请求"}, status_code=403)
-    workspace_api2api = WORKSPACE_ENABLED and path.startswith("/api2api/v1/")
+    workspace_api2api = WORKSPACE_ENABLED and path.startswith(("/v1/", "/api2api/v1/"))
     workspace_ui_asset = WORKSPACE_ENABLED and path in {
         "/static/test-i18n-en.js", "/static/test-i18n.js", "/static/test-ui.js", "/static/test-ui.css",
         "/static/test-header.js", "/static/test-header.css", "/static/test-notifications.js", "/static/test-navigation.svg",

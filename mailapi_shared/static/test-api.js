@@ -11,7 +11,7 @@ const apiController = (() => {
   const send = (url, method, payload) => api(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const num = value => Number(value || 0).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'zh-CN');
   const date = value => value ? new Date(value).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
-  const baseUrl = `${location.origin}/api2api/v1`;
+  const baseUrl = `${location.origin}/v1`;
   let isAdmin = false, activeTab = 'overview', keys = [], usage = {items:[]}, engine = {}, quotaUser = null, revokeKey = null, keyDialogVersion = 0, adminUsage = [], adminGatewayReady = false, limitsKey = null, limitsVersion = 0, limitsSnapshot = '', editorMode = null, menuTrigger = null, calendarMonth = new Date();
   function message(id, value, success = false) { $(id).textContent = t(value); $(id).classList.toggle('success',success); }
   function tab(name) {
@@ -264,7 +264,7 @@ const apiController = (() => {
         const data=await send(`/api/api2api/keys/${encodeURIComponent(button.dataset.copyKey)}/reveal`,'POST',{});
         if(version!==keyDialogVersion || !$('view-api2api').isConnected || location.hash!=='#view-api2api')return;
         const connection=button.dataset.copyKind==='connection';
-        const value=connection?JSON.stringify({_type:'newapi_channel_conn',key:data.api_key,url:`${location.origin}/api2api`}):data.api_key;
+        const value=connection?JSON.stringify({_type:'newapi_channel_conn',key:data.api_key,url:location.origin}):data.api_key;
         try{await navigator.clipboard.writeText(value);message('api-key-status',connection?'连接信息已复制':'密钥已复制',true);
           if(button.classList.contains('api-key-inline-copy')){const use=button.querySelector('use');use.setAttribute('href','/static/test-api-icons.svg#check');button.classList.add('is-copied');setTimeout(()=>{if(button.isConnected){use.setAttribute('href','/static/test-api-icons.svg#copy');button.classList.remove('is-copied');}},1600);}
         }

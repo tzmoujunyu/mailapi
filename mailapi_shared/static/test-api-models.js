@@ -195,7 +195,7 @@ const apiModelCatalog = (() => {
   }
   function example(){
     if(!selected)return;
-    const endpoint=(selected.endpoints || []).find(value=>value.id===$('api-model-example-endpoint').value),host=location.origin+'/api2api';
+    const endpoint=(selected.endpoints || []).find(value=>value.id===$('api-model-example-endpoint').value),host=location.origin;
     const path=endpoint?.path,payload=path==='/v1/chat/completions'?{model:selected.id,messages:[{role:'user',content:'Hello'}]}:path==='/v1/responses'?{model:selected.id,input:'Hello'}:path==='/v1/embeddings'?{model:selected.id,input:'Hello'}:null;
     $('api-model-copy-code').disabled=!payload;
     if(!payload){$('api-model-example').textContent=endpoint?`${endpoint.method} ${host}${path}\n\n${t('请按此端点协议准备请求体，并使用 Authorization: Bearer API_KEY。')}`:t('端点信息暂未提供');return;}
@@ -206,7 +206,7 @@ const apiModelCatalog = (() => {
     const endpoint=$('api-model-example-endpoint').value;
     $('api-model-example-endpoint').innerHTML=(selected.endpoints || []).map(value=>`<option value="${esc(value.id)}" data-i18n-skip>${esc(endpointLabel(value))}</option>`).join('');
     if((selected.endpoints || []).some(value=>value.id===endpoint))$('api-model-example-endpoint').value=endpoint;
-    $('api-model-endpoint-list').innerHTML=`<h4>${esc(t('可用端点'))}</h4>`+(selected.endpoints || []).map(value=>`<div class="api-model-endpoint"><b data-i18n-skip>${esc(value.method)}</b><code data-i18n-skip>${esc(location.origin+'/api2api'+value.path)}</code></div>`).join('');
+    $('api-model-endpoint-list').innerHTML=`<h4>${esc(t('可用端点'))}</h4>`+(selected.endpoints || []).map(value=>`<div class="api-model-endpoint"><b data-i18n-skip>${esc(value.method)}</b><code data-i18n-skip>${esc(location.origin+value.path)}</code></div>`).join('');
     example();
   }
   function selectDetailTab(value){

@@ -106,8 +106,11 @@ class WorkspaceProductionTests(unittest.TestCase):
                     assert client.get('/api/finance/announcements').json()['items'][0]['title']=='Staged'
                     assert client.get('/api/admin/api2api/config').status_code==403
                     client.cookies.clear()
-                    response=client.post('/api2api/v1/chat/completions',json={'model':'fixture','messages':[]})
-                    assert response.status_code==401 and response.json()['error']['type']=='authentication_error'
+                    for prefix in ('/v1','/api2api/v1'):
+                        response=client.post(prefix+'/chat/completions',json={'model':'fixture','messages':[]})
+                        assert response.status_code==401 and response.json()['error']['type']=='authentication_error',prefix
+                        assert 'location' not in response.headers
+                    assert client.get('/v1-private').status_code==303
                     assert client.get('/api/finance/announcements').status_code==401
                     assert client.get('/static/test-header.js').status_code==200
             assert Path(main.DATA_DIR).is_dir()

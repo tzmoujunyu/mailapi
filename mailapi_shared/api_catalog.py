@@ -84,7 +84,7 @@ def catalog(names, groups, pricing, status, performance, allowlist):
             if not isinstance(endpoint,dict):
                 continue
             path, method = endpoint.get('path'), endpoint.get('method')
-            # The website exposes /api2api/v1, not the engine's other roots.
+            # The website exposes /v1, not the engine's other roots.
             if isinstance(path,str) and path.startswith('/v1/') and len(path)<=200 and re.fullmatch(r'[A-Za-z0-9_./:{}-]+',path) and '..' not in path.split('/') and method in {'GET','POST','PUT','PATCH','DELETE'}:
                 supported.append({'id':key,'path':path,'method':method})
         kind = 'token' if raw.get('quota_type')==0 else 'request' if raw.get('quota_type')==1 else 'unknown'

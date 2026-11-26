@@ -28,6 +28,18 @@ function setup(t,handler) {
   return {w,el,calls,submit};
 }
 
+test('displayed Base URL, its copy button and copied request example use the public v1 route',async t=>{
+  let copied='';
+  const {w,el}=setup(t);
+  Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async value=>{copied=value;}}});
+  assert.equal(el('api2api-base-url').textContent,'http://localhost/v1');
+  el('copy-base-url').click();await tick();assert.equal(copied,'http://localhost/v1');
+  el('api-show-example').click();
+  assert.match(el('api-example').textContent,/http:\/\/localhost\/v1\/chat\/completions/);
+  assert.ok(!el('api-example').textContent.includes('/api2api/'));
+  el('api-copy-example').click();await tick();assert.equal(copied,el('api-example').textContent);
+});
+
 test('native key is shown once and cleared when its dialog closes; user never requests admin data',async t => {
   const key = 'sk-fixture-only-never-persist';
   const {w,el,calls,submit} = setup(t,(url,options) => options.method==='POST' ? {item:{id:'new-key',api_key:key}} : null);
@@ -243,7 +255,7 @@ test('inline copy and connection copy resolve the same owned key without retaini
   assert.equal(copied,secret);
   assert.ok(inline.classList.contains('is-copied'));
   el('api-key-list').querySelector('[data-more-key]').click();el('api-menu-connection').click();await tick();
-  assert.deepEqual(JSON.parse(copied),{_type:'newapi_channel_conn',key:secret,url:'http://localhost/api2api'});
+  assert.deepEqual(JSON.parse(copied),{_type:'newapi_channel_conn',key:secret,url:'http://localhost'});
   assert.equal(el('api-key-menu').open,false);
   assert.equal(el('api-key-status').textContent,'连接信息已复制');
   assert.equal(calls.filter(([url])=>url.endsWith('/reveal')).length,2);
@@ -256,6 +268,7 @@ test('connection copy fallback names the copied content correctly and clears it 
   el('api-key-list').querySelector('[data-more-key]').click();el('api-menu-connection').click();await tick();
   assert.equal(el('api-limits-title').textContent,'复制连接信息');assert.equal(el('api-copy-key').textContent,'复制连接信息');
   assert.equal(JSON.parse(el('new-api-key').textContent)._type,'newapi_channel_conn');
+  assert.equal(JSON.parse(el('new-api-key').textContent).url,'http://localhost');
   el('api-limits-dialog').close();assert.equal(el('new-api-key').textContent,'');assert.equal(el('api-copy-key').textContent,'复制密钥');
 });
 
