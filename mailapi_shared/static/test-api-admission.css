@@ -1,0 +1,34 @@
+#view-api2api .api-admission-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:12px 0; }
+#view-api2api .api-admission-metrics > div { padding:12px 14px; border:1px solid var(--api-line); border-radius:12px; }
+#view-api2api .api-admission-metrics span { display:block; font-size:12px; color:var(--api-muted); }
+#view-api2api .api-admission-metrics strong { display:block; margin-top:5px; font-size:21px; font-weight:600; }
+#view-api2api #api-admission-summary { margin-bottom:12px; }
+#view-api2api .api-admission-table { min-width:440px; }
+#view-api2api .api-admission-dialog { width:960px; max-width:calc(100vw - 28px); padding:0; overflow:hidden; }
+#view-api2api .api-admission-dialog[open] { display:flex; flex-direction:column; }
+#view-api2api .api-admission-dialog .api-dialog-heading { flex:none; margin:0; padding:18px 22px; border-bottom:1px solid var(--api-line); }
+#view-api2api #api-admission-form { display:flex; flex:1; flex-direction:column; gap:0; min-height:0; overflow:hidden; }
+#view-api2api .api-admission-body { flex:1; min-height:0; padding:18px 22px; overflow:auto; max-height:calc(100dvh - 250px); }
+#view-api2api .api-admission-body fieldset { border:1px solid var(--api-line); border-radius:12px; padding:16px; margin:18px 0 0; min-width:0; }
+#view-api2api .api-admission-body legend { padding:0 6px; font-size:14px; font-weight:600; }
+#view-api2api .api-admission-fields { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+#view-api2api .api-admission-fields label { display:flex; flex-direction:column; gap:6px; font-size:12px; }
+#view-api2api .api-admission-body .api-hint { margin:10px 0; }
+#view-api2api label.api-admission-check { display:flex; align-items:center; gap:8px; font-weight:400; }
+#view-api2api .api-admission-check input[type="checkbox"] { appearance:auto; width:16px; height:16px; min-height:16px; flex:none; margin:0; padding:0; accent-color:var(--api-accent); }
+#view-api2api .api-admission-pool { padding:14px; margin:12px 0; background:var(--api-soft); border-radius:12px; }
+#view-api2api .api-admission-pool-heading { display:flex; gap:10px; align-items:flex-end; margin-bottom:10px; }
+#view-api2api .api-admission-pool-heading label { display:flex; flex-direction:column; gap:6px; font-size:12px; flex:1; min-width:0; }
+#view-api2api .api-admission-pool-heading label:nth-child(2) { flex:0 0 110px; }
+#view-api2api .api-admission-channel-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); max-height:160px; overflow:auto; gap:8px 14px; }
+#view-api2api .api-admission-channel-list label { font-size:12px; min-width:0; }
+#view-api2api .api-admission-channel-list span { overflow-wrap:anywhere; }
+#view-api2api .api-admission-footer { display:flex; flex:none; justify-content:flex-end; gap:8px; padding:14px 22px; border-top:1px solid var(--api-line); background:var(--api-panel); }
+#view-api2api #api-admission-user-rows input { width:140px; }
+#view-api2api #api-admission-form .api-admission-table { min-width:280px; }
+@media(max-width:700px) {
+  #view-api2api .api-admission-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #view-api2api .api-admission-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #view-api2api .api-admission-channel-list { grid-template-columns:1fr; }
+  #view-api2api .api-admission-dialog .api-dialog-heading,#view-api2api .api-admission-body { padding:14px; }
+}

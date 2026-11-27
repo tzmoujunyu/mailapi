@@ -413,9 +413,47 @@ class NewAPIGateway:
 
     async def channels(self):
         config = self.config()
-        data = await self.request(self.management(config),'GET','/api/channel/',params={'p':1,'size':100})
+        rows = []
+        for page in range(1,101):
+            data = await self.request(self.management(config),'GET','/api/channel/',params={'p':page,'page_size':100})
+            if not isinstance(data,dict) or not isinstance(data.get('items'),list) or type(data.get('total')) is not int or data['total']<0:
+                raise NewAPIError('网关渠道列表格式无效')
+            rows.extend(data['items'])
+            if len(rows)>=data['total']:
+                break
+            if not data['items']:
+                raise NewAPIError('网关渠道列表不完整，请重试')
+        else:
+            raise NewAPIError('网关渠道过多，请在网关中管理')
         return [{key:row.get(key) for key in ('id','name','base_url','models','status','response_time')}
-                for row in data['items']]
+                for row in rows]
+
+    async def admission(self, payload=None):
+        manager = self.management(self.config())
+        for attempt in range(2):
+            session = await self.session(manager, renew=attempt>0)
+            try:
+                response = await self.client.request('GET' if payload is None else 'PUT',
+                    manager['origin']+'/api/option/milvlg_admission',
+                    headers={'Authorization':'Bearer '+session['token'], 'Cookie':''}, json=payload)
+                if response.status_code == 401 and attempt == 0:
+                    continue
+                if response.status_code == 404:
+                    raise NewAPIError('当前网关尚未安装并发管理扩展',503)
+                if response.status_code != 200:
+                    messages = {400:'并发设置无效，请检查数值及渠道归属',
+                                409:'配置已变化，或待移动渠道仍有请求，请刷新后重试'}
+                    raise NewAPIError(messages.get(response.status_code,'无法读取或保存网关并发设置'),
+                                      response.status_code if response.status_code in messages else 503)
+                document = response.json()
+                data = document.get('data')
+                if document.get('success') is not True or not isinstance(data,dict) or type(data.get('revision')) is not int or not isinstance(data.get('config'),dict):
+                    raise NewAPIError('网关并发设置格式无效')
+                return data
+            except (httpx.HTTPError, ValueError, TypeError) as error:
+                if isinstance(error,NewAPIError):
+                    raise
+                raise NewAPIError('并发管理暂不可用，请稍后重试') from None
 
     async def flow(self, period, user_for_id):
         from .api_flow import build_flow, PERIOD_HOURS

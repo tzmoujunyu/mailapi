@@ -141,7 +141,7 @@ class EngineFixture:
             return self.response([])
         if path == '/api/channel/':
             assert owner == 1
-            return self.response({'items':[{'id':1,'name':'Fixture','key':'never-return-this-secret','models':'gpt-4o-mini'}]})
+            return self.response({'items':[{'id':1,'name':'Fixture','key':'never-return-this-secret','models':'gpt-4o-mini'}],'total':1})
         raise AssertionError((request.method, path))
 
 

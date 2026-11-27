@@ -34,6 +34,7 @@ import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
+from starlette.requests import ClientDisconnect
 
 from .credential_crypto import CredentialCryptoError, CredentialKeyring
 from .site_accounts import ADMIN_ROLES
@@ -960,6 +961,32 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     async def record_api_usage(**values):
         await anyio.to_thread.run_sync(partial(store.record_usage, **values))
+
+    async def relay_while_connected(request, operation):
+        work = asyncio.ensure_future(operation)
+        async def disconnected():
+            # The body is already consumed. Wait for the actual ASGI disconnect
+            # event; nonblocking is_disconnected polling misses it through middleware.
+            while True:
+                if (await request.receive())['type']=='http.disconnect':
+                    return
+        monitor = asyncio.create_task(disconnected())
+        transferred = False
+        try:
+            done, _ = await asyncio.wait((work,monitor),return_when=asyncio.FIRST_COMPLETED)
+            if monitor in done and work not in done:
+                raise ClientDisconnect()
+            result = await work
+            transferred = True
+            return result
+        finally:
+            monitor.cancel()
+            if not work.done():
+                work.cancel()
+            with anyio.CancelScope(shield=True):
+                results = await asyncio.gather(work,monitor,return_exceptions=True)
+                if not transferred and isinstance(results[0],httpx.Response):
+                    await results[0].aclose()
     invoice_limiter = anyio.CapacityLimiter(1)
     invoice_recognitions = OrderedDict()
     preview_limiter = anyio.CapacityLimiter(1)
@@ -987,6 +1014,9 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         if not isinstance(payload,dict):
             raise HTTPException(400,'请求必须是 JSON 对象')
         return payload
+
+    from .api_admission import install_api_admission
+    install_api_admission(app, store, gateway, require_admin)
 
     def user_snapshot(request: Request):
         user = current_user(request)
@@ -1519,7 +1549,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         started = time.perf_counter()
         try:
             upstream_request = client_holder["client"].build_request(request.method, target, params=list(request.query_params.multi_items()), headers=headers, content=body)
-            upstream = await client_holder["client"].send(upstream_request, stream=True)
+            upstream = await relay_while_connected(request, client_holder["client"].send(upstream_request, stream=True))
             response_type = upstream.headers.get("content-type", "")
             response_headers = {name: value for name, value in upstream.headers.items() if name.lower() in {"content-type", "cache-control",'retry-after','x-request-id'}}
             if "text/event-stream" in response_type:
@@ -1549,7 +1579,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                                                error=stream_error or ("" if upstream.status_code < 400 else "upstream_error"))
                 return StreamingResponse(stream_body(), status_code=upstream.status_code, headers=response_headers)
             try:
-                content = await upstream.aread()
+                content = await relay_while_connected(request, upstream.aread())
             finally:
                 with anyio.CancelScope(shield=True):
                     await upstream.aclose()
@@ -1563,6 +1593,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                                status_code=upstream.status_code, request_ms=int((time.perf_counter() - started) * 1000),
                                error="" if upstream.status_code < 400 else "upstream_error")
             return Response(content=content, status_code=upstream.status_code, headers=response_headers)
+        except ClientDisconnect:
+            return Response(status_code=499)
         except httpx.HTTPError as error:
             await record_api_usage(key_id=key["id"], user_id=key["user_id"], model=model,
                                prompt_tokens=0, completion_tokens=0, total_tokens=0, status_code=502,
