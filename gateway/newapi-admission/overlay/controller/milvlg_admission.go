@@ -6,9 +6,14 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/milvlgadmission"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -92,14 +97,61 @@ func UpdateMilvlgAdmission(c *gin.Context) {
 	GetMilvlgAdmission(c)
 }
 
-// Called after the native router selected a channel, once for each upstream attempt.
-// The caller defers release until the handler has finished consuming its response.
-func acquireMilvlgAdmission(c *gin.Context, channel int) (func(), *types.NewAPIError) {
-	release, err := admissionManager.Acquire(c.Request.Context(), c.GetInt("id"), channel)
-	if err == nil {
-		return release, nil
+// Selection and reservation happen together before the upstream attempt. The
+// caller defers release across all later preparation, error and stream paths.
+func acquireMilvlgAdmission(c *gin.Context, info *relaycommon.RelayInfo, original *model.Channel) (*model.Channel, func(), *types.NewAPIError) {
+	if !admissionManager.Enabled() {
+		return original, func() {}, nil
 	}
-	status := http.StatusTooManyRequests
+	bound := service.MilvlgRoutingBound(c, info.RetryIndex, info.Request)
+	candidates := []milvlgadmission.Candidate{{Channel: original.Id, Weight: 1}}
+	if !bound {
+		var err error
+		candidates, err = model.MilvlgRoutingPeers(info.UsingGroup, info.OriginModelName, original.Id, service.GetChannelConstraints(c).Filters)
+		if err != nil {
+			return nil, nil, admissionError(c, errors.New("admission_candidates_unavailable"))
+		}
+	}
+	channelID, release, err := admissionManager.AcquireAny(c.Request.Context(), c.GetInt("id"), candidates)
+	if err == nil {
+		channel, lookupErr := model.CacheGetChannel(channelID)
+		if lookupErr != nil || channel.Status != common.ChannelStatusEnabled {
+			release()
+			return nil, nil, admissionError(c, errors.New("admission_channel_changed"))
+		}
+		if !bound {
+			current, err := model.MilvlgRoutingPeers(info.UsingGroup, info.OriginModelName, original.Id, service.GetChannelConstraints(c).Filters)
+			eligible := false
+			for _, peer := range current {
+				eligible = eligible || peer.Channel == channelID
+			}
+			if err != nil || !eligible {
+				release()
+				return nil, nil, admissionError(c, errors.New("admission_channel_changed"))
+			}
+		}
+		if ok, _ := model.ChannelSatisfiesFilters(channel, info.OriginModelName, service.GetChannelConstraints(c).Filters); !ok {
+			release()
+			return nil, nil, admissionError(c, errors.New("admission_channel_changed"))
+		}
+		if channelID != original.Id {
+			common.SetContextKey(c, constant.ContextKeyChannelOrganization, "")
+			if setupErr := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName); setupErr != nil {
+				release()
+				return nil, nil, setupErr
+			}
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channelID, Decision: service.PolicyDecision{Action: "reroute", Reason: "available_shared_capacity", Source: "admission"}})
+		}
+		return channel, release, nil
+	}
+	return nil, nil, admissionError(c, err)
+}
+
+func admissionError(c *gin.Context, err error) *types.NewAPIError {
+	status := http.StatusServiceUnavailable
+	if errors.Is(err, milvlgadmission.ErrFull) || errors.Is(err, milvlgadmission.ErrTimeout) {
+		status = http.StatusTooManyRequests
+	}
 	if errors.Is(err, milvlgadmission.ErrUnmapped) {
 		status = http.StatusServiceUnavailable
 	}
@@ -109,5 +161,5 @@ func acquireMilvlgAdmission(c *gin.Context, channel int) (func(), *types.NewAPIE
 	if status == http.StatusTooManyRequests {
 		c.Header("Retry-After", "1")
 	}
-	return nil, types.NewErrorWithStatusCode(err, types.ErrorCode(err.Error()), status, types.ErrOptionWithSkipRetry())
+	return types.NewErrorWithStatusCode(err, types.ErrorCode(err.Error()), status, types.ErrOptionWithSkipRetry())
 }

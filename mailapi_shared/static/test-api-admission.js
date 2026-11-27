@@ -13,7 +13,9 @@
     if(!state)return;
     $('api-admission-state').hidden=false;$('api-admission-edit').disabled=false;
     for(const [name,value] of [['active',state.active],['waiting',state.waiting],['default',state.config.user_limit],['timeouts',state.counters.timeouts]])$('api-admission-'+name).textContent=Number(value||0).toLocaleString();
+    if(state.config.user_limit===0)$('api-admission-default').textContent=t('不限制');
     $('api-admission-summary').textContent=t(state.config.enabled?'已启用并发控制':'并发控制尚未启用')+' · '+t('最长等待（秒）')+': '+state.config.wait_ms/1000+' · '+t('全局排队上限')+': '+state.config.queue_limit;
+    $('api-admission-summary').textContent+=' · '+t('容量改派')+': '+Number(state.counters.rerouted||0).toLocaleString();
     const assigned=new Set(state.config.pools.flatMap(pool=>pool.channels));
     const unassigned=channels.filter(channel=>channel.status!==2&&!assigned.has(channel.id)).length;
     if(state.config.enabled&&unassigned)$('api-admission-summary').textContent+=' · '+t('尚未分配容量池的渠道')+': '+unassigned;
@@ -68,7 +70,7 @@
     for(const [id,value] of [['user-limit',cfg.user_limit],['queue-limit',cfg.queue_limit],['user-queue',cfg.user_queue_limit],['wait',cfg.wait_ms/1000]])$('api-admission-'+id).value=value;
     $('api-admission-pool-editors').replaceChildren();cfg.pools.forEach(pool=>addPool(pool));
     const users=$('api-admission-user-rows');users.replaceChildren();
-    for(const user of state.users){const row=node('tr'),field=node('td'),input=node('input');input.type='number';input.min='1';input.max='1000';input.placeholder=t('跟随默认');input.value=cfg.user_limits[user.id]??'';input.dataset.admissionUser=user.id;input.setAttribute('aria-label',user.username+' · '+t('并发上限'));field.append(input);const name=node('td',user.username);name.dataset.i18nSkip='';row.append(name,field);users.append(row);}
+    for(const user of state.users){const row=node('tr'),field=node('td'),input=node('input');input.type='number';input.min='0';input.max='1000';input.placeholder=t('跟随默认');input.value=cfg.user_limits[user.id]??'';input.dataset.admissionUser=user.id;input.setAttribute('aria-label',user.username+' · '+t('并发上限'));field.append(input);const name=node('td',user.username);name.dataset.i18nSkip='';row.append(name,field);users.append(row);}
     $('api-admission-save-feedback').textContent='';$('api-admission-discard').hidden=true;initial=JSON.stringify(data());dialog.showModal();$('api-admission-user-limit').focus();
   }
   function close(){

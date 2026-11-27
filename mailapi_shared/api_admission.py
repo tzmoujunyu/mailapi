@@ -53,8 +53,8 @@ def install_api_admission(app, store, gateway, require_admin):
             raise HTTPException(400,'并发上限和排队参数须为整数')
         linked = identities(request)
         remote_for = {account['id']:remote for remote,account in linked.items()}
-        if any(user_id not in remote_for or type(limit) is not int or not 1<=limit<=1000 for user_id,limit in config['user_limits'].items()):
-            raise HTTPException(400,'用户上限须属于当前已关联的网站账户，范围为 1–1000')
+        if any(user_id not in remote_for or type(limit) is not int or not 0<=limit<=1000 for user_id,limit in config['user_limits'].items()):
+            raise HTTPException(400,'用户上限须属于当前已关联的网站账户，范围为 0–1000；0 表示不限制')
         current = await gateway.admission()
         overrides = {remote:limit for remote,limit in (current['config'].get('user_limits') or {}).items() if remote not in linked}
         overrides.update({remote_for[user_id]:limit for user_id,limit in config['user_limits'].items()})

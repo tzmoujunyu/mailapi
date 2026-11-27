@@ -64,27 +64,34 @@ def main():
             '\t\toptionRoute.GET("/milvlg_admission", controller.GetMilvlgAdmission)\n'
             '\t\toptionRoute.PUT("/milvlg_admission", controller.UpdateMilvlgAdmission)\n')
     relay = source / 'controller/relay.go'
-    original = '\t\tfinishReply := requestplugin.Reply(c, relayFormat, relayInfo)\n\t\tswitch relayFormat {'
-    replace(relay, original,
-            '\t\treleaseAdmission, admissionErr := acquireMilvlgAdmission(c, channel.Id)\n'
+    replace(relay, '\t\tservice.AppendUsedChannel(c, channel.Id)\n\t\tif billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {',
+            '\t\tchannel, releaseAdmission, admissionErr := acquireMilvlgAdmission(c, relayInfo, channel)\n'
             '\t\tif admissionErr != nil { newAPIError = admissionErr; break }\n'
+            '\t\tadmissionPreparationFailed := false\n'
             '\t\tfunc() {\n\t\tdefer releaseAdmission()\n'
-            '\t\tfinishReply := requestplugin.Reply(c, relayFormat, relayInfo)\n\t\tswitch relayFormat {')
-    replace(relay, '\t\tfinishReply()\n', '\t\tfinishReply()\n\t\t}()\n')
+            '\t\tservice.AppendUsedChannel(c, channel.Id)\n\t\tif billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {')
+    replace(relay, '\t\t\tnewAPIError = billingErr\n\t\t\tbreak\n',
+            '\t\t\tnewAPIError = billingErr\n\t\t\tadmissionPreparationFailed = true\n\t\t\treturn\n')
+    body_tail = "\n\t\t}\n\t\tc.Request.Body = io.NopCloser(bodyStorage)\n\n\t\t// The request plugins' reply checks"
+    replace(relay, '\t\t\tbreak'+body_tail, '\t\t\tadmissionPreparationFailed = true\n\t\t\treturn'+body_tail)
+    replace(relay, '\t\tfinishReply()\n', '\t\tfinishReply()\n\t\t}()\n\t\tif admissionPreparationFailed { break }\n')
     # The website supplies the UI. This internal gateway build exposes only its APIs.
     dist = source / 'web/dist'
     dist.mkdir(exist_ok=True)
     (dist / 'index.html').write_text('<!doctype html><title>Internal API gateway</title>')
     fmt = args.go.resolve().with_name('gofmt')
     subprocess.run([str(fmt), '-w', str(source/'controller/milvlg_admission.go'),
-                    str(source/'pkg/milvlgadmission'), str(relay), str(source/'main.go'),
+                    str(source/'pkg/milvlgadmission'), str(source/'model/milvlg_routing.go'),
+                    str(source/'model/milvlg_routing_test.go'), str(source/'service/milvlg_routing.go'),
+                    str(source/'service/milvlg_routing_test.go'), str(relay), str(source/'main.go'),
                     str(source/'router/api-router.go')], check=True)
     env = {**os.environ, 'GOTOOLCHAIN':'local', 'GOCACHE':'/private/tmp/mailapi-go-cache',
            'GOMODCACHE':'/private/tmp/mailapi-go-modules', 'GOPATH':'/private/tmp/mailapi-go-path'}
     subprocess.run([str(args.go.resolve()), 'test', '-race', './pkg/milvlgadmission'], cwd=source, env=env, check=True)
+    subprocess.run([str(args.go.resolve()), 'test', '-race', './model', './service', '-run', '^TestMilvlg'], cwd=source, env=env, check=True)
     output = work / 'new-api-admission'
     subprocess.run([str(args.go.resolve()), 'build', '-o', str(output), '-ldflags',
-                    '-X github.com/QuantumNous/new-api/common.Version=v1.0.0-rc.51-milvlg-admission.1', '.'], cwd=source, env=env, check=True)
+                    '-X github.com/QuantumNous/new-api/common.Version=v1.0.0-rc.51-milvlg-admission.2', '.'], cwd=source, env=env, check=True)
     metadata = {'upstream_commit':COMMIT, 'upstream_archive_sha256':ARCHIVE_SHA256,
                 'binary_sha256':hashlib.sha256(output.read_bytes()).hexdigest()}
     (work/'build.json').write_text(json.dumps(metadata, indent=2)+'\n')

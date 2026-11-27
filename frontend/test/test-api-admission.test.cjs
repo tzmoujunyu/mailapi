@@ -31,6 +31,22 @@ test('administrator edits limits and channel pools using local user IDs and a re
   assert.equal(payload.expected_revision,3);assert.equal(payload.config.user_limit,6);assert.equal(payload.config.wait_ms,3500);assert.deepEqual(payload.config.user_limits,{a:3});assert.deepEqual(payload.config.pools[0].channels,[1,2]);
   assert.equal(el('api-admission-dialog').open,false);assert.match(el('api-admission-feedback').textContent,/已保存/);
 });
+test('zero concurrency caps are displayed and saved as unlimited, not inherited',async t=>{
+  const current=fixture();current.config.user_limit=0;current.config.user_limits={a:0};
+  const {w,el,calls,start}=setup(t,(url,opt)=>url.endsWith('admission')?current:undefined);
+  await start();assert.equal(el('api-admission-default').textContent,'不限制');el('api-admission-edit').click();
+  assert.equal(el('api-admission-user-limit').min,'0');assert.equal(el('api-admission-user-limit').value,'0');
+  const override=el('api-admission-form').querySelector('[data-admission-user]');assert.equal(override.min,'0');assert.equal(override.value,'0');
+  el('api-admission-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
+  const cfg=JSON.parse(calls.find(call=>call.method==='PUT').body).config;assert.equal(cfg.user_limit,0);assert.deepEqual(cfg.user_limits,{a:0});
+});
+test('the no-cap status and candidate queue heading have English translations',async t=>{
+  const current=fixture();current.config.user_limit=0;
+  const {w,el,start}=setup(t,url=>url.endsWith('admission')?current:undefined);
+  w.eval(fs.readFileSync(path.join(dir,'test-i18n-en.js'),'utf8'));
+  w.SiteLanguage={t:value=>w.MILVLG_EN[value]||value};await start();
+  assert.equal(el('api-admission-default').textContent,'No fixed cap');assert.equal(w.SiteLanguage.t('候选排队'),'Eligible queue');
+});
 test('a channel cannot be assigned to two pools and empty pools cannot be submitted',async t=>{
   const {w,el,calls,start}=setup(t);await start();el('api-admission-edit').click();el('api-admission-add-pool').click();
   const added=el('api-admission-pool-editors').lastElementChild;

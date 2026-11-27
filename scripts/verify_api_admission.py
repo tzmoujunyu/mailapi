@@ -37,17 +37,18 @@ from mailapi_shared.test_features import install_test_features
 
 class MockUpstream(BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
-    lock=threading.Lock();seen=[];gates={};counts={};maximum={};stop=threading.Event()
+    lock=threading.Lock();seen=[];seen_keys={};gates={};counts={};maximum={};stop=threading.Event()
     def log_message(self,*args):pass
     def handle(self):
         try:super().handle()
         except ConnectionResetError:pass
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        tag=body['messages'][0]['content'];group='independent' if body['model']=='gpt-3.5-turbo' else 'shared'
+        tag=body['messages'][0]['content'];key=self.headers.get('Authorization','').removeprefix('Bearer ')
+        group='independent' if key in {'fixture-only-3','fixture-only-4'} else 'shared'
         stream=body.get('stream',False)
         with self.lock:
-            self.seen.append(tag);self.counts[group]=self.counts.get(group,0)+1
+            self.seen.append(tag);self.seen_keys[tag]=key;self.counts[group]=self.counts.get(group,0)+1
             self.maximum[group]=max(self.maximum.get(group,0),self.counts[group])
         try:
             if tag=='upstream-error':
@@ -205,7 +206,67 @@ async def run(work,engine_port,upstream_port,report,web_port):
             final=await wait(lambda s:s['active']==0 and s['waiting']==0)
             report['burst_100']={'statuses':{str(code):statuses.count(code) for code in sorted(set(statuses))},'p50_ms':round(statistics.median(timings),1),'p95_ms':round(sorted(timings)[94],1),'max_shared_active':MockUpstream.maximum['shared'],'final_active':final['active'],'final_waiting':final['waiting']}
             assert MockUpstream.maximum['shared']<=3
-            # The persisted policy is also verified after the next engine restart by the caller.
+            # Same-model peers span independent accounts. Private groups and
+            # lower priorities must stay idle while all eligible pools fill.
+            engine=NewAPIGateway(store)
+            try:
+                credential=engine.management(engine.config())
+                for index,group,priority in ((4,'default',0),(5,'private',0),(6,'default',-1)):
+                    await engine.request(credential,'POST','/api/channel/',json={'mode':'single','channel':{'type':1,'name':'Routing fixture '+str(index),'key':'fixture-only-'+str(index),'base_url':f'http://127.0.0.1:{upstream_port}','models':'gpt-4o-mini','group':group,'priority':priority,'setting':'{"pass_through_body_enabled":true}'}})
+            finally:await engine.close()
+            route_pools=[{'id':'shared','name':'Shared account, two keys','limit':6,'channels':[1,2]},
+                         {'id':'independent','name':'Independent account','limit':2,'channels':[3,4]},
+                         {'id':'private','name':'Other user group','limit':1,'channels':[5]},
+                         {'id':'lower','name':'Lower priority, not automatic overflow','limit':1,'channels':[6]}]
+            await configure(user_limit=0,user_limits={},queue_limit=64,user_queue_limit=16,wait_ms=5000,pools=route_pools)
+            holders=[]
+            for i in range(6):
+                tag='borrow-idle-'+str(i);block(tag);holders.append(asyncio.create_task(call('1',tag,'gpt-4o')));await seen(tag)
+            assert (await state())['active']==6
+            assert (await call('1','borrow-independent')).status_code==200
+            assert MockUpstream.seen_keys['borrow-independent']=='fixture-only-4'
+            for i in range(6):release('borrow-idle-'+str(i))
+            assert all(r.status_code==200 for r in await asyncio.gather(*holders))
+            await wait(lambda s:s['active']==s['waiting']==0)
+            report['unlimited_user_borrows_idle_capacity']='passed: six running calls plus an independent peer, one user'
+
+            route_pools=[{**pool,'limit':1} for pool in route_pools]
+            await configure(pools=route_pools)
+            block('route-shared-holder');shared=asyncio.create_task(call('6','route-shared-holder','gpt-4o'));await seen('route-shared-holder')
+            assert (await call('1','route-free-peer')).status_code==200
+            assert MockUpstream.seen_keys['route-free-peer']=='fixture-only-4'
+            block('route-independent-holder');independent=asyncio.create_task(call('5','route-independent-holder','gpt-3.5-turbo'));await seen('route-independent-holder')
+            tasks=[]
+            for i,(uid,tag) in enumerate((('1','route-A1'),('1','route-A2'),('2','route-B1')),1):
+                tasks.append(asyncio.create_task(call(uid,tag)));await wait(lambda s:s['waiting']==i)
+            release('route-independent-holder');assert (await independent).status_code==200
+            assert all(r.status_code==200 for r in await asyncio.gather(*tasks))
+            order=[tag for tag in MockUpstream.seen if tag in {'route-A1','route-A2','route-B1'}]
+            assert order==['route-A1','route-B1','route-A2'],order
+            assert all(MockUpstream.seen_keys[tag]=='fixture-only-4' for tag in order)
+            assert (await state())['pools']['shared']['active']==1
+            report['queued_cross_pool_routing_and_fairness']=order
+
+            block('route-independent-again');independent=asyncio.create_task(call('5','route-independent-again','gpt-3.5-turbo'));await seen('route-independent-again')
+            await configure(wait_ms=200)
+            response=await call('3','no-private-or-lower-priority')
+            assert response.status_code==429 and response.headers.get('retry-after')
+            assert 'no-private-or-lower-priority' not in MockUpstream.seen
+            assert all(key not in {'fixture-only-5','fixture-only-6'} for key in MockUpstream.seen_keys.values())
+            release('route-shared-holder');release('route-independent-again')
+            assert (await shared).status_code==200 and (await independent).status_code==200
+            await wait(lambda s:s['active']==s['waiting']==0)
+            report['native_groups_and_priority_preserved']='passed: unrelated free pools were not used'
+
+            await configure(wait_ms=5000,user_queue_limit=64,pools=[{**pool,'limit':3 if pool['id']=='shared' else 2 if pool['id']=='independent' else 1} for pool in route_pools])
+            with MockUpstream.lock:MockUpstream.maximum={}
+            timings=[]
+            statuses=await asyncio.gather(*(burst(i) for i in range(100)))
+            assert all(code in {200,429} for code in statuses),statuses
+            final=await wait(lambda s:s['active']==s['waiting']==0)
+            assert 0<MockUpstream.maximum.get('shared',0)<=3 and 0<MockUpstream.maximum.get('independent',0)<=2
+            report['routing_burst_100']={'statuses':{str(code):statuses.count(code) for code in sorted(set(statuses))},'p50_ms':round(statistics.median(timings),1),'p95_ms':round(sorted(timings)[94],1),'max_shared_active':MockUpstream.maximum['shared'],'max_independent_active':MockUpstream.maximum['independent'],'final_active':final['active'],'final_waiting':final['waiting']}
+            # The persisted policy is verified after the next engine restart.
             report['persisted_revision']=final['revision']
     finally:
         MockUpstream.stop.set();server.should_exit=True;thread.join(8)

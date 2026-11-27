@@ -97,6 +97,122 @@ func TestSharedPoolAndIndependentPool(t *testing.T) {
 	}
 }
 
+func TestCapacityRoutingUsesFreePeerPoolWithoutExceedingSharedBudget(t *testing.T) {
+	m := fixture(t, 10, 1)
+	first := take(t, m, 1, 1)
+	defer first()
+	channel, release, err := m.AcquireAny(context.Background(), 2, []Candidate{{Channel: 2, Weight: 1}, {Channel: 3, Weight: 1}})
+	if err != nil || channel != 3 {
+		t.Fatalf("full shared account was not bypassed: channel=%d err=%v", channel, err)
+	}
+	defer release()
+	s := m.Snapshot()
+	if s.Pools["shared"].Active != 1 || s.Pools["independent"].Active != 1 || s.Waiting != 0 || s.Counters.Rerouted != 1 {
+		t.Fatal(s)
+	}
+}
+
+func TestQueuedRequestCanUseAnyEligiblePoolWhenItFrees(t *testing.T) {
+	m := fixture(t, 10, 1)
+	c := m.Snapshot().Config
+	c.Pools[1].Limit = 1
+	if err := m.Apply(0, c, func(Document) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	first, second := take(t, m, 1, 1), take(t, m, 2, 3)
+	defer first()
+	defer second()
+	done := make(chan int, 1)
+	go func() {
+		channel, release, err := m.AcquireAny(context.Background(), 3, []Candidate{{Channel: 2}, {Channel: 3}})
+		if err == nil {
+			done <- channel
+			release()
+		}
+	}()
+	waitFor(t, func() bool { return m.Snapshot().Waiting == 1 })
+	if s := m.Snapshot(); s.Pools["shared"].Waiting != 1 || s.Pools["independent"].Waiting != 1 {
+		t.Fatal("each eligible pool must show this candidate wait")
+	}
+	c.Pools[1].Channels = []int{4}
+	if err := m.Apply(1, c, func(Document) error { return nil }); !errors.Is(err, ErrConflict) {
+		t.Fatal("a queued candidate pool was reassigned", err)
+	}
+	second()
+	select {
+	case channel := <-done:
+		if channel != 3 {
+			t.Fatal("request stayed stuck on its original full pool")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("free alternate pool did not wake request")
+	}
+}
+
+func TestCapacityRoutingComparesPoolUtilizationAndIgnoresUnmappedCandidates(t *testing.T) {
+	m := fixture(t, 10, 4)
+	first, second := take(t, m, 1, 1), take(t, m, 2, 3)
+	defer first()
+	defer second()
+	channel, release, err := m.AcquireAny(context.Background(), 3, []Candidate{{Channel: 999}, {Channel: 3}, {Channel: 2}})
+	if err != nil || channel != 2 {
+		t.Fatalf("expected 1/4 used pool rather than 1/2: channel=%d err=%v", channel, err)
+	}
+	release()
+	if _, _, err := m.AcquireAny(context.Background(), 3, []Candidate{{Channel: 999}}); !errors.Is(err, ErrUnmapped) {
+		t.Fatal(err)
+	}
+}
+
+func TestBurstCandidateSelectionAndReservationAreAtomic(t *testing.T) {
+	m := fixture(t, 100, 3)
+	var workers sync.WaitGroup
+	for i := 0; i < 100; i++ {
+		workers.Add(1)
+		go func(i int) {
+			defer workers.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			_, release, err := m.AcquireAny(ctx, 1+i%6, []Candidate{{Channel: 1}, {Channel: 2}, {Channel: 3}})
+			if err == nil {
+				s := m.Snapshot()
+				if s.Pools["shared"].Active > 3 || s.Pools["independent"].Active > 2 {
+					t.Error("candidate reservation exceeded a pool budget")
+				}
+				time.Sleep(time.Millisecond)
+				release()
+			}
+		}(i)
+	}
+	workers.Wait()
+	if s := m.Snapshot(); s.Active != 0 || s.Waiting != 0 {
+		t.Fatal(s)
+	}
+}
+
+func TestUnlimitedUserCanBorrowAllIdlePoolCapacityAndOverrideRemainsOptional(t *testing.T) {
+	m := fixture(t, 0, 6)
+	first := []func(){}
+	for i := 0; i < 6; i++ {
+		first = append(first, take(t, m, 1, 1+i%2))
+	}
+	if m.Snapshot().Users[1].Active != 6 {
+		t.Fatal("a hidden per-user limit prevented borrowing idle capacity")
+	}
+	for _, release := range first {
+		release()
+	}
+	c := m.Snapshot().Config
+	c.UserLimit = 1
+	c.UserLimits[1] = 0
+	if err := m.Apply(0, c, func(Document) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	one, two := take(t, m, 1, 1), take(t, m, 1, 2)
+	one()
+	two()
+}
+
 func TestFairRoundRobinKeepsEachUserFIFO(t *testing.T) {
 	m := fixture(t, 4, 1)
 	first := take(t, m, 9, 1)
@@ -243,7 +359,7 @@ func TestConcurrentCancellationAndReleaseDoNotLeakOrExceedLimits(t *testing.T) {
 }
 
 func TestConfigRejectsInvalidAndDuplicatedCapacityDimensions(t *testing.T) {
-	for _, mutate := range []func(*Config){func(c *Config) { c.UserLimit = 0 }, func(c *Config) { c.WaitMS = 0 }, func(c *Config) { c.QueueLimit = -1 }, func(c *Config) { c.UserLimits[0] = 1 }, func(c *Config) { c.Pools[1].Channels = []int{2} }, func(c *Config) { c.Pools[0].ID = "../bad" }} {
+	for _, mutate := range []func(*Config){func(c *Config) { c.UserLimit = -1 }, func(c *Config) { c.WaitMS = 0 }, func(c *Config) { c.QueueLimit = -1 }, func(c *Config) { c.UserLimits[0] = 1 }, func(c *Config) { c.Pools[1].Channels = []int{2} }, func(c *Config) { c.Pools[0].ID = "../bad" }} {
 		c := fixture(t, 4, 2).Snapshot().Config
 		mutate(&c)
 		if Validate(c) == nil {

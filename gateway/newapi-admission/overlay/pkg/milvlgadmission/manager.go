@@ -4,6 +4,7 @@ package milvlgadmission
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,15 +43,15 @@ type Document struct {
 }
 
 func DefaultConfig() Config {
-	return Config{UserLimit: 4, UserLimits: map[int]int{}, QueueLimit: 64, UserQueueLimit: 4, WaitMS: 5000, Pools: []Pool{}}
+	return Config{UserLimit: 0, UserLimits: map[int]int{}, QueueLimit: 64, UserQueueLimit: 4, WaitMS: 5000, Pools: []Pool{}}
 }
 
 func Validate(c Config) error {
-	if c.UserLimit < 1 || c.UserLimit > 1000 || c.QueueLimit < 0 || c.QueueLimit > 10000 || c.UserQueueLimit < 0 || c.UserQueueLimit > 1000 || c.WaitMS < 100 || c.WaitMS > 30000 || len(c.UserLimits) > 10000 || len(c.Pools) > 1000 {
+	if c.UserLimit < 0 || c.UserLimit > 1000 || c.QueueLimit < 0 || c.QueueLimit > 10000 || c.UserQueueLimit < 0 || c.UserQueueLimit > 1000 || c.WaitMS < 100 || c.WaitMS > 30000 || len(c.UserLimits) > 10000 || len(c.Pools) > 1000 {
 		return errors.New("invalid admission limits")
 	}
 	for uid, limit := range c.UserLimits {
-		if uid < 1 || limit < 1 || limit > 1000 {
+		if uid < 1 || limit < 0 || limit > 1000 {
 			return errors.New("invalid user concurrency limit")
 		}
 	}
@@ -91,6 +92,7 @@ func clone(c Config) Config {
 
 type waiter struct {
 	user, channel int
+	candidates    []Candidate
 	pool          string
 	start         time.Time
 	deadline      time.Time
@@ -99,12 +101,19 @@ type waiter struct {
 	state         int // 0 queued, 1 admitted, 2 removed/released
 }
 
+// Candidates have already passed the native router's model, group and pin rules.
+type Candidate struct {
+	Channel int
+	Weight  int
+}
+
 type Counts struct {
 	Active  int `json:"active"`
 	Waiting int `json:"waiting"`
 }
 type Counters struct {
 	Admitted  uint64 `json:"admitted"`
+	Rerouted  uint64 `json:"rerouted"`
 	Rejected  uint64 `json:"rejected"`
 	Timeouts  uint64 `json:"timeouts"`
 	Cancelled uint64 `json:"cancelled"`
@@ -181,8 +190,10 @@ func (m *Manager) Apply(expected uint64, c Config, persist func(Document) error)
 	}
 	for _, q := range m.queues {
 		for _, w := range q {
-			if channels[w.channel] != w.pool {
-				return ErrConflict
+			for _, candidate := range w.candidates {
+				if channels[candidate.Channel] != m.channels[candidate.Channel] {
+					return ErrConflict
+				}
 			}
 		}
 	}
@@ -193,6 +204,41 @@ func (m *Manager) Apply(expected uint64, c Config, persist func(Document) error)
 	m.configure(d)
 	m.drain()
 	return nil
+}
+
+func (m *Manager) Enabled() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.doc.Config.Enabled
+}
+
+// Choose and reserve under the same lock: a burst cannot all pick one free slot.
+// Pool utilization is compared as a fraction, so larger pools receive more work.
+// Equal-utilization candidates retain weighted random channel selection.
+func (m *Manager) choose(w *waiter) (int, string) {
+	channel, pool, weight := 0, "", float64(0)
+	for _, candidate := range w.candidates {
+		p := m.channels[candidate.Channel]
+		if m.pools[p] >= m.limits[p] {
+			continue
+		}
+		comparison := -1
+		if channel != 0 {
+			comparison = m.pools[p]*m.limits[pool] - m.pools[pool]*m.limits[p]
+		}
+		if comparison > 0 {
+			continue
+		}
+		if comparison < 0 {
+			weight = 0
+		}
+		n := float64(max(candidate.Weight, 1))
+		weight += n
+		if rand.Float64()*weight < n {
+			channel, pool = candidate.Channel, p
+		}
+	}
+	return channel, pool
 }
 
 func (m *Manager) userLimit(id int) int {
@@ -221,7 +267,12 @@ func (m *Manager) drain() {
 				progress = true
 				continue
 			}
-			if m.users[uid] >= m.userLimit(uid) || m.pools[w.pool] >= m.limits[w.pool] {
+			if limit := m.userLimit(uid); limit > 0 && m.users[uid] >= limit {
+				m.order = append(m.order, uid)
+				continue
+			}
+			channel, pool := m.choose(w)
+			if channel == 0 {
 				m.order = append(m.order, uid)
 				continue
 			}
@@ -232,6 +283,10 @@ func (m *Manager) drain() {
 				delete(m.queues, uid)
 			}
 			w.state = 1
+			if channel != w.candidates[0].Channel {
+				m.counters.Rerouted++
+			}
+			w.channel, w.pool = channel, pool
 			m.waiting--
 			m.active++
 			m.users[uid]++
@@ -290,23 +345,39 @@ func (m *Manager) remove(w *waiter) {
 }
 
 func (m *Manager) Acquire(ctx context.Context, user, channel int) (func(), error) {
+	_, release, err := m.AcquireAny(ctx, user, []Candidate{{Channel: channel, Weight: 1}})
+	return release, err
+}
+
+func (m *Manager) AcquireAny(ctx context.Context, user int, candidates []Candidate) (int, func(), error) {
 	m.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
-		return nil, err
+		return 0, nil, err
+	}
+	if len(candidates) == 0 || len(candidates) > 10000 {
+		m.mu.Unlock()
+		return 0, nil, ErrUnmapped
 	}
 	if !m.doc.Config.Enabled {
 		m.mu.Unlock()
-		return func() {}, nil
+		return candidates[0].Channel, func() {}, nil
 	}
-	pool, ok := m.channels[channel]
-	if !ok || user < 1 {
+	eligible := make([]Candidate, 0, len(candidates))
+	seen := map[int]bool{}
+	for _, candidate := range candidates {
+		if _, ok := m.channels[candidate.Channel]; ok && !seen[candidate.Channel] {
+			eligible = append(eligible, candidate)
+			seen[candidate.Channel] = true
+		}
+	}
+	if len(eligible) == 0 || user < 1 {
 		m.counters.Rejected++
 		m.mu.Unlock()
-		return nil, ErrUnmapped
+		return 0, nil, ErrUnmapped
 	}
 	start := time.Now()
-	w := &waiter{user: user, channel: channel, pool: pool, start: start,
+	w := &waiter{user: user, channel: eligible[0].Channel, pool: m.channels[eligible[0].Channel], candidates: eligible, start: start,
 		deadline: start.Add(time.Duration(m.doc.Config.WaitMS) * time.Millisecond), ctx: ctx, ready: make(chan struct{})}
 	if len(m.queues[user]) == 0 {
 		m.order = append(m.order, user)
@@ -318,7 +389,7 @@ func (m *Manager) Acquire(ctx context.Context, user, channel int) (func(), error
 		m.remove(w)
 		m.counters.Rejected++
 		m.mu.Unlock()
-		return nil, ErrFull
+		return 0, nil, ErrFull
 	}
 	wait := time.Until(w.deadline)
 	m.mu.Unlock()
@@ -332,31 +403,31 @@ func (m *Manager) Acquire(ctx context.Context, user, channel int) (func(), error
 			m.mu.Lock()
 			m.counters.Cancelled++
 			m.mu.Unlock()
-			return nil, err
+			return 0, nil, err
 		}
-		return release, nil
+		return w.channel, release, nil
 	case <-ctx.Done():
 		m.mu.Lock()
 		m.remove(w)
 		m.counters.Cancelled++
 		m.drain()
 		m.mu.Unlock()
-		return nil, ctx.Err()
+		return 0, nil, ctx.Err()
 	case <-timer.C:
 		m.mu.Lock()
 		if w.state == 1 {
 			m.mu.Unlock()
 			if err := ctx.Err(); err != nil {
 				release()
-				return nil, err
+				return 0, nil, err
 			}
-			return release, nil
+			return w.channel, release, nil
 		}
 		m.remove(w)
 		m.counters.Timeouts++
 		m.drain()
 		m.mu.Unlock()
-		return nil, ErrTimeout
+		return 0, nil, ErrTimeout
 	}
 }
 
@@ -377,9 +448,16 @@ func (m *Manager) Snapshot() Snapshot {
 	}
 	for _, q := range m.queues {
 		for _, w := range q {
-			v := s.Pools[w.pool]
-			v.Waiting++
-			s.Pools[w.pool] = v
+			seen := map[string]bool{}
+			for _, candidate := range w.candidates {
+				pool := m.channels[candidate.Channel]
+				if !seen[pool] {
+					v := s.Pools[pool]
+					v.Waiting++
+					s.Pools[pool] = v
+					seen[pool] = true
+				}
+			}
 		}
 	}
 	return s

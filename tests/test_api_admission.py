@@ -60,11 +60,20 @@ class AdmissionHttpTests(unittest.TestCase):
     def test_invalid_types_foreign_users_and_unexpected_fields_cannot_be_saved(self):
         self.prepare()
         base=self.client.get('/api/admin/api2api/admission',headers={'x-test-user':'admin'}).json()['config']
-        for change in ({'user_limits':{'bob':2}},{'user_limits':{'alice':True}},{'user_limit':True},{'enabled':'true'},{'unexpected':1}):
+        for change in ({'user_limits':{'bob':2}},{'user_limits':{'alice':True}},{'user_limits':{'alice':-1}},{'user_limit':True},{'enabled':'true'},{'unexpected':1}):
             with self.subTest(change=change):
                 response=self.client.put('/api/admin/api2api/admission',headers={'x-test-user':'admin'},json={'expected_revision':2,'config':{**base,**change}})
                 self.assertEqual(response.status_code,400,response.text)
         self.assertEqual(self.saved,[])
+
+    def test_zero_default_and_personal_override_mean_no_concurrency_cap(self):
+        self.prepare()
+        config=self.client.get('/api/admin/api2api/admission',headers={'x-test-user':'admin'}).json()['config']
+        config.update(user_limit=0,user_limits={'alice':0})
+        response=self.client.put('/api/admin/api2api/admission',headers={'x-test-user':'admin'},json={'expected_revision':2,'config':config})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(self.saved[0]['config']['user_limit'],0)
+        self.assertEqual(self.saved[0]['config']['user_limits'][self.remote],0)
 
     def test_unsupported_or_failed_extension_does_not_disclose_native_diagnostics(self):
         self.prepare()
