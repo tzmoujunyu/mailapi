@@ -9,12 +9,46 @@ const apiModelCatalog = (() => {
   const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><use href="/static/test-api-icons.svg#${name}"></use></svg>`;
   const kindNames = {token:'按量计费',request:'按次计费',dynamic:'动态计费',unknown:'定价未提供'};
   const endpointNames = {openai:'Chat','openai-response':'Responses',anthropic:'Messages',embeddings:'Embeddings','image-generation':'Images','jina-rerank':'Rerank'};
+  const vendorCategories = [
+    ['anthropic','Anthropic','rose',/^(anthropic|claude)$/i,/^claude(?:[-_.\d]|$)/i],
+    ['openai','OpenAI','violet',/^openai$/i,/^(?:gpt-|chatgpt-|o[1-9](?:-|$)|dall-e|sora(?:-|$)|text-embedding-|whisper(?:-|$)|tts-)/i],
+    ['deepseek','DeepSeek','green',/^deepseek$/i,/^deepseek(?:[-_.]|$)/i],
+    ['zhipu','智谱','orange',/^(zhipu(?:ai)?|智谱(?:AI|清言)?)$/i,/^(?:glm|cogview|cogvideo)(?:[-_.\d]|$)/i],
+    ['gemini','Gemini','green',/^(google|gemini)$/i,/^gemini(?:[-_.]|$)/i],
+    ['qwen','Qwen','rose',/^(qwen|通义千问|alibaba|阿里云?)$/i,/^qwen(?:[-_.\d]|$)/i],
+    ['minimax','MiniMax','violet',/^minimax$/i,/^minimax(?:[-_.]|$)/i],
+    ['kimi','Kimi','green',/^(kimi|moonshot(?:ai)?|月之暗面)$/i,/^(?:kimi|moonshot)(?:[-_.]|$)/i],
+    ['wan','万相','orange',/^(wanx?|通义万相|万相)$/i,/^wan(?:x|[-_.\d]|$)/i],
+    ['hunyuan','腾讯混元','green',/^(tencent|hunyuan|腾讯(?:混元)?|混元)$/i,/^(?:hunyuan(?:[-_.]|$)|hy\d(?:[-_.]|$))/i],
+    ['jimeng','火山即梦','rose',/^(bytedance|volcengine|doubao|jimeng|字节跳动|火山(?:引擎|即梦)?|即梦)$/i,/^(?:jimeng|seedream|seedance|doubao)(?:[-_.\d]|$)/i],
+    ['hailuo','海螺','violet',/^(hailuo|海螺)$/i,/^hailuo(?:[-_.\d]|$)/i],
+    ['vidu','Vidu','green',/^vidu$/i,/^vidu(?:[-_.\d]|$)/i],
+    ['kling','可灵','orange',/^(kling|可灵)$/i,/^kling(?:[-_.\d]|$)/i],
+  ];
+  const modelTypeCategories = [['chat','对话','rose'],['image','生图','violet'],['video','视频','green'],['other','其他','neutral']];
   const priceNames = {input:'输入',output:'输出',cache_read:'缓存读取',cache_write:'缓存写入',request:'每次请求',image:'图像输入',audio_input:'音频输入'};
-  const state = {data:null,page:1,size:20,view:'cards',unit:'M',price:'standard',filters:{group:'',vendor:'',tag:'',billing:'',endpoint:''},seq:0,loading:false};
+  const state = {data:null,page:1,size:20,view:'cards',unit:'M',price:'standard',filters:{vendor:'',type:''},seq:0,loading:false};
   let selected=null,codeLanguage='curl',detailSeq=0,detailAbort=null,detailData=null;
   const items = () => state.data?.items || [];
   const groupNames = row => (row.groups || []).map(group=>group.id);
   const endpointLabel = row => endpointNames[row.id] || row.id;
+  function vendorCategory(row){
+    const name=row.id.split('/').pop(),vendor=(row.vendor || '').trim();
+    return vendorCategories.find(value=>value[4].test(name)) || vendorCategories.find(value=>value[3].test(vendor)) || [vendor || '__unknown',vendor || t('供应商未提供'),'neutral'];
+  }
+  function modelTypes(row){
+    const endpoints=(row.endpoints || []).map(value=>value.id+' '+value.path).join(' '),types=[];
+    if(/image-generation|\/images\/(?:generations|edits)/i.test(endpoints))types.push('image');
+    if(/openai-video|video-generation|\/videos(?:[\s/:]|$)/i.test(endpoints))types.push('video');
+    if(/(?:^|\s)(?:openai|openai-response(?:-compact)?|anthropic|gemini)(?:\s|$)|\/(?:chat\/completions|responses|messages)(?:[\s/:]|$)/i.test(endpoints))types.push('chat');
+    if(!(row.endpoints || []).length){
+      const tags=(row.tags || []).map(value=>value.toLowerCase());
+      if(tags.some(value=>/^(?:image-generation|text-to-image|image-to-image|生图|图像生成|绘图)$/.test(value)))types.push('image');
+      if(tags.some(value=>/^(?:video|video-generation|text-to-video|image-to-video|视频|视频生成)$/.test(value)))types.push('video');
+      if(tags.some(value=>/^(?:chat|text|对话|文本生成)$/.test(value)))types.push('chat');
+    }
+    return types.length?types:['other'];
+  }
   const providers = row => window.MilvlgBilling?.analyze(row) || [];
   const summary = row => {
     const dynamic=window.MilvlgBilling?.summarize(row);
@@ -33,11 +67,11 @@ const apiModelCatalog = (() => {
     const node=$(detail?'api-model-detail-feedback':'api-model-feedback');
     node.classList.remove('api-copy-feedback');node.textContent=value;
   }
-  function ratio(row,group=state.filters.group){
+  function ratio(row,group=''){
     const values=(row.groups || []).filter(value=>!group || value.id===group).map(value=>value.ratio).filter(numeric);
     return values.length?Math.min(...values):null;
   }
-  function price(row,field,group=state.filters.group){
+  function price(row,field,group=''){
     const entry=summary(row).find(value=>value.key===field),value=entry?entryValue(entry):null,multiple=ratio(row,group);
     if(!numeric(value) || multiple===null)return null;
     return value*multiple;
@@ -54,9 +88,8 @@ const apiModelCatalog = (() => {
   const unit = row => row.billing==='request'?t('/ 次'):`/ 1${state.unit}`;
   function filtered(){
     const search=$('api-model-search').value.trim().toLowerCase(),f=state.filters;
-    const result=items().filter(row=>(!search || [row.id,row.vendor,row.description,...(row.tags || []),...(row.endpoints || []).map(endpointLabel)].join(' ').toLowerCase().includes(search)) &&
-      (!f.group || groupNames(row).includes(f.group)) && (!f.vendor || (row.vendor || '__unknown')===f.vendor) && (!f.tag || (row.tags || []).includes(f.tag)) &&
-      (!f.billing || (row.billing || 'unknown')===f.billing) && (!f.endpoint || (row.endpoints || []).some(value=>value.id===f.endpoint)));
+    const result=items().filter(row=>(!search || [row.id,row.vendor,vendorCategory(row)[1],row.description,...modelTypes(row).map(value=>t(modelTypeCategories.find(type=>type[0]===value)[1])),...(row.tags || []),...(row.endpoints || []).map(endpointLabel)].join(' ').toLowerCase().includes(search)) &&
+      (!f.vendor || vendorCategory(row)[0]===f.vendor) && (!f.type || modelTypes(row).includes(f.type)));
     const [field,direction]=$('api-model-sort').value.split('-');
     return result.sort((a,b)=>{
       if(field!=='name'){
@@ -69,33 +102,27 @@ const apiModelCatalog = (() => {
     });
   }
   function filterOptions(){
-    const unique = values => [...new Set(values)].sort((a,b)=>a.localeCompare(b));
-    const rows=items();
+    const vendors=new Map(items().map(row=>{const value=vendorCategory(row);return [value[0],value];}));
+    const known=vendorCategories.filter(value=>vendors.has(value[0]));
+    const other=[...vendors.values()].filter(value=>!vendorCategories.some(category=>category[0]===value[0])).sort((a,b)=>a[1].localeCompare(b[1]));
+    const types=new Set(items().flatMap(modelTypes));
     return [
-      ['group','分组','所有分组',(state.data?.groups || []).map(group=>[group.id,group.id,numeric(group.ratio)?'×'+num(group.ratio):''])],
-      ['vendor','供应商','所有供应商',unique(rows.map(row=>row.vendor || '__unknown')).map(value=>[value,value==='__unknown'?t('供应商未提供'):value,''])],
-      ['tag','模型标签','所有标签',unique(rows.flatMap(row=>row.tags || [])).map(value=>[value,value,''])],
-      ['billing','定价类型','所有模型',unique(rows.map(row=>row.billing || 'unknown')).map(value=>[value,t(kindNames[value]),''])],
-      ['endpoint','端点类型','所有类型',unique(rows.flatMap(row=>(row.endpoints || []).map(value=>value.id))).map(value=>[value,endpointNames[value] || value,''])],
+      ['vendor','系列/厂商',[...known,...other].map(value=>value.slice(0,3))],
+      ['type','模型类型',modelTypeCategories.filter(value=>types.has(value[0]))],
     ];
-  }
-  function count(kind,value){
-    return items().filter(row=>kind==='group'?groupNames(row).includes(value):kind==='vendor'?(row.vendor || '__unknown')===value:kind==='tag'?(row.tags || []).includes(value):kind==='billing'?(row.billing || 'unknown')===value:(row.endpoints || []).some(endpoint=>endpoint.id===value)).length;
   }
   function renderFilters(){
     const focused=document.activeElement?.dataset,focusKey=focused?.catalogFilter,focusValue=focused?.value;
-    const opened=new Map([...$('api-model-facets').querySelectorAll('details')].map(node=>[node.dataset.facet,node.open]));
-    $('api-model-facets').innerHTML=filterOptions().map(([key,label,all,options])=>`<details data-facet="${key}" ${opened.get(key)!==false?'open':''}><summary><span>${esc(t(label))}</span>${icon('chevron-down')}</summary><div class="api-catalog-chips"><button type="button" data-catalog-filter="${key}" data-value="" aria-pressed="${!state.filters[key]}"><span>${esc(t(all))}</span><small>${num(items().length)}</small></button>${options.map(([value,name,suffix])=>`<button type="button" data-catalog-filter="${key}" data-value="${esc(value)}" aria-pressed="${state.filters[key]===value}"><span data-i18n-skip>${esc(name)}</span><small>${esc(suffix || num(count(key,value)))}</small></button>`).join('')}</div></details>`).join('');
+    $('api-model-facets').innerHTML=filterOptions().map(([key,label,options])=>`<div class="api-catalog-facet" role="group" aria-labelledby="api-model-facet-${key}"><span id="api-model-facet-${key}" class="api-catalog-facet-label">${esc(t(label))}</span><div class="api-catalog-chips"><button type="button" data-catalog-filter="${key}" data-value="" data-tone="neutral" aria-pressed="${!state.filters[key]}"><span>${esc(t('全部'))}</span></button>${options.map(([value,name,tone])=>`<button type="button" data-catalog-filter="${key}" data-value="${esc(value)}" data-tone="${tone}" aria-pressed="${state.filters[key]===value}"><span data-i18n-skip>${esc(key==='type'?t(name):name)}</span></button>`).join('')}</div></div>`).join('');
     $('api-model-reset').disabled=!$('api-model-search').value && !Object.values(state.filters).some(Boolean);
-    const active=filterOptions().flatMap(([key,label,,options])=>{
+    const active=filterOptions().flatMap(([key,label,options])=>{
       const value=state.filters[key];
-      return value?[[key,t(label),options.find(option=>option[0]===value)?.[1] || value]]:[];
+      const name=options.find(option=>option[0]===value)?.[1] || value;
+      return value?[[key,t(label),key==='type'?t(name):name]]:[];
     });
     if($('api-model-search').value)active.unshift(['search',t('搜索'),$('api-model-search').value]);
     $('api-model-active-filters').innerHTML=active.map(([key,label,value])=>`<button type="button" data-catalog-clear="${key}" aria-label="${esc(t('移除筛选')+' · '+label+': '+value)}"><span data-i18n-skip>${esc(label)}: ${esc(value)}</span>${icon('close')}</button>`).join('');
     $('api-model-active-filters').hidden=!active.length;
-    $('api-model-filter-count').textContent=active.length || '';
-    $('api-model-filter-count').hidden=!active.length;
     if(focusKey)for(const button of $('api-model-facets').querySelectorAll('[data-catalog-filter]'))if(button.dataset.catalogFilter===focusKey && button.dataset.value===focusValue)button.focus({preventScroll:true});
   }
   function badges(values){return values.length?values.map(value=>`<span class="api-catalog-badge" data-i18n-skip>${esc(value)}</span>`).join(''):'—';}
@@ -128,7 +155,7 @@ const apiModelCatalog = (() => {
     const visible=rows.slice((state.page-1)*state.size,state.page*state.size);
     $('api-model-total').textContent=`${t('当前账户可用模型')}: ${num(items().length)}`;
     $('api-model-count').textContent=`${num(rows.length)} ${t('个模型')}`;
-    $('api-model-price-note').textContent=t(state.filters.group?'显示所选分组价格；最终费用以使用日志为准。':'全部分组按最低已知分组价格展示；最终费用以使用日志为准。');
+    $('api-model-price-note').textContent=t('全部分组按最低已知分组价格展示；最终费用以使用日志为准。');
     $('api-model-recharge').disabled=!numeric(state.data.currency?.recharge_rate);
     for(const [name,value] of [['price',state.price],['unit',state.unit],['view',state.view]])document.querySelectorAll(`[data-catalog-${name}]`).forEach(node=>node.setAttribute('aria-pressed',String(node.dataset['catalog'+name[0].toUpperCase()+name.slice(1)]===value)));
     $('api-model-grid').hidden=state.view!=='cards';$('api-model-table-wrap').hidden=state.view!=='table';
@@ -147,7 +174,7 @@ const apiModelCatalog = (() => {
       if(seq!==state.seq || !$('view-api2api').isConnected)return;
       state.data=data;feedback('');render();
       if(selected && !items().some(row=>row.id===selected.id))$('api-model-dialog').close();
-    }catch(error){if(seq===state.seq && error.name!=='AbortError'){state.data=null;feedback(t(error.message));for(const id of ['api-model-grid','api-model-rows','api-model-pager','api-model-facets','api-model-count','api-model-total','api-model-price-note','api-model-active-filters'])$(id).textContent='';$('api-model-active-filters').hidden=true;$('api-model-filter-count').hidden=true;$('api-model-dialog').close();}}
+    }catch(error){if(seq===state.seq && error.name!=='AbortError'){state.data=null;feedback(t(error.message));for(const id of ['api-model-grid','api-model-rows','api-model-pager','api-model-facets','api-model-count','api-model-total','api-model-price-note','api-model-active-filters'])$(id).textContent='';$('api-model-active-filters').hidden=true;$('api-model-dialog').close();}}
     finally{if(seq===state.seq)state.loading=false;}
   }
   function tierTable(provider,multiple,label){
@@ -242,7 +269,6 @@ const apiModelCatalog = (() => {
   $('api-model-search').addEventListener('input',()=>{state.page=1;render();});
   $('api-model-sort').addEventListener('change',()=>{state.page=1;render();});
   $('api-model-reset').addEventListener('click',()=>{$('api-model-search').value='';for(const key in state.filters)state.filters[key]='';state.page=1;render();});
-  $('api-model-filters-toggle').addEventListener('click',()=>{const opened=$('api-model-filters').classList.toggle('is-open');$('api-model-filters-toggle').setAttribute('aria-expanded',String(opened));});
   $('api-model-dialog-close').addEventListener('click',()=>$('api-model-dialog').close());
   $('api-model-dialog').addEventListener('close',()=>{
     const id=selected?.id;detailAbort?.abort();detailSeq++;selected=null;detailData=null;

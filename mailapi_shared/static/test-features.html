@@ -211,10 +211,10 @@
             </section>
             <section data-api-panel="models" hidden>
               <article class="api-catalog">
-                <div class="api-catalog-heading"><div><h3>模型广场</h3><p id="api-model-total" class="api-hint"></p></div><label class="api-search"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="/static/test-navigation.svg#search"></use></svg><input id="api-model-search" type="search" aria-label="搜索可用模型" placeholder="搜索模型名称、供应商、端点或标签…" /></label><button id="api-model-filters-toggle" type="button" aria-controls="api-model-filters" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="/static/test-api-icons.svg#filter"></use></svg><span>筛选</span><span id="api-model-filter-count" class="api-filter-count" aria-hidden="true" hidden></span></button></div>
+                <div class="api-catalog-heading"><div><h3>模型广场</h3><p id="api-model-total" class="api-hint"></p></div><label class="api-search"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="/static/test-navigation.svg#search"></use></svg><input id="api-model-search" type="search" aria-label="搜索可用模型" placeholder="搜索模型名称、厂商或类型…" /></label></div>
                 <p id="api-model-feedback" class="api-feedback" role="status" aria-live="polite"></p>
                 <div class="api-catalog-layout">
-                  <aside id="api-model-filters" class="api-catalog-filters" aria-label="模型筛选"><div class="api-catalog-filter-heading"><h4>筛选</h4><button id="api-model-reset" type="button" class="api-link">重置</button></div><div id="api-model-facets"></div></aside>
+                  <div id="api-model-filters" class="api-catalog-filters" role="region" aria-label="模型筛选"><div id="api-model-facets"></div><button id="api-model-reset" type="button" class="api-link">重置</button></div>
                   <div class="api-catalog-results">
                     <div class="api-catalog-toolbar"><span id="api-model-count" class="api-count" role="status"></span><div class="api-catalog-controls">
                       <div class="api-segment" role="group" aria-label="价格显示模式"><button type="button" data-catalog-price="standard" aria-pressed="true">标准</button><button id="api-model-recharge" type="button" data-catalog-price="recharge" aria-pressed="false">充值</button></div>

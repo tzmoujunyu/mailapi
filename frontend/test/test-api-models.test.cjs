@@ -24,19 +24,19 @@ function setup(t,data,handler){
   return {w,el,calls,change,click};
 }
 
-test('model filters combine with search and group, token units and recharge change displayed prices',async t=>{
-  const {w,el,click}=setup(t,catalog([model('gpt-a'),model('image-b',{vendor:'Other',groups:[{id:'default',ratio:1}],billing:'request',prices:{request:.02},tags:['image']})]));
+test('vendor and type filters combine with search while retaining price units and recharge display',async t=>{
+  const {w,el,click}=setup(t,catalog([model('gpt-a'),model('image-b',{vendor:'Other',groups:[{id:'default',ratio:1}],billing:'request',prices:{request:.02},tags:['image'],endpoints:[{id:'image-generation',path:'/v1/images/generations'}]})]));
   await w.catalog.load();assert.match(el('api-model-grid').textContent,/\$1/);
-  w.document.querySelector('[data-catalog-filter="group"][data-value="budget"]').focus();
-  click('[data-catalog-filter="group"][data-value="budget"]');
-  assert.equal(w.document.activeElement.dataset.value,'budget');
+  w.document.querySelector('[data-catalog-filter="vendor"][data-value="openai"]').focus();
+  click('[data-catalog-filter="vendor"][data-value="openai"]');
+  assert.equal(w.document.activeElement.dataset.value,'openai');
   assert.equal(el('api-model-grid').children.length,1);assert.match(el('api-model-count').textContent,/1 个模型/);
   click('[data-catalog-unit="K"]');assert.match(el('api-model-grid').textContent,/\$0\.001/);
   click('[data-catalog-price="recharge"]');assert.match(el('api-model-grid').textContent,/\$0\.0008/);
   el('api-model-search').value='image';el('api-model-search').dispatchEvent(new w.Event('input'));
   assert.match(el('api-model-grid').textContent,/暂无符合条件/);
   assert.equal(el('api-model-active-filters').querySelectorAll('button').length,2);
-  click('[data-catalog-clear="group"]');
+  click('[data-catalog-clear="vendor"]');
   assert.equal(el('api-model-search').value,'image');
   assert.equal(el('api-model-grid').children.length,1);
   assert.match(el('api-model-grid').textContent,/image-b/);
@@ -45,6 +45,61 @@ test('model filters combine with search and group, token units and recharge chan
   assert.equal(w.document.activeElement,el('api-model-search'));
   el('api-model-reset').click();assert.equal(el('api-model-grid').children.length,2);
   assert.equal(el('api-model-search').value,'');
+});
+
+test('reference vendor families normalize model series without confusing compatible API protocols with vendors',async t=>{
+  const rows=[
+    ['claude-sonnet','Anthropic','anthropic'],['gpt-4o','OpenAI','openai'],['DeepSeek-chat','DeepSeek','deepseek'],
+    ['GLM-4.7','ZhipuAI','zhipu'],['gemini-pro','Google','gemini'],['Qwen3','Alibaba','qwen'],
+    ['MiniMax-H3','MiniMax','minimax'],['kimi-for-coding','Moonshot','kimi'],['wan3.0-video','Alibaba','wan'],
+    ['hy4','Tencent','hunyuan'],['seedream-4','ByteDance','jimeng'],['hailuo-2.3','MiniMax','hailuo'],
+    ['vidu-q2','Vidu','vidu'],['kling-v2','Kling','kling'],
+  ];
+  const {w,el,click}=setup(t,catalog(rows.map(([id,vendor])=>model(id,{vendor}))));await w.catalog.load();
+  assert.deepEqual([...el('api-model-facets').querySelectorAll('[role="group"]')].map(node=>node.getAttribute('aria-labelledby')),['api-model-facet-vendor','api-model-facet-type']);
+  assert.equal(el('api-model-facets').querySelector('[data-catalog-filter="group"], [data-catalog-filter="billing"], [data-catalog-filter="tag"], [data-catalog-filter="endpoint"]'),null);
+  assert.deepEqual([...el('api-model-facets').querySelectorAll('[data-catalog-filter="vendor"]')].map(node=>node.dataset.value),['',...rows.map(row=>row[2])]);
+  for(const [id,,category] of rows){
+    click(`[data-catalog-filter="vendor"][data-value="${category}"]`);
+    assert.equal(el('api-model-grid').children.length,1);
+    assert.equal(el('api-model-grid').querySelector('[data-catalog-detail]').dataset.catalogDetail,id);
+  }
+  el('api-model-reset').click();assert.equal(el('api-model-grid').children.length,14);
+});
+
+test('types reflect generation endpoints, retain unknown models and combine across vendors, search and table view',async t=>{
+  const image={id:'image-generation',path:'/v1/images/generations'},video={id:'openai-video',path:'/v1/videos'};
+  const {w,el,click}=setup(t,catalog([
+    model('gpt-vision',{tags:['vision','multimodal','image input']}),
+    model('gpt-image',{endpoints:[image]}),model('wan3.0-video',{vendor:'Alibaba',endpoints:[video]}),
+    model('mixed',{vendor:'Unknown vendor',endpoints:[image,video]}),
+    model('embedding',{vendor:'Unknown vendor',endpoints:[{id:'embeddings',path:'/v1/embeddings'}],tags:['text']}),
+    model('missing-metadata',{vendor:'',endpoints:[],tags:[]}),
+  ]));await w.catalog.load();
+  assert.deepEqual([...el('api-model-facets').querySelectorAll('[data-catalog-filter="type"]')].map(node=>node.textContent),['全部','对话','生图','视频','其他']);
+  click('[data-catalog-filter="type"][data-value="image"]');assert.equal(el('api-model-grid').children.length,2);
+  click('[data-catalog-filter="vendor"][data-value="openai"]');assert.equal(el('api-model-grid').children.length,1);assert.match(el('api-model-grid').textContent,/gpt-image/);
+  click('[data-catalog-view="table"]');assert.equal(el('api-model-rows').children.length,1);
+  el('api-model-reset').click();click('[data-catalog-filter="type"][data-value="chat"]');assert.equal(el('api-model-rows').children.length,1);assert.match(el('api-model-rows').textContent,/gpt-vision/);
+  click('[data-catalog-filter="type"][data-value="video"]');assert.equal(el('api-model-rows').children.length,2);
+  click('[data-catalog-filter="type"][data-value="other"]');assert.equal(el('api-model-rows').children.length,2);
+  el('api-model-search').value='missing';el('api-model-search').dispatchEvent(new w.Event('input'));assert.equal(el('api-model-rows').children.length,1);assert.match(el('api-model-rows').textContent,/missing-metadata/);
+  el('api-model-reset').click();assert.equal(el('api-model-rows').children.length,6);
+});
+
+test('classification handles fallback tags, translated labels and untrusted vendor names',async t=>{
+  const vendor='\"><img src=x onerror=alert(1)>';
+  const {w,el,click}=setup(t,catalog([
+    model('no-endpoints',{vendor,endpoints:[],tags:['视频生成']}),
+    model('no-endpoints-image',{vendor:'',endpoints:[],tags:['生图']}),
+  ]));
+  w.SiteLanguage={t:value=>({'系列/厂商':'Series / Vendor','模型类型':'Model type','视频':'Video','生图':'Image generation','全部':'All'})[value] || value};
+  await w.catalog.load();assert.match(el('api-model-facets').textContent,/Series \/ Vendor/);
+  assert.equal(el('api-model-facets').querySelector('img'),null);
+  assert.ok([...el('api-model-facets').querySelectorAll('button')].some(node=>node.textContent===vendor));
+  click('[data-catalog-filter="type"][data-value="video"]');assert.equal(el('api-model-grid').children.length,1);assert.match(el('api-model-active-filters').textContent,/Model type: Video/);
+  el('api-model-search').value='Video';el('api-model-search').dispatchEvent(new w.Event('input'));assert.equal(el('api-model-grid').children.length,1);
+  w.document.dispatchEvent(new w.Event('site:language'));assert.match(el('api-model-facets').textContent,/Image generation/);
 });
 
 test('card/table views share filtering and pagination over all permitted models; unknown prices sort last',async t=>{

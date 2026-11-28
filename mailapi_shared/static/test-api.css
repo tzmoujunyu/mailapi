@@ -282,21 +282,20 @@ body.test-ui-features:has(:is(#api-log-filter-dialog,#api-log-detail-dialog)[ope
 #view-api2api .api-catalog-heading h3 { font-size:17px; }
 #view-api2api .api-catalog-heading .api-hint { margin:6px 0 0; }
 #view-api2api .api-catalog-heading .api-search { width:min(520px,100%); min-height:40px; }
-#view-api2api .api-catalog-layout { display:grid; grid-template-columns:224px minmax(0,1fr); align-items:start; gap:20px; }
-#view-api2api .api-catalog-filters { position:sticky; top:calc(var(--test-header-height,56px) + 16px); max-height:calc(100dvh - var(--test-header-height,56px) - 32px); overflow:auto; scrollbar-width:thin; min-width:0; padding:18px; background:var(--api-panel); border:1px solid var(--api-line); border-radius:20px; }
-#view-api2api .api-catalog-filter-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
-#view-api2api .api-catalog-filter-heading h4 { margin:0; font-size:13px; }
-#view-api2api .api-catalog-filter-heading button { font-size:12px; }
-#view-api2api #api-model-facets details { padding:17px 0; border-top:1px solid var(--api-line); }
-#view-api2api #api-model-facets details:last-child { padding-bottom:0; }
-#view-api2api #api-model-facets summary { display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none; font-size:12px; font-weight:600; color:var(--api-text); cursor:pointer; }
-#view-api2api #api-model-facets summary::-webkit-details-marker { display:none; }
-#view-api2api #api-model-facets summary svg { flex:none; width:14px; height:14px; color:var(--api-muted); transform:rotate(-90deg); transition:transform .16s ease; }
-#view-api2api #api-model-facets details[open] summary svg { transform:none; }
-#view-api2api .api-catalog-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
-#view-api2api .api-catalog-chips button { max-width:100%; min-height:29px; padding:4px 7px; gap:6px; border-radius:8px; background:var(--api-panel); font-size:11px; white-space:normal; text-align:left; overflow-wrap:anywhere; }
-#view-api2api .api-catalog-chips button small { padding:1px 4px; border-radius:4px; background:var(--api-soft); color:var(--api-muted); font-size:10px; white-space:nowrap; }
-#view-api2api .api-catalog-chips button[aria-pressed="true"] { color:var(--api-accent); background:var(--api-tint); border-color:color-mix(in srgb,var(--api-accent) 32%,var(--api-line)); }
+#view-api2api .api-catalog-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; }
+#view-api2api .api-catalog-filters { display:flex; align-items:flex-start; gap:16px; min-width:0; padding:20px; background:var(--api-panel); border:1px solid var(--api-line); border-radius:20px; }
+#view-api2api #api-model-facets { flex:1; min-width:0; display:grid; gap:18px; }
+#view-api2api .api-catalog-facet { display:grid; grid-template-columns:88px minmax(0,1fr); align-items:baseline; gap:12px; }
+#view-api2api .api-catalog-facet-label { color:var(--api-text); font-size:13px; white-space:nowrap; }
+#view-api2api #api-model-reset { flex:none; margin-top:3px; }
+#view-api2api .api-catalog-chips { display:flex; flex-wrap:wrap; gap:8px 10px; }
+#view-api2api .api-catalog-chips button { --chip-color:var(--api-muted); --chip-background:var(--api-soft); max-width:100%; min-height:32px; padding:5px 14px; border:1px solid transparent; border-radius:999px; color:var(--chip-color); background:var(--chip-background); font-size:13px; font-weight:500; white-space:normal; text-align:left; overflow-wrap:anywhere; transition:background .15s ease,border-color .15s ease,box-shadow .15s ease; }
+#view-api2api .api-catalog-chips button[data-tone="rose"] { --chip-color:light-dark(#b94d61,#f3a3b2); --chip-background:light-dark(#fcf0f2,#3b2630); }
+#view-api2api .api-catalog-chips button[data-tone="violet"] { --chip-color:light-dark(#6d5bd0,#c1b5ff); --chip-background:light-dark(#f0edff,#312a4c); }
+#view-api2api .api-catalog-chips button[data-tone="green"] { --chip-color:light-dark(#367c65,#9fd6c2); --chip-background:light-dark(#eef8f3,#213b34); }
+#view-api2api .api-catalog-chips button[data-tone="orange"] { --chip-color:light-dark(#a66418,#efc088); --chip-background:light-dark(#fcf3e9,#3e3022); }
+#view-api2api .api-catalog-chips button:hover { background:color-mix(in srgb,var(--chip-color) 16%,var(--api-panel)); }
+#view-api2api .api-catalog-chips button[aria-pressed="true"] { color:var(--chip-color); background:color-mix(in srgb,var(--chip-color) 17%,var(--api-panel)); border-color:var(--chip-color); box-shadow:0 0 0 1px color-mix(in srgb,var(--chip-color) 20%,transparent); }
 #view-api2api .api-catalog-results { min-width:0; }
 #view-api2api .api-catalog-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:11px 14px; background:var(--api-panel); border:1px solid var(--api-line); border-radius:16px; }
 #view-api2api .api-catalog-toolbar .api-count { margin-left:0; margin-right:auto; font-size:13px; font-weight:600; color:var(--api-text); }
@@ -311,7 +310,6 @@ body.test-ui-features:has(:is(#api-log-filter-dialog,#api-log-detail-dialog)[ope
 #view-api2api .api-active-filters button { gap:7px; min-height:28px; max-width:100%; padding:4px 8px; background:var(--api-tint); border-color:transparent; border-radius:8px; color:var(--api-accent); font-size:11px; white-space:normal; text-align:left; overflow-wrap:anywhere; }
 #view-api2api .api-active-filters button svg { width:12px; height:12px; flex:none; }
 #view-api2api .api-filter-count { padding:1px 5px; min-width:17px; border-radius:5px; background:var(--api-tint); color:var(--api-accent); font-size:11px; }
-#view-api2api #api-model-filters-toggle { display:none; }
 #view-api2api .api-model-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr)); gap:16px; }
 #view-api2api .api-model-tile { display:flex; flex-direction:column; min-width:0; padding:21px; border:1px solid var(--api-line); border-radius:22px; background:var(--api-panel); transition:border-color .16s ease,box-shadow .16s ease,transform .16s ease; }
 #view-api2api .api-model-tile:hover { border-color:color-mix(in srgb,var(--api-accent) 32%,var(--api-line)); box-shadow:0 6px 20px #00000007; transform:translateY(-1px); }
@@ -470,15 +468,12 @@ body.test-ui-features:has(:is(#api-log-filter-dialog,#api-log-detail-dialog)[ope
 #view-api2api .api-model-endpoint { display:flex; flex-wrap:wrap; gap:10px; padding:10px 0; font-size:12px; }
 #view-api2api .api-model-endpoint b { color:var(--api-accent); }
 #view-api2api .api-model-endpoint code { overflow-wrap:anywhere; }
-@media(max-width:1000px) { #view-api2api .api-catalog-layout { grid-template-columns:180px minmax(0,1fr); gap:12px; } }
 @media(max-width:800px) {
-  #view-api2api .api-catalog-layout { display:flex; flex-direction:column; }
-  #view-api2api .api-catalog-filters { display:none; position:static; width:100%; box-sizing:border-box; }
-  #view-api2api .api-catalog-filters.is-open { display:block; max-height:55dvh; overflow:auto; }
-  #view-api2api .api-catalog-results { width:100%; }
-  #view-api2api #api-model-filters-toggle { display:inline-flex; }
-  #view-api2api .api-catalog-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; }
-  #view-api2api .api-catalog-heading > div { grid-column:1 / -1; }
+  #view-api2api .api-catalog-filters { padding:16px; gap:10px; }
+  #view-api2api .api-catalog-facet { grid-template-columns:minmax(0,1fr); gap:8px; }
+  #view-api2api .api-catalog-chips { gap:8px; }
+  #view-api2api .api-catalog-chips button { padding-inline:12px; }
+  #view-api2api .api-catalog-heading { display:grid; grid-template-columns:minmax(0,1fr); }
   #view-api2api .api-catalog-heading .api-search { width:100%; }
   #view-api2api .api-catalog-toolbar .api-count { margin-left:0; margin-right:auto; }
   #view-api2api .api-catalog-controls { display:flex; width:100%; flex-wrap:wrap; }
@@ -501,7 +496,7 @@ body.test-ui-features:has(:is(#api-log-filter-dialog,#api-log-detail-dialog)[ope
   #view-api2api .api-model-detail-tabs button svg { width:14px; height:14px; }
 }
 @media(prefers-reduced-motion:reduce) {
-  #view-api2api :is(.api-model-tile,.api-model-details-link svg), #view-api2api #api-model-facets summary svg { transition:none; }
+  #view-api2api :is(.api-model-tile,.api-model-details-link svg,.api-catalog-chips button) { transition:none; }
   #view-api2api .api-model-tile:hover, #view-api2api .api-model-details-link:hover svg { transform:none; }
 }
 @media(max-width:760px) {
