@@ -153,13 +153,14 @@
       for (const file of files) {
         uploadStatus.textContent = `正在处理图片（${uploads}）…`;
         try {
-          if (!file.size || file.size > 8 * 1024 * 1024) throw new Error('单张图片须为 1 字节至 8 MB');
+          if (!file.size || file.size > 8 * 1024 * 1024) throw new Error('图片或 PDF 须为 1 字节至 8 MB');
           const form = new FormData();
           form.append('image', file);
           const response = await fetch(uploadURL, { method: 'POST', body: form, cache: 'no-store' });
           const data = await response.json();
-          if (!response.ok || data.success !== 1 || !validImage(data.file?.url)) throw new Error(typeof data.detail === 'string' ? data.detail : '图片上传失败');
-          images.push({ type: 'tipImage', attrs: { file: data.file }, content: [{ type: 'tipCaption' }] });
+          const pages = data.files || [data.file];
+          if (!response.ok || data.success !== 1 || !Array.isArray(pages) || !pages.length || pages.length > 5 || pages.some(page => !validImage(page?.url))) throw new Error(typeof data.detail === 'string' ? data.detail : '图片或 PDF 上传失败');
+          images.push(...pages.map(page => ({ type: 'tipImage', attrs: { file: page }, content: [{ type: 'tipCaption' }] })));
         } catch (failure) { error.textContent = failure.message; }
         finally { uploads--; }
       }
@@ -262,7 +263,7 @@
         strike: false, underline: false, trailingNode: false, listItem: false,
         link: { openOnClick: false, isAllowedUri: validURL } }),
       ListItem.extend({ content: 'paragraph (bulletList | orderedList)?' }), TipCaption, TipImage,
-      FileHandler.configure({ consumePasteEvent: true, allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif'],
+      FileHandler.configure({ consumePasteEvent: true, allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif'],
         onPaste: (instance, files) => { uploadFiles(files); },
         onDrop: (instance, files, position) => { uploadFiles(files, position); } }),
       ],

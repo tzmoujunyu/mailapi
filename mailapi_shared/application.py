@@ -98,7 +98,8 @@ from .resource_accounts import ResourceStore, ResourceStoreError
 from .site_accounts import ADMIN_ROLES, SiteAccountError
 from .site_database import DATABASE_NAME, LEGACY_NAME, open_site_accounts
 from .accounts import SESSION_COOKIE, create_account_router, read_payload, themed_page
-from .codex_tip_content import MAX_IMAGE_BYTES, image_directory, image_file, legacy_blocks, save_image, validate_blocks
+from .codex_tip_content import MAX_IMAGE_BYTES, image_directory, image_file, legacy_blocks, validate_blocks
+from .content_uploads import save_content_upload
 from .web_security import BodyLimitMiddleware, ProxyIngress, SecurityHeadersMiddleware, UICompressionMiddleware, same_origin
 from .resource_database import DATABASE_NAME as RESOURCE_DATABASE_NAME, SECRET_DIRECTORY as RESOURCE_SECRET_DIRECTORY
 from .resource_database import FIELDS as RESOURCE_POOLS, ResourceDatabase
@@ -4503,8 +4504,7 @@ def delete_codex_tip(tip_id: str):
 async def upload_codex_tip_image(image: UploadFile = File(...)):
     try:
         raw = await image.read(MAX_IMAGE_BYTES + 1)
-        result = await run_in_threadpool(save_image, raw, image_directory(CODEX_TIPS_FILE))
-        return {"success": 1, "file": result}
+        return await run_in_threadpool(save_content_upload, raw, image_directory(CODEX_TIPS_FILE))
     finally:
         await image.close()
 

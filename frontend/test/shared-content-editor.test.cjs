@@ -70,8 +70,27 @@ test('announcement uploads use their scope and reject another scope without losi
   const before = await finance.blocks();
   app.useAsset(asset('site')); await paste();
   assert.deepEqual(await finance.blocks(), before);
-  assert.match(finance.find('error').textContent, /图片上传失败/);
+  assert.match(finance.find('error').textContent, /图片或 PDF 上传失败/);
   await assert.rejects(finance.editor.open({ blocks: [{ type: 'image', data: { file: asset('site'), caption: '' } }] }), /其他内容范围/);
+});
+
+test('a PDF inserts every returned page in order and rejects a mixed-scope response atomically', async t => {
+  const app = await page(t), finance = await app.create('finance');
+  assert.match(finance.find('image-file').accept, /application\/pdf/);
+  const first = asset('finance'), second = { ...first, url: `/api/content-images/finance/${'c'.repeat(32)}.webp` };
+  let files = [first, second];
+  app.w.fetch = async () => ({ ok: true, json: async () => ({ success: 1, file: first, files }) });
+  const upload = async () => {
+    Object.defineProperty(finance.find('image-file'), 'files', { configurable: true, value: [new app.w.File(['%PDF-fixture'], 'notice.pdf', { type: 'application/pdf' })] });
+    finance.find('image-file').dispatchEvent(new app.w.Event('change'));
+    for (let i = 0; i < 100 && finance.editor.busy(); i++) await new Promise(resolve => setImmediate(resolve));
+  };
+  await upload();
+  assert.deepEqual((await finance.blocks()).filter(block => block.type === 'image').map(block => block.data.file.url), [first.url, second.url]);
+  const before = await finance.blocks();
+  files = [first, asset('site')];await upload();
+  assert.deepEqual(await finance.blocks(), before);
+  assert.match(finance.find('error').textContent, /图片或 PDF 上传失败/);
 });
 
 test('pin-only changes require an explicit discard and saved changes stop refresh warnings', async t => {

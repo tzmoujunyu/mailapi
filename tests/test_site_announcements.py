@@ -118,3 +118,20 @@ class SiteAnnouncementTests(unittest.TestCase):
         blocks=[{"type":"image","data":{"file":{"url":"https://example.com/a.png"}}}]
         self.assertEqual(self.client.post("/api/admin/site-announcements", headers=self.admin,
             json={"title":"Bad", "blocks":blocks}).status_code,400)
+
+    def test_pdf_pages_can_be_saved_as_announcement_images_with_existing_read_permissions(self):
+        from tests.test_content_uploads import ContentUploadTests
+        for scope in ('site', 'finance'):
+            response = self.client.post('/api/announcement-images/' + scope, headers=self.admin,
+                files={'image': ('notice.pdf', ContentUploadTests().pdf(), 'application/pdf')})
+            self.assertEqual(response.status_code, 201, response.text)
+            pages = response.json()['files']
+            self.assertEqual(len(pages), 2)
+            for file in pages:
+                self.assertEqual(self.client.get(file['url']).status_code, 401)
+                self.assertEqual(self.client.get(file['url'], headers=self.reader).status_code, 200)
+            if scope == 'site':
+                result = self.client.post('/api/admin/site-announcements', headers=self.admin,
+                    json={'title': 'PDF pages', 'blocks': [{'type':'image', 'data':{'file':file}} for file in pages]})
+                self.assertEqual(result.status_code, 201, result.text)
+                self.assertEqual(len(self.items(self.reader)[0]['blocks']), 2)

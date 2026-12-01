@@ -376,7 +376,7 @@
               <select aria-label="段落格式"><option value="paragraph">正文</option><option value="h2">小标题</option><option value="h3">次级标题</option></select>
               <span class="tip-toolbar-group"><button type="button" data-tip-action="bold" aria-label="加粗" title="加粗（Ctrl / ⌘ B）" aria-pressed="false"><b>B</b></button><button type="button" data-tip-action="italic" aria-label="斜体" title="斜体（Ctrl / ⌘ I）" aria-pressed="false"><i>I</i></button><button type="button" data-tip-action="link" aria-pressed="false">链接</button><button type="button" data-tip-action="code" aria-pressed="false">行内代码</button></span>
               <span class="tip-toolbar-group"><button type="button" data-tip-action="bulletList" aria-pressed="false" title="无序列表">• 列表</button><button type="button" data-tip-action="orderedList" aria-pressed="false" title="有序列表">1. 列表</button><button type="button" data-tip-action="codeBlock" aria-pressed="false">代码块</button></span>
-              <span class="tip-toolbar-group"><button type="button" data-tip-action="image">＋ 图片</button><button type="button" data-tip-action="clear">清除格式</button><button type="button" data-tip-action="undo" aria-label="撤销" title="撤销（Ctrl / ⌘ Z）">↶</button><button type="button" data-tip-action="redo" aria-label="重做" title="重做">↷</button></span>
+              <span class="tip-toolbar-group"><button type="button" data-tip-action="image">＋ 图片 / PDF</button><button type="button" data-tip-action="clear">清除格式</button><button type="button" data-tip-action="undo" aria-label="撤销" title="撤销（Ctrl / ⌘ Z）">↶</button><button type="button" data-tip-action="redo" aria-label="重做" title="重做">↷</button></span>
             </div>
             <div id="codex-tip-link-panel" class="codex-tip-link-panel" hidden>
               <label>链接地址<input id="codex-tip-link-url" type="text" inputmode="url" autocomplete="off" placeholder="https://…" /></label>
@@ -386,10 +386,10 @@
             <div id="codex-tip-body" aria-labelledby="codex-tip-body-label"></div>
             <div id="codex-tip-preview" class="codex-tip-article" role="region" aria-label="阅读预览" hidden></div>
           </div>
-          <input id="codex-tip-image-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif" multiple hidden />
+          <input id="codex-tip-image-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif" multiple hidden />
         </div>
         <div class="codex-tip-editor-footer">
-          <p class="muted codex-tip-editor-help">支持粘贴或拖入图片；选中图片可在前后写字。单张最多 8 MB，动态图保存首帧。</p>
+          <p class="muted codex-tip-editor-help">支持图片和 PDF，单文件最多 8 MB。PDF 最多 5 页，逐页转为高清图片，不保留原文件；动态图保存首帧。</p>
           <p id="codex-tip-upload-status" class="muted" role="status"></p>
           <p id="codex-tip-error" class="bad" role="alert"></p>
           <div id="codex-tip-leave-warning" role="alert" hidden><span>修改尚未保存，确定放弃吗？</span><button class="btn" id="codex-tip-keep-editing" type="button">继续编辑</button><button class="btn btn-danger" id="codex-tip-discard" type="button">放弃修改</button></div>

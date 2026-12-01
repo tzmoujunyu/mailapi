@@ -5,7 +5,8 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
-from .codex_tip_content import MAX_IMAGE_BYTES, image_file, save_image, validate_blocks
+from .codex_tip_content import MAX_IMAGE_BYTES, image_file, validate_blocks
+from .content_uploads import save_content_upload
 from .site_accounts import ADMIN_ROLES, SiteAccountError
 
 
@@ -47,8 +48,7 @@ def install_announcement_images(app, store):
         authorize(request, scope, True)
         try:
             raw = await image.read(MAX_IMAGE_BYTES + 1)
-            file = await run_in_threadpool(save_image, raw, content_directory(store, scope), f'/api/content-images/{scope}/')
-            return {'success': 1, 'file': file}
+            return await run_in_threadpool(save_content_upload, raw, content_directory(store, scope), f'/api/content-images/{scope}/')
         except SiteAccountError as error:
             raise HTTPException(error.status_code, str(error)) from error
         finally:
