@@ -6,7 +6,7 @@ import json
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from .site_accounts import ADMIN_ROLES
+from .site_accounts import FINANCE_ADMIN_ROLES
 from .accounts import read_payload
 
 
@@ -42,7 +42,7 @@ def overdue_reminders(db, now):
 
 
 def notification_page(store, user, page=1, size=20, *, now=None):
-    admin = user.get('role') in ADMIN_ROLES
+    admin = user.get('role') in FINANCE_ADMIN_ROLES
     with store._lock, closing(store._connect()) as db, db:
         db.execute('BEGIN IMMEDIATE' if admin else 'BEGIN')
         if admin:
@@ -90,7 +90,7 @@ def install_finance_notifications(app, store):
             db.execute(f'''INSERT OR IGNORE INTO finance_notification_reads(user_id,notification_id)
                 SELECT ?,n.id FROM finance_notifications n JOIN finance_applications a ON a.id=n.application_id
                 WHERE {SCOPE} AND {ACTIVE} AND {extra}''',
-                (actor['id'],int(actor.get('role') in ADMIN_ROLES),actor['id'],*values))
+                (actor['id'],int(actor.get('role') in FINANCE_ADMIN_ROLES),actor['id'],*values))
         return {'ok':True}
 
     app.include_router(router)

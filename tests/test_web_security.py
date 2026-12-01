@@ -51,17 +51,34 @@ class WebSecurityTests(unittest.TestCase):
                 self.assertIsNone(self.store.session_user(token))
                 self.assertIsNone(self.store.login("admin", self.password, payload["totp_code"]))
 
-    def test_pre_upgrade_admin_session_and_unenrolled_manager_are_denied(self):
+    def test_pre_upgrade_admin_session_is_denied_but_managers_use_password_only(self):
         legacy = SiteAccountStore(self.store.path)
         legacy.ensure_admin(self.password)
         token, user = legacy.login("admin", self.password)
         legacy.create_user(user["id"], "manager", "fixture-entry-1673", "manager")
         secure = SiteAccountStore(self.store.path, require_admin_mfa=True)
         self.assertIsNone(secure.session_user(token))
-        self.assertIsNone(secure.login("manager", "fixture-entry-1673", self.totp.now()))
+        _, manager = secure.login("manager", "fixture-entry-1673")
+        self.assertEqual(manager["role"], "manager")
         secure.provision_admin("manager", "fixture-entry-1876", self.totp.secret)
-        _, manager = secure.login("manager", "fixture-entry-1876", self.totp.now())
+        _, manager = secure.login("manager", "fixture-entry-1876")
         self.assertTrue(manager["must_change_password"])
+
+    def test_manager_and_finance_manager_login_without_otp_after_admin_password_reset(self):
+        self.store.provision_admin("admin", self.password, self.totp.secret)
+        admin = next(user for user in self.store._data["users"].values() if user["role"] == "admin")
+        for role in ("manager", "finance_manager"):
+            user = self.store.create_user(admin["id"], role, "fixture-entry-1673", role)
+            old_token, _ = self.store.login(role, "fixture-entry-1673")
+            self.store.update_user(admin["id"], user["id"], {"password": "fixture-reset-entry"})
+            self.assertIsNone(self.store.session_user(old_token))
+            with TestClient(self.app) as client:
+                self.assertEqual(client.post("/api/auth/login", json={
+                    "username": role, "password": "fixture-entry-1673"}).status_code, 401)
+                response = client.post("/api/auth/login", json={"username": role, "password": "fixture-reset-entry"})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(self.store.session_user(client.cookies["mailapi_session"])["role"], role)
+        self.assertIsNone(self.store.login("admin", self.password))
 
     def test_admin_login_failure_reports_only_reason_and_keeps_the_public_response(self):
         self.store.provision_admin("admin", self.password, self.totp.secret)

@@ -27,6 +27,7 @@ MAX_PASSWORD_LENGTH = 128
 PASSWORD_HASHER = PasswordHasher(memory_cost=19456, time_cost=2, parallelism=1, type=Type.ID)
 PASSWORD_HASH_SLOTS = threading.BoundedSemaphore(4)
 ADMIN_ROLES = {"manager", "admin"}
+FINANCE_ADMIN_ROLES = ADMIN_ROLES | {"finance_manager"}
 MAX_BATCH_USERS = 100
 MAX_USER_NOTE_LENGTH = 80
 USERNAME_PATTERN = re.compile(r"[a-z0-9_.-]{3,64}")
@@ -278,7 +279,7 @@ class SiteAccountStore:
                 raise SiteAccountError("请先运行 python -m mailapi_shared.admin_credentials 配置 admin 密码和双因素认证")
 
     def _needs_mfa(self, user):
-        return user["role"] in ADMIN_ROLES and (self.require_admin_mfa or user.get("totp_secret"))
+        return user["role"] == "admin" and (self.require_admin_mfa or user.get("totp_secret"))
 
     def list_users(self, actor_id):
         with self._lock:
@@ -288,6 +289,14 @@ class SiteAccountStore:
     def require_admin(self, actor_id):
         with self._lock:
             return self._administrator(self._data, actor_id, admin_only=True)
+
+    def finance_payers(self, actor_id):
+        with self._lock:
+            actor = self._data["users"].get(actor_id)
+            if not actor or actor["role"] not in FINANCE_ADMIN_ROLES:
+                raise SiteAccountError("需要财务管理权限", 403)
+            return [{"id": user["id"], "username": user["username"], "note": user.get("note", ""),
+                     "groups": self.user_groups(user["id"])} for user in self._data["users"].values()]
 
     def get_user(self, user_id, *, include_note=False, include_status=False):
         with self._lock:
@@ -345,8 +354,8 @@ class SiteAccountStore:
             raise SiteAccountError("至少需要一个用户名")
         if len(usernames) > MAX_BATCH_USERS:
             raise SiteAccountError(f"一次最多创建 {MAX_BATCH_USERS} 个账户")
-        if not isinstance(role, str) or role not in {"user", "manager"}:
-            raise SiteAccountError("admin 为唯一保留账户，新增角色只能是用户或普通管理员")
+        if not isinstance(role, str) or role not in {"user", "manager", "finance_manager"}:
+            raise SiteAccountError("admin 为唯一保留账户，新增角色只能是用户、普通管理员或财务管理员")
         note = normalize_user_note(note)
         normalized = []
         seen = set()
@@ -418,8 +427,8 @@ class SiteAccountStore:
                 raise SiteAccountError("admin 账户固定。密码可通过修改本人密码更新", 403)
             if "role" in payload:
                 self._administrator(data, actor_id, admin_only=True)
-                if not isinstance(payload["role"], str) or payload["role"] not in {"user", "manager"}:
-                    raise SiteAccountError("角色只能是用户或普通管理员")
+                if not isinstance(payload["role"], str) or payload["role"] not in {"user", "manager", "finance_manager"}:
+                    raise SiteAccountError("角色只能是用户、普通管理员或财务管理员")
                 if user["role"] != payload["role"]:
                     user["role"] = payload["role"]
                     self._revoke_user_sessions(data, user_id)

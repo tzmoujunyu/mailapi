@@ -37,7 +37,7 @@ from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
 from .credential_crypto import CredentialCryptoError, CredentialKeyring
-from .site_accounts import ADMIN_ROLES
+from .site_accounts import ADMIN_ROLES, FINANCE_ADMIN_ROLES
 
 
 MAX_API_KEY_NAME = 80
@@ -1003,6 +1003,12 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
             raise HTTPException(403, "需要管理员权限")
         return user
 
+    def require_finance_admin(request: Request):
+        user = current_user(request)
+        if user.get("role") not in FINANCE_ADMIN_ROLES:
+            raise HTTPException(403, "需要财务管理员权限")
+        return user
+
     async def gateway_payload(request):
         body = await request.body()
         if len(body)>65536:
@@ -1039,7 +1045,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         if item is None:
             return None
         user = current_user(request)
-        if user.get("role") not in ADMIN_ROLES and item["user_id"] != user["id"]:
+        if user.get("role") not in FINANCE_ADMIN_ROLES and item["user_id"] != user["id"]:
             raise HTTPException(404, "未找到报销申请")
         item = hydrate_application(request, item)
         result = {key: value for key, value in item.items() if key != "user_id"}
@@ -1617,10 +1623,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.get('/api/admin/finance/payers')
     def finance_payers(request: Request):
-        actor = require_admin(request)
-        accounts = request.app.state.site_accounts
-        return {'items':[{'id':user['id'], 'username':user['username'], 'note':user.get('note',''),
-                          'groups':accounts.user_groups(user['id'])} for user in accounts.list_users(actor['id'])]}
+        actor = require_finance_admin(request)
+        return {'items': request.app.state.site_accounts.finance_payers(actor['id'])}
 
     @router.post('/api/finance/invoices/analyze')
     async def analyze_finance_invoice(request: Request, invoice: Optional[UploadFile] = File(None), app_id: Optional[str] = Form(None)):
@@ -1660,7 +1664,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                 or format not in {'csv','xlsx'} or scope not in {'mine','all'}):
             raise HTTPException(400, '报表请求无效')
         if scope == 'all' or report != 'applications':
-            require_admin(request)
+            require_finance_admin(request)
         if report == 'history':
             rows = [public_event(request, event) for event in store.finance_history() if event['action'] in {'approved','rejected'}]
         else:
@@ -1699,11 +1703,11 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         actor = current_user(request)
         draft = draft_reference(draft_id, draft_revision, actor)
         if request.url.path == '/api/admin/finance/applications':
-            require_admin(request)
+            require_finance_admin(request)
             if not payer_user_id:
                 raise HTTPException(400, '请先选择付款人')
         if payer_user_id and payer_user_id != actor['id']:
-            require_admin(request)
+            require_finance_admin(request)
             account = request.app.state.site_accounts.get_user(payer_user_id, include_note=True)
             if not account:
                 raise HTTPException(404, '未找到付款人账户，请重新选择')
@@ -1782,7 +1786,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.get("/api/admin/finance/applications")
     def admin_finance(request: Request):
-        require_admin(request)
+        require_finance_admin(request)
         return {"items": [public_application(request, item) for item in store.list_finance_applications()]}
 
     def public_event(request, event):
@@ -1804,7 +1808,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
     @router.post('/api/admin/finance/applications/{app_id}/invoice/verify')
     async def verify_finance_invoice(app_id: str, request: Request):
         from .finance_invoices import confirmed_fields
-        actor = require_admin(request)
+        actor = require_finance_admin(request)
         payload = await gateway_payload(request)
         try:
             fields = confirmed_fields(payload['fields']) if 'fields' in payload else None
@@ -1818,17 +1822,17 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.get("/api/admin/finance/history")
     def approval_history(request: Request):
-        require_admin(request)
+        require_finance_admin(request)
         return {"items": [public_event(request, event) for event in store.finance_history() if event["action"] in {"approved", "rejected"}]}
 
     @router.get("/api/admin/finance/announcements")
     def admin_announcements(request: Request):
-        require_admin(request)
+        require_finance_admin(request)
         return {"items": store.announcements(include_disabled=True)}
 
     @router.post("/api/admin/finance/applications/{app_id}/review")
     async def review_finance(app_id: str, request: Request):
-        reviewer = require_admin(request)
+        reviewer = require_finance_admin(request)
         payload = await request.json()
         try:
             item = store.review_finance_application(app_id, payload.get("status"), reviewer["id"], reviewer["username"], payload.get("note", ""), expected_version=payload.get("version"))
@@ -1840,7 +1844,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.post('/api/admin/finance/applications/{app_id}/re-review')
     async def re_review_finance(app_id: str, request: Request):
-        reviewer = require_admin(request)
+        reviewer = require_finance_admin(request)
         payload = await gateway_payload(request)
         item = store.re_review_finance_application(app_id,payload.get('status'),reviewer['id'],reviewer['username'],
                 payload.get('note'),expected_version=payload.get('version'),event_id=payload.get('event_id'))
@@ -1850,7 +1854,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.post("/api/admin/finance/announcements", status_code=201)
     async def create_announcement(request: Request):
-        admin = require_admin(request)
+        admin = require_finance_admin(request)
         payload = await gateway_payload(request)
         try:
             item = store.save_announcement(announcement_id=None, title=payload.get("title"), body=payload.get("body"), pinned=payload.get("pinned"), actor=admin["username"], blocks=payload.get("blocks"), revision=payload.get("revision"))
@@ -1860,7 +1864,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.put("/api/admin/finance/announcements/{announcement_id}")
     async def update_announcement(announcement_id: str, request: Request):
-        admin = require_admin(request)
+        admin = require_finance_admin(request)
         payload = await gateway_payload(request)
         try:
             item = store.save_announcement(announcement_id=announcement_id, title=payload.get("title"), body=payload.get("body"), pinned=payload.get("pinned"), actor=admin["username"], blocks=payload.get("blocks"), revision=payload.get("revision"))
@@ -1872,7 +1876,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.delete("/api/admin/finance/announcements/{announcement_id}")
     def delete_announcement(announcement_id: str, request: Request):
-        require_admin(request)
+        require_finance_admin(request)
         if not store.delete_announcement(announcement_id):
             raise HTTPException(404, "未找到公告")
         return {"ok": True}
@@ -1976,7 +1980,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.post("/api/admin/finance/download.zip")
     async def download_finance_batch(request: Request):
-        require_admin(request)
+        require_finance_admin(request)
         payload = await request.json()
         event_ids = payload.get("event_ids") if isinstance(payload, dict) else None
         if event_ids is not None:

@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .codex_tip_content import MAX_IMAGE_BYTES, image_file, validate_blocks
 from .content_uploads import save_content_upload
-from .site_accounts import ADMIN_ROLES, SiteAccountError
+from .site_accounts import FINANCE_ADMIN_ROLES, SiteAccountError
 
 
 def content_directory(store, scope):
@@ -40,7 +40,7 @@ def install_announcement_images(app, store):
         user = getattr(request.state, 'site_user', None)
         if not user:
             raise HTTPException(401, '请先登录')
-        if upload and (user['role'] != 'admin' if scope == 'site' else user['role'] not in ADMIN_ROLES):
+        if upload and (user['role'] != 'admin' if scope == 'site' else user['role'] not in FINANCE_ADMIN_ROLES):
             raise HTTPException(403, '无权编辑此公告')
 
     @router.post('/api/announcement-images/{scope}', status_code=201)

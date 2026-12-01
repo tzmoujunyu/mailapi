@@ -51,7 +51,7 @@
       <div id="management-panels" class="management-panels">
         <section id="users-panel" class="management-panel" role="tabpanel" aria-labelledby="users-tab">
           <div class="section-head"><h2>账户管理</h2><div class="actions"><button id="add-user" type="button" class="primary">创建账户</button><button id="batch-users" type="button">批量</button><button id="scan-initial-password" type="button">检测统一初始密码</button></div></div>
-          <p class="muted">用户按所属分组使用资源。两类管理员均可创建账户和管理分组；仅 admin 可删除账户、调整角色或重置普通管理员密码。</p>
+          <p class="muted">用户按所属分组使用资源。admin 和普通管理员可创建账户和管理分组；财务管理员负责财务管理；仅 admin 可删除账户、调整角色或重置管理员密码。</p>
           <div class="table-wrap"><table><thead><tr><th>用户名</th><th>角色</th><th>所属分组</th><th>操作</th></tr></thead><tbody id="users" data-search-scope="账户管理" data-search-tab="users-tab"></tbody></table></div>
         </section>
         <section id="groups-panel" class="management-panel" role="tabpanel" aria-labelledby="groups-tab" aria-hidden="true" inert>
@@ -67,7 +67,7 @@
       <h2 id="user-title">创建账户</h2>
       <label>用户名<input id="username" autocomplete="off" pattern="[A-Za-z0-9_.\-]{3,64}" minlength="3" maxlength="64" required><small>3–64 位字母、数字、下划线、点或短横线，登录时不区分大小写。</small></label>
       <label>备注<input id="user-note" maxlength="80" autocomplete="off" placeholder="可选"><small>组别总览优先显示备注。</small></label>
-      <label id="user-role-field">角色<select id="user-role"><option value="user">用户</option><option value="manager">普通管理员</option></select></label>
+      <label id="user-role-field">角色<select id="user-role"><option value="user">用户</option><option value="manager">普通管理员</option><option value="finance_manager">财务管理员</option></select></label>
       <label id="user-password-field">密码<input id="user-password" type="password" autocomplete="new-password"><small id="password-help">密码须为 8–128 个字符。</small></label>
       <p class="error" id="user-error" role="alert"></p>
       <div class="dialog-actions"><button type="button" data-close="user-dialog">取消</button><button class="primary" type="submit">保存</button></div>
@@ -87,7 +87,7 @@
     <form id="batch-user-form">
       <h2>批量创建账户</h2>
       <label>用户名<textarea id="batch-usernames" rows="7" maxlength="4096" placeholder="例如：\nalice\nbob\ncharlie"></textarea><small>每行一个，也可以用空格、逗号或分号分隔；一次最多 100 个。</small></label>
-      <label>统一角色<select id="batch-user-role"><option value="user">用户</option><option value="manager">普通管理员</option></select></label>
+      <label>统一角色<select id="batch-user-role"><option value="user">用户</option><option value="manager">普通管理员</option><option value="finance_manager">财务管理员</option></select></label>
       <label>统一初始密码<input id="batch-user-password" type="password" autocomplete="new-password" required><small>密码须为 8–128 个字符。所有新账户登录后都会收到改密提醒。</small></label>
       <p class="error" id="batch-user-error" role="alert"></p>
       <div class="dialog-actions"><button type="button" data-close="batch-user-dialog">取消</button><button class="primary" type="submit">添加</button></div>

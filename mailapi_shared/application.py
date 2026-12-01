@@ -2717,7 +2717,9 @@ async def access_guard(request: FastAPIRequest, call_next):
     }
     public = callback or workspace_api2api or workspace_ui_asset or path in {"/login", "/api/auth/login", "/static/theme.css", "/static/theme.js"}
     role = request_access_role(request)
-    if not public and (role is None or (requires_admin_access(request) and role != "admin")):
+    finance_management = (WORKSPACE_ENABLED and path.startswith("/api/admin/finance/")
+                          and request.state.site_user and request.state.site_user["role"] == "finance_manager")
+    if not public and (role is None or (requires_admin_access(request) and role != "admin" and not finance_management)):
         if path.startswith("/api/"):
             return JSONResponse({"detail": "需要管理员权限" if role else "请先登录"}, status_code=403 if role else 401)
         if role:

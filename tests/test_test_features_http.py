@@ -29,6 +29,10 @@ class FakeSiteAccounts:
     def list_users(self, actor_id):
         return [dict(user) for user in self.users.values()]
 
+    def finance_payers(self, actor_id):
+        return [{"id": user["id"], "username": user["username"], "note": user.get("note", ""),
+                 "groups": self.user_groups(user["id"])} for user in self.users.values()]
+
     def user_groups(self, user_id):
         return [{"id": group["id"], "name": group["name"]}
                 for group in self.groups.values() if user_id in group["member_ids"]]

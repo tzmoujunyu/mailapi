@@ -71,6 +71,24 @@ class SiteDatabaseTests(unittest.TestCase):
         self.assertEqual(reopened.interface_preferences(self.alice["id"]), settings)
         self.assertEqual(reopened.interface_preferences(self.bob["id"])["preset"], "default")
 
+    def test_finance_role_and_password_only_manager_resets_persist_in_sqlite(self):
+        migrate_site_accounts(self.root)
+        store = open_site_accounts(self.root, backend="sqlite", require_admin_mfa=True)
+        for role in ("manager", "finance_manager"):
+            user = store.create_user(self.admin_id, role, self.password, role)
+            store.update_user(self.admin_id, user["id"], {"password": "fixture-reset-entry"})
+            reopened = open_site_accounts(self.root, backend="sqlite", require_admin_mfa=True)
+            self.assertIsNone(reopened.login(role, self.password))
+            _, logged_in = reopened.login(role, "fixture-reset-entry")
+            self.assertEqual(logged_in["role"], role)
+            self.assertTrue(logged_in["must_change_password"])
+        token, _ = reopened.login("alice", self.password)
+        reopened.update_user(self.admin_id, self.alice["id"], {"role": "finance_manager"})
+        self.assertIsNone(reopened.session_user(token))
+        persisted = open_site_accounts(self.root, backend="sqlite", require_admin_mfa=True)
+        self.assertEqual(persisted.get_user(self.alice["id"])["role"], "finance_manager")
+        self.assertIsNone(persisted.login("admin", self.password))
+
     def test_failed_migration_leaves_no_database_or_temporary_file(self):
         data = json.loads(self.source.read_text())
         data["groups"][self.group["id"]]["member_ids"].append("missing-user")

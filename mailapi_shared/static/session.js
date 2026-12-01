@@ -1,5 +1,5 @@
 (() => {
-  const roleNames = { user: '用户', manager: '普通管理员', admin: 'admin' };
+  const roleNames = { user: '用户', manager: '普通管理员', finance_manager: '财务管理员', admin: 'admin' };
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (...args) => {
     const response = await nativeFetch(...args);
@@ -27,6 +27,8 @@
       bar.querySelector('[data-identity]').textContent = `${user.username} · ${translate(roleNames[user.role])}`;
       bar.querySelector('[data-groups]').textContent = groups.length
         ? `${translate('分组')} · ${groups.map(group => group.name).join('、')}` : translate('暂未加入分组');
+      const management = bar.querySelector('[data-management]');
+      if (management) management.hidden = !['admin', 'manager'].includes(user.role);
     }
     renderIdentity();
     window.addEventListener('test:session', event => {
@@ -34,8 +36,6 @@
       renderIdentity();
     });
     document.addEventListener('site:language', renderIdentity);
-    const management = bar.querySelector('[data-management]');
-    if (management) management.hidden = user.role === 'user';
     if (testSidebar) {
       (document.querySelector('.test-ui-header-actions') || testSidebar.querySelector('.test-ui-sidebar-footer')).append(bar);
       const avatar = bar.querySelector('.test-ui-avatar-button');

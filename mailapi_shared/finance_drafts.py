@@ -7,7 +7,7 @@ import re
 from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from .site_accounts import ADMIN_ROLES
+from .site_accounts import FINANCE_ADMIN_ROLES
 
 
 SCHEMA = """
@@ -82,7 +82,7 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
             raise HTTPException(400, '草稿内容格式无效或过长') from None
         user = current_user(request)
         if fields['on_behalf'] or fields['payer_user_id']:
-            if user.get('role') not in ADMIN_ROLES or fields['application_id']:
+            if user.get('role') not in FINANCE_ADMIN_ROLES or fields['application_id']:
                 raise HTTPException(403, '需要管理员权限')
             if fields['payer_user_id'] and not request.app.state.site_accounts.get_user(fields['payer_user_id']):
                 raise HTTPException(400, '付款人已不存在，请重新选择')

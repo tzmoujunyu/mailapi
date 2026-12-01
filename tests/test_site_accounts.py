@@ -393,6 +393,40 @@ class SiteAccountHTTPTests(unittest.TestCase):
         self.assertEqual(self.alice.get("/admin/access").headers["location"], "/")
         self.assertEqual(self.alice.get("/static/admin.html").headers["location"], "/")
 
+    def test_finance_manager_passes_finance_middleware_without_general_admin_access(self):
+        created = self.admin.post("/api/admin/users", json={"username": "finance", "password": "fixture-entry-1673", "role": "finance_manager"})
+        self.assertEqual(created.status_code, 201, created.text)
+        user = next(item for item in self.store._data["users"].values() if item["username"] == "finance")
+        token, _ = self.store.login("finance", "fixture-entry-1673")
+        client = TestClient(self.module.app, cookies={SESSION_COOKIE: token}, follow_redirects=False)
+        self.addCleanup(client.close)
+        for path in ("/test-features?tab=finance", "/api/admin/finance/applications", "/api/admin/finance/history", "/api/admin/finance/payers"):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, (path, response.text))
+        for path in ("/api/admin/users", "/api/admin/groups", "/api/admin/resources", "/api/admin/api2api/overview", "/api/test-ui/views/access.js", "/api/test-ui/views/admin.js", "/api/codex/accounts"):
+            self.assertEqual(client.get(path).status_code, 403, path)
+        for method, path in (("post", "/api/admin/users"), ("post", "/api/admin/groups"), ("put", "/api/admin/users/" + user["id"]), ("delete", "/api/history/account-1")):
+            self.assertEqual(client.request(method, path, json={}).status_code, 403, path)
+        self.assertEqual(client.get("/admin/access").headers["location"], "/")
+        self.assertEqual(self.emails(client), [])
+        self.admin.put("/api/admin/groups/" + self.group["id"], json={"member_ids": [self.identities["alice"]["id"], user["id"]]})
+        self.assertEqual(self.emails(client), ["owned@example.com"])
+        self.assertEqual(client.post("/api/accounts/email:other@example.com/gpt-password").status_code, 404)
+        self.assertEqual(self.emails(client, "?preview=1&user_id=" + self.identities["bob"]["id"]), ["owned@example.com"])
+        self.assertEqual(client.get("/preview?user_id=" + self.identities["bob"]["id"]).headers["location"], "/")
+
+    def test_only_super_admin_can_promote_to_finance_and_role_change_revokes_sessions(self):
+        user = self.identities["alice"]
+        path = "/api/admin/users/" + user["id"]
+        self.assertEqual(self.manager.put(path, json={"role": "finance_manager"}).status_code, 403)
+        self.assertEqual(self.admin.put(path, json={"role": "finance_manager"}).status_code, 200)
+        self.assertIsNone(self.store.session_user(self.tokens["alice"]))
+        token, finance = self.store.login("alice", "fixture-entry-1673")
+        self.assertEqual(finance["role"], "finance_manager")
+        client = TestClient(self.module.app, cookies={SESSION_COOKIE: token})
+        self.addCleanup(client.close)
+        self.assertEqual(client.put(path, json={"role": "manager"}).status_code, 403)
+
     def test_subscription_dates_are_admin_managed_and_use_calendar_months(self):
         key = "email:owned@example.com"
         path = "/api/admin/gpt/accounts/" + key
