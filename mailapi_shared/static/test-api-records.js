@@ -60,7 +60,7 @@ const apiRecordsController = (() => {
   }
   function rowCost(row,display){
     if(!row.cost_info)return money(row.quota,display);
-    return row.cost_info.amount===null?t('待核对'):'¥'+Number(row.cost_info.amount).toLocaleString(document.documentElement.lang==='en'?'en-US':'zh-CN',{maximumFractionDigits:8});
+    return row.cost_info.amount===null?t('待核对'):'¥'+Number(row.cost_info.amount).toLocaleString(document.documentElement.lang==='en'?'en-US':'zh-CN',{maximumFractionDigits:9});
   }
   function query(state){return new URLSearchParams({...state.params,page:state.page,page_size:state.size});}
   function selectOptions(id,entries,placeholder){
@@ -138,7 +138,7 @@ const apiRecordsController = (() => {
     $('api-log-stats-note').textContent=stats?'':t('用量为当前页统计');
     if(data.display.cost_metered){
       const known=data.items.reduce((sum,row)=>sum+Number(row.cost_info?.amount||0),0),pending=data.items.filter(row=>row.cost_info?.amount==null).length;
-      $('api-log-quota').textContent='¥'+known.toLocaleString('zh-CN',{maximumFractionDigits:8});
+      $('api-log-quota').textContent='¥'+known.toLocaleString('zh-CN',{maximumFractionDigits:9});
       $('api-log-stats-note').textContent=`当前页服务商计价 · ${pending} 条待核对`;
     }
     selectOptions('api-log-group',data.groups.map(value=>[value,value]),'全部分组');

@@ -34,6 +34,13 @@ test('supplier settlement replaces native quota with CNY and never presents unkn
   assert.match(el('api-log-detail').textContent,/采购来源/);assert.match(el('api-log-detail').textContent,/报价版本/);
 });
 
+test('small supplier amounts retain the ledger precision instead of displaying zero',async t=>{
+  const data=page([{...row(1),quota:0,cost_info:{amount:'0.000000001'}}]);data.display.cost_metered=true;
+  const {w,el}=setup(t,()=>data);w.records.start(false);await w.records.activate('logs');
+  assert.equal(el('api-usage-rows').querySelector('[data-log-col="cost"]').textContent,'¥0.000000001');
+  assert.equal(el('api-log-quota').textContent,'¥0.000000001');
+});
+
 test('API preferences restore page sizes, columns and privacy while relative dates use today',async t=>{
   const writes=[];
   const {w,el,calls}=setup(t,()=>page([row(1)]),{

@@ -3,7 +3,7 @@ window.ApiOperationsView=(()=>{
   const $=id=>document.getElementById(id),base='/api/admin/api2api/operations';
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const num=value=>Number(value||0).toLocaleString('zh-CN');
-  const yuan=value=>value===null||value===undefined?'待核对':'¥'+Number(value).toLocaleString('zh-CN',{maximumFractionDigits:8});
+  const yuan=value=>value===null||value===undefined?'待核对':'¥'+Number(value).toLocaleString('zh-CN',{maximumFractionDigits:9});
   const stamp=value=>value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'尚未同步';
   let admin=false,data=null,personal=null,users=[],priceAccount=null,priceData=null,pricePage=1,costUser=null;
   let saving=false,dirty=false,submitAction=null,sequence=0,leaveDecision=null,opener=null;
@@ -67,14 +67,14 @@ window.ApiOperationsView=(()=>{
     $('api-ops-account-count').textContent=`${accounts.length} / ${data.accounts.length} 个采购账号`;
     $('api-ops-metering').textContent=data.metering.enabled?'暂停内部计量':'启用内部计量';
     $('api-ops-mode').textContent=data.metering.enabled?'已启用 · 不使用钱包余额':'尚未启用 · 配置报价后可启用';
-    $('api-ops-suppliers').innerHTML=data.suppliers.map(row=>`<span class="api-tag">${esc(row.name)}${row.enabled?'':' · 报价停用'} <button type="button" class="api-link" data-ops-supplier="${row.id}">编辑</button></span>`).join(' ')||'<p class="api-hint">先添加服务商，再登记采购账号和渠道归属。</p>';
-    $('api-ops-accounts').innerHTML=accounts.map(row=>`<article class="api-ops-item"><header><strong>${esc(row.name)} <small class="api-hint">${esc(suppliers.get(row.supplier_id)?.name)} · ${esc(row.billing_group||'标准档位')}</small></strong><div class="api-actions"><button type="button" data-ops-account="${row.id}">编辑</button><button type="button" data-ops-sync="${row.id}" ${['autodl','qianwen'].includes(suppliers.get(row.supplier_id)?.kind)?'':'disabled title="此来源暂无可用的公开报价接口，请导入或手动确认"'}>同步报价</button><button type="button" data-ops-prices="${row.id}">查看报价</button></div></header><p>同步：${esc(stamp(row.last_sync))} · ${row.sync_enabled?'每小时自动同步':'手动同步'}</p>${row.sync_error?`<p class="api-bad">${esc(row.sync_error)}</p>`:''}</article>`).join('')||`<p class="api-hint">${accountQuery?'没有匹配的采购账号。':'暂无采购账号。账号别名用于区分实际共享账单与容量；这里不填写登录密码。'}</p>`;
+    $('api-ops-suppliers').innerHTML=data.suppliers.map(row=>`<button type="button" class="api-tag" data-ops-supplier="${row.id}" title="${esc("编辑服务商 "+row.name)}" aria-label="${esc("编辑服务商 "+row.name)}"><span>${esc(row.name)}${row.enabled?'':' · 报价停用'}</span><svg aria-hidden="true" viewBox="0 0 24 24"><use href="/static/test-api-icons.svg#edit"></use></svg></button>`).join(' ')||'<p class="api-hint">先添加服务商，再登记采购账号和渠道归属。</p>';
+    $('api-ops-accounts').innerHTML=accounts.map(row=>`<article class="api-ops-item"><header><strong>${esc(row.name)} <small class="api-hint">${esc(suppliers.get(row.supplier_id)?.name)} · ${esc(row.billing_group||'标准档位')}</small></strong><div class="api-actions"><button type="button" data-ops-account="${row.id}">编辑</button><button type="button" data-ops-sync="${row.id}" ${['autodl','qianwen'].includes(suppliers.get(row.supplier_id)?.kind)?'':'disabled title="此来源暂无可用的公开报价接口，请导入或手动确认"'}>同步报价</button><button type="button" data-ops-prices="${row.id}">查看报价</button></div></header><p>同步：${esc(stamp(row.last_sync))} · ${row.sync_enabled?'每小时自动同步':['autodl','qianwen'].includes(suppliers.get(row.supplier_id)?.kind)?'手动同步':'通过导入或手动确认报价'}</p>${row.sync_error?`<p class="api-bad">${esc(row.sync_error)}</p>`:''}</article>`).join('')||`<p class="api-hint">${accountQuery?'没有匹配的采购账号。':'暂无采购账号。账号别名用于区分实际共享账单与容量；这里不填写登录密码。'}</p>`;
     renderChannels();
     const query=$('api-ops-user-search').value.toLowerCase();
     $('api-ops-users').innerHTML=users.filter(row=>`${row.username} ${row.note}`.toLowerCase().includes(query)).map(row=>{
       const s=row.usage,l=s.limits,paused=data.metering.enabled&&((l.token_limit!==null&&s.monthly.tokens>=l.token_limit)||(l.amount_limit!==null&&Number(s.monthly.amount)>=Number(l.amount_limit)));
       const meter=(value,maximum,label)=>maximum===null?'':`<meter class="api-ops-limit-meter" min="0" max="${Math.max(1,Number(maximum))}" value="${Math.min(Number(value),Math.max(1,Number(maximum)))}" aria-label="${esc(row.username+' '+label+'使用情况')}" title="${esc(num(Number(value))+' / '+num(Number(maximum)))}"></meter>`;
-      return `<tr><td>${esc(row.username)}<small>${esc(row.note)}</small><span class="api-ops-user-state ${paused?'api-bad':'api-dim'}">${paused?'已暂停新调用':data.metering.enabled?'按上限核验':'计量未启用'}</span></td><td>${num(s.monthly.tokens)}${meter(s.monthly.tokens,l.token_limit,'Token')}</td><td>${yuan(s.monthly.amount)}${meter(s.monthly.amount,l.amount_limit,'人民币')}${s.monthly.unpriced?`<small>${s.monthly.unpriced} 条费用待核对</small>`:''}</td><td>${l.token_limit===null?'不限':num(l.token_limit)} Token<br>${l.amount_limit===null?'不限':yuan(l.amount_limit)}</td><td><div class="api-actions"><button type="button" class="api-link" data-ops-limits="${esc(row.id)}">使用上限</button><button type="button" class="api-link" data-ops-user-costs="${esc(row.id)}">计价记录</button></div></td></tr>`;
+      return `<tr><td><span class="api-ops-user-name" title="${esc(row.username)}">${esc(row.username)}</span><small class="api-ops-user-note" title="${esc(row.note)}">${esc(row.note)}</small><span class="api-ops-user-state ${paused?'api-bad':'api-dim'}">${paused?'已暂停新调用':data.metering.enabled?'按上限核验':'计量未启用'}</span></td><td>${num(s.monthly.tokens)}${meter(s.monthly.tokens,l.token_limit,'Token')}</td><td>${yuan(s.monthly.amount)}${meter(s.monthly.amount,l.amount_limit,'人民币')}${s.monthly.unpriced?`<small>${s.monthly.unpriced} 条费用待核对</small>`:''}</td><td>${l.token_limit===null?'不限':num(l.token_limit)} Token<br>${l.amount_limit===null?'不限':yuan(l.amount_limit)}</td><td><div class="api-actions"><button type="button" class="api-link" data-ops-limits="${esc(row.id)}">使用上限</button><button type="button" class="api-link" data-ops-user-costs="${esc(row.id)}">计价记录</button></div></td></tr>`;
     }).join('')||'<tr><td colspan="5" class="api-empty">没有符合条件的用户</td></tr>';
   }
   function renderChannels(){
@@ -91,7 +91,7 @@ window.ApiOperationsView=(()=>{
   }
   function supplierEditor(id){
     const row=data.suppliers.find(row=>row.id===id),presets=data.presets;
-    open(row?'编辑服务商':'添加服务商',field('名称','name',row?.name||presets.qiqi.name, 'text','required maxlength="80"')+select('平台类型','kind',Object.entries(presets).map(([id,p])=>[id,p.name]),row?.kind||'qiqi')+field('官网（HTTPS）','website',row?.website||presets.qiqi.website,'url')+check('启用报价来源（不改变渠道开关）','enabled',row?row.enabled:true),async()=>{
+    open(row?'编辑服务商':'添加服务商',field('名称','name',row?.name||presets.qiqi.name, 'text','required maxlength="80"')+select('平台类型','kind',Object.entries(presets).map(([id,p])=>[id,p.name]),row?.kind||'qiqi')+field('官网（HTTPS）','website',row?.website??presets.qiqi.website,'url')+check('启用报价来源（不改变渠道开关）','enabled',row?row.enabled:true),async()=>{
       const v=values();await request(base+'/suppliers'+(row?'/'+row.id:''),row?'PUT':'POST',{...v,enabled:checked('enabled'),...(row?{revision:row.revision}:{})});
     });
     $('api-ops-form').elements.kind.addEventListener('change',event=>{if(!row){const p=presets[event.target.value];$('api-ops-form').elements.name.value=p.name;$('api-ops-form').elements.website.value=p.website;}});
@@ -139,11 +139,26 @@ window.ApiOperationsView=(()=>{
     if(rule.mode==='unpriced')return '价格待确认';
     if(rule.mode==='request')return yuan(rule.request_price)+' / 次';
     if(rule.mode==='scheduled')return '分时动态价格 · 北京时间';
-    return rule.tiers.map(tier=>`${tier.max_input_tokens===null?'其余输入':`输入 ≤${num(tier.max_input_tokens)}`}：输入 ${yuan(tier.rates.input)} / 输出 ${yuan(tier.rates.output)} 每百万 Token${tier.rates.cache_read!==undefined?' · 缓存读取 '+yuan(tier.rates.cache_read):''}${tier.rates.cache_write_5m!==undefined?' · 缓存写入5m '+yuan(tier.rates.cache_write_5m):''}${tier.rates.cache_write_1h!==undefined?' · 缓存写入1h '+yuan(tier.rates.cache_write_1h):''}`).join('；');
+    return rule.tiers.map((tier,index)=>`${inputRange(rule.tiers,index)}：输入 ${yuan(tier.rates.input)} / 输出 ${yuan(tier.rates.output)} 每百万 Token${tier.rates.cache_read!==undefined?' · 缓存读取 '+yuan(tier.rates.cache_read):''}${tier.rates.cache_write_5m!==undefined?' · 缓存写入5m '+yuan(tier.rates.cache_write_5m):''}${tier.rates.cache_write_1h!==undefined?' · 缓存写入1h '+yuan(tier.rates.cache_write_1h):''}`).join('；');
+  }
+  function inputRange(tiers,index){
+    const maximum=tiers[index].max_input_tokens,previous=index?tiers[index-1].max_input_tokens:null;
+    return maximum===null?(index?'输入 > '+num(previous):'全部输入'):(index?num(previous)+' < 输入 ≤ '+num(maximum):'输入 ≤ '+num(maximum));
+  }
+  function ruleTable(rule){
+    if(rule.mode==='scheduled'){
+      const clock=value=>String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');
+      const days=['周一','周二','周三','周四','周五','周六','周日'];
+      return `<p class="api-hint">北京时间，按请求开始时刻匹配时段。</p>`+rule.periods.map(period=>`<section class="api-ops-schedule"><h5>${esc(period.weekdays.length===7?'每天':period.weekdays.map(day=>days[day-1]).join('、'))} ${clock(period.start_minute)}–${clock(period.end_minute)}</h5>${ruleTable(period.rule)}</section>`).join('')+`<section class="api-ops-schedule"><h5>其余时段</h5>${ruleTable(rule.default)}</section>`;
+    }
+    if(rule.mode!=='token')return `<p class="api-hint">${esc(rateDescription(rule))}</p>`;
+    const fields=Object.entries({input:'输入',output:'输出',cache_read:'缓存读取',cache_write_5m:'缓存写入 5m',cache_write_1h:'缓存写入 1h'}).filter(([name])=>['input','output','cache_read'].includes(name)||rule.tiers.some(tier=>tier.rates[name]!==undefined));
+    return `<p class="api-hint">人民币／百万 Token；输入含缓存，按整笔请求选择一档。</p><div class="api-table-wrap"><table aria-label="服务商分档价格"><thead><tr><th>输入长度</th>${fields.map(([,label])=>`<th>${label}</th>`).join('')}</tr></thead><tbody>${rule.tiers.map((tier,index)=>`<tr><th>${esc(inputRange(rule.tiers,index))}</th>${fields.map(([name])=>`<td>${tier.rates[name]===undefined?'待确认':yuan(tier.rates[name])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   function modelPrices(offers){
     if(!offers?.length)return '<p class="api-hint">实际采购价格尚未确认，费用将标为待核对。</p>';
-    return offers.map(row=>`<article class="api-ops-item"><header><strong>${esc(row.supplier)}</strong><span class="api-ops-price-state">已确认报价</span></header><p>上游模型：${esc(row.model)}</p><p>${esc(rateDescription(row.rule))}</p><p class="api-ops-price-source">${esc(row.source)} · 价格版本 ${esc(row.price_id)}</p><details><summary>完整计价规则</summary><pre>${esc(JSON.stringify(row.rule,null,2))}</pre></details></article>`).join('');
+    const grouped=new Map();for(const row of offers){const previous=grouped.get(row.price_id);if(previous)previous.channels++;else grouped.set(row.price_id,{...row,channels:1});}
+    return `<div class="api-ops-list">`+[...grouped.values()].map(row=>`<article class="api-ops-item"><header><strong>${esc(row.supplier)}</strong><span class="api-ops-price-state">${row.rule.mode==='subscription'?'已登记套餐':row.rule.mode==='unpriced'?'价格待确认':'已确认报价'}</span></header><p>上游模型：${esc(row.model)} · 适用 ${row.channels} 条渠道</p>${ruleTable(row.rule)}<p class="api-ops-price-source">${esc(row.source)} · 价格版本 ${esc(row.price_id)}</p><details><summary>完整计价规则</summary><pre>${esc(JSON.stringify(row.rule,null,2))}</pre></details></article>`).join('')+'</div>';
   }
   function renderPrices(){
     const query=$('api-ops-price-search').value.toLowerCase(),state=$('api-ops-price-state').value;
@@ -221,7 +236,7 @@ window.ApiOperationsView=(()=>{
     return leaveDecision.promise;
   }
   dialog.addEventListener('cancel',event=>{event.preventDefault();if(!$('api-ops-discard').hidden)resolveLeave(false);else close();});
-  dialog.addEventListener('close',()=>{resolveLeave(!dirty);sequence++;dirty=false;submitAction=null;$('api-ops-body').innerHTML='';(opener?.isConnected?opener:$('api-ops-refresh')).focus({preventScroll:true});});
+  dialog.addEventListener('close',()=>{resolveLeave(!dirty);sequence++;dirty=false;submitAction=null;$('api-ops-body').innerHTML='';(opener?.isConnected&&!opener.disabled?opener:$('api-ops-refresh')).focus({preventScroll:true});});
   $('api-ops-discard-confirm').addEventListener('click',()=>{dirty=false;resolveLeave(true);dialog.close();});
   $('api-ops-keep').addEventListener('click',()=>{resolveLeave(false);$('api-ops-body').querySelector('input,select,textarea')?.focus({preventScroll:true});});
   window.addEventListener('beforeunload',event=>{if(dirty||saving){event.preventDefault();event.returnValue='';}});

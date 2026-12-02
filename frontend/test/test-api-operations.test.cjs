@@ -100,3 +100,14 @@ test('quote state and keyword remain after confirmation',async t=>{
  w.document.querySelector('[data-ops-confirm="price"]').click();await tick();await tick();
  assert.equal(el('api-ops-price-state').value,'pending');assert.equal(el('api-ops-price-search').value,'test-model');
 });
+
+test('model quotes merge identical channel prices and show complete scheduled tiers',t=>{
+ const {w}=fixture(t,false),tier={mode:'token',tiers:[{max_input_tokens:32000,rates:{input:'1',output:'2'}},{max_input_tokens:null,rates:{input:'4',output:'8',cache_read:'0.1'}}]};
+ const row={price_id:'same-price',supplier:'服务商',model:'model',source:'official',rule:tier};
+ const schedule={mode:'scheduled',timezone:'Asia/Shanghai',periods:[{weekdays:[1,2,3,4,5,6,7],start_minute:540,end_minute:720,rule:tier}],default:{mode:'request',request_price:'0.2'}};
+ const host=w.document.createElement('div');host.innerHTML=w.ApiOperationsView.modelPrices([row,row,{...row,price_id:'scheduled-price',rule:schedule}]);
+ assert.equal(host.querySelectorAll('article').length,2);assert.match(host.textContent,/适用 2 条渠道/);
+ assert.match(host.textContent,/输入 > 32,000/);assert.match(host.textContent,/09:00–12:00/);
+ assert.match(host.textContent,/其余时段/);assert.match(host.textContent,/¥0.2 \/ 次/);
+ assert.match(host.textContent,/缓存读取/);assert.ok(host.querySelector('table'));
+});
