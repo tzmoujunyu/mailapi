@@ -454,4 +454,5 @@ byId('batch-resources').disabled = true;
 byId('scan-initial-password').disabled = true;
 
 window.addEventListener('focus', () => { if (!document.querySelector('dialog[open]')) load(); });
-load();
+const initialAccessLoad = load();
+window.WorkspacePage?.waitUntil(initialAccessLoad);

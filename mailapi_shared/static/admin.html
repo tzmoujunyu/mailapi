@@ -1822,12 +1822,8 @@
         finally { codexTipForm.inert = false; codexTipSave.disabled = codexTipCancel.disabled = false; }
       });
 
-      loadCodexTips();
-      loadAccounts();
-      loadMailboxes();
-      loadCodingPlans();
-      loadRelayAccounts();
-      loadFilters();
+      const initialConsoleLoad = Promise.all([loadCodexTips(), loadAccounts(), loadMailboxes(), loadCodingPlans(), loadRelayAccounts(), loadFilters()]);
+      window.WorkspacePage?.waitUntil(initialConsoleLoad);
       function refreshPanels(all = false) {
         if (document.hidden) return;
         const active = id => all || document.getElementById(id).getAttribute('aria-hidden') !== 'true';

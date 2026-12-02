@@ -18,7 +18,7 @@ print(json.dumps(data))
 `], {cwd: root, env: {...process.env, UV_CACHE_DIR: '/private/tmp/mailapi-uv-cache'}, encoding: 'utf8'}));
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
-function fixture(t, {initial = 'features', real = false, previewUser = ''} = {}) {
+function fixture(t, {initial = 'features', real = false, previewUser = '', beforeMount} = {}) {
   const initialPath = previewUser ? '/preview?user_id=' + previewUser
     : {features: '/test-features', home: '/', access: '/admin/access', admin: '/admin'}[initial];
   const dom = new JSDOM(real ? pages[initial].html : `<html><head><style data-test-page-style="${initial}"></style></head><body><div class="test-page-view" data-test-view="${initial}"><input id="draft"><div class="management-search"><input id="search"></div></div></body></html>`, {
@@ -82,6 +82,7 @@ function fixture(t, {initial = 'features', real = false, previewUser = ''} = {})
   const router = w.createWorkspaceRouter({loadController: async name => ({mount(context) {
     contexts.set(name, context);
     mounts.set(name, (mounts.get(name) || 0) + 1);
+    beforeMount?.(name,context);
     if (real) {
       w.eval(pages[name].code.replace('export function ', 'function ') + ';window.fixtureMount = mount;');
       w.fixtureMount(context);
@@ -92,6 +93,83 @@ function fixture(t, {initial = 'features', real = false, previewUser = ''} = {})
   }})});
   return {w, router, calls, mounts, contexts, intervals, block: value => {blocked = value;}, fail: value => {fail = value;}, delay: value => {slow = value;}};
 }
+
+test('a cold page is not shown before its first data is ready, and repeated clicks share its controller', async t => {
+  let release, started;
+  const loaded = new Promise(resolve => {release=resolve;});
+  const mounting = new Promise(resolve => {started=resolve;});
+  const {w,router,mounts}=fixture(t,{beforeMount(name,context){if(name==='access'){
+    context.window.WorkspacePage.waitUntil(loaded.then(()=>{context.document.querySelector('#draft').value='ready data';}));started();
+  }}});
+  await router.ready;
+  const first=router.navigate('/admin/access');await mounting;
+  assert.equal(w.document.querySelector('[data-test-view]').dataset.testView,'features');
+  const repeated=router.navigate('/admin/access');await settle();
+  assert.equal(mounts.get('access'),1);
+  release();await Promise.all([first,repeated]);
+  assert.equal(w.document.querySelector('[data-test-view]').dataset.testView,'access');
+  assert.equal(w.document.querySelector('#draft').value,'ready data');
+});
+
+test('a slow initial page cannot block another destination or take it back after finishing',async t=>{
+  let release;
+  const {w,router}=fixture(t,{beforeMount(name,context){if(name==='features')context.window.WorkspacePage.waitUntil(new Promise(resolve=>{release=resolve;}));}});
+  await settle();
+  assert.equal(w.document.querySelector('[data-test-view]').hasAttribute('data-test-loading'),true);
+  await router.navigate('/');
+  assert.equal(w.location.pathname,'/');
+  release();await router.ready;
+  assert.equal(w.document.querySelector('[data-test-view]').dataset.testView,'home');
+  assert.equal(w.document.querySelector('[data-test-view]').hasAttribute('data-test-loading'),false);
+});
+
+test('actual account rows finish loading before the page replaces the previous screen',async t=>{
+  const {w,router}=fixture(t,{real:true});await router.ready;
+  let release,requested;const waiting=new Promise(resolve=>{release=resolve;});const started=new Promise(resolve=>{requested=resolve;});
+  const original=w.fetch;w.fetch=async(...args)=>{if(String(args[0])==='/api/admin/users'){requested();await waiting;}return original(...args);};
+  const next=router.navigate('/admin/access');await started;
+  assert.equal(w.document.querySelector('[data-test-view]').dataset.testView,'features');
+  release();await next;
+  assert.equal(w.document.querySelector('[data-test-view]').dataset.testView,'access');
+  assert.match(w.document.getElementById('users').textContent,/alice/);
+  assert.equal(w.document.querySelector('[data-test-view]').hasAttribute('data-test-loading'),false);
+});
+
+test('edits made while a destination loads are checked again before leaving',async t=>{
+  let release,started;const response=new Promise(resolve=>{release=resolve;});const mounting=new Promise(resolve=>{started=resolve;});
+  const {w,router,contexts}=fixture(t,{beforeMount(name,context){if(name==='access'){context.window.WorkspacePage.waitUntil(response);started();}}});
+  await router.ready;let dirty=false,checks=0;
+  contexts.get('features').window.ApiOperationsView={canLeave(){checks++;return !dirty;}};
+  const next=router.navigate('/admin/access');await mounting;
+  dirty=true;const field=w.document.getElementById('draft');field.value='new unsaved input';field.dispatchEvent(new w.Event('input',{bubbles:true}));
+  release();await next;
+  assert.equal(checks,2);assert.equal(w.location.pathname,'/test-features');assert.equal(field.value,'new unsaved input');
+});
+
+test('page and controller transfers overlap the mandatory session validation',async t=>{
+  const {w,router,calls}=fixture(t);await router.ready;
+  let release;const identity=new Promise(resolve=>{release=resolve;});const original=w.fetch;
+  w.fetch=async(...args)=>{if(String(args[0])==='/api/auth/me')await identity;return original(...args);};
+  const next=router.navigate('/admin/access');await settle();
+  assert.ok(calls.includes('/admin/access'));
+  assert.equal(w.document.querySelector('[data-test-view]').dataset.testView,'features');
+  release();await next;assert.equal(w.location.pathname,'/admin/access');
+});
+
+test('finance does not wait for the API gateway, and the API cost data is requested with its other core data',async t=>{
+  const {w,router,calls}=fixture(t,{initial:'home',real:true});await router.ready;
+  await router.navigate('/test-features#view-finance');
+  assert.equal(w.document.querySelector('.workspace-view.active').dataset.view,'finance');
+  assert.ok(!calls.includes('/api/api2api/engine'));
+  assert.ok(!calls.includes('/api/admin/api2api/config'));
+  assert.ok(!calls.includes('/api/api2api/keys'));
+  let release;const engine=new Promise(resolve=>{release=resolve;});const original=w.fetch;
+  w.fetch=async(...args)=>{if(String(args[0])==='/api/api2api/engine')await engine;return original(...args);};
+  const next=router.navigate('/test-features#view-api2api');await settle();await settle();
+  assert.ok(calls.includes('/api/api2api/costs'));
+  assert.equal(w.document.querySelector('.workspace-view.active').dataset.view,'finance');
+  release();await next;assert.equal(w.document.querySelector('.workspace-view.active').dataset.view,'api2api');
+});
 
 test('all sidebar routes keep the same shell and cached page state, with one controller per page', async t => {
   const f = fixture(t);

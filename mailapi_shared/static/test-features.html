@@ -380,14 +380,15 @@
           const title = titles[name] || titles.overview;
           document.getElementById('overview-search-holder').hidden = name !== 'overview';
           document.getElementById('workspace-title').textContent = title;
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          if (!window.WorkspacePage) window.scrollTo({ top: 0, behavior: 'instant' });
         }
-        function showHashView() {
-          const name = location.hash.startsWith('#view-') ? location.hash.slice(6) : 'overview';
+        function showHashView(hash = location.hash) {
+          if (typeof hash !== 'string') hash = location.hash;
+          const name = hash.startsWith('#view-') ? hash.slice(6) : 'overview';
           showView(views.some(view => view.dataset.view === name) ? name : 'overview');
         }
         window.addEventListener('hashchange', showHashView);
-        showHashView();
+        showHashView(new URL(window.WorkspacePage?.url || location.href).hash);
       })();
     </script>
   </body>

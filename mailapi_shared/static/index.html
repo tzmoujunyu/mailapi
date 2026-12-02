@@ -658,9 +658,8 @@
         codexTipDetail.scrollTop = 0;
       });
       window.CodexTipContent.imageGallery(document.getElementById('codex-tip-detail-body'), codexTipDetail);
-      loadCodexTips();
-      refreshAccounts();
-      refreshResources();
+      const initialResourceLoad = Promise.all([loadCodexTips(), refreshAccounts(), refreshResources()]);
+      window.WorkspacePage?.waitUntil(initialResourceLoad);
       setInterval(() => { if (!document.hidden) refreshAccounts(); }, 3000);
       setInterval(() => { if (!document.hidden) refreshResources(); }, 30000);
       setInterval(updateTotpCountdown, 250);

@@ -53,7 +53,7 @@ for (const role of ['user', 'finance_manager', 'manager', 'admin']) {
     assert.equal(el('api-admin-tab').hidden, !apiAdmin);
     assert.equal(el('api-audit-tab').hidden, !apiAdmin);
     assert.equal(calls.some(([url]) => url === '/api/admin/finance/applications'), financeAdmin);
-    assert.equal(calls.some(([url]) => url.startsWith('/api/admin/api2api/')), apiAdmin);
+    assert.equal(calls.some(([url]) => url.startsWith('/api/admin/api2api/')), false);
     if (financeAdmin) {
       assert.equal(el('dashboard-review').textContent, '3');
       assert.equal(el('admin-finance-rows').querySelectorAll('[data-review][data-result="approved"]').length, 3, el('finance-status').textContent);
@@ -72,8 +72,12 @@ for (const role of ['user', 'finance_manager', 'manager', 'admin']) {
     }
     w.document.dispatchEvent(new w.CustomEvent('test:view-enter'));
     await tick();
-    assert.equal(calls.some(([url]) => url.startsWith('/api/admin/api2api/')), apiAdmin);
+    assert.equal(calls.some(([url]) => url.startsWith('/api/admin/api2api/')), false);
+    w.location.hash='#view-api2api';
+    w.dispatchEvent(new w.HashChangeEvent('hashchange'));
+    await tick();await tick();
     assert.equal(el('api-key-list').textContent.includes('My key'), true);
+    if(apiAdmin){el('api-admin-tab').click();await tick();assert.equal(calls.some(([url])=>url.startsWith('/api/admin/api2api/')),true);}
   });
 }
 

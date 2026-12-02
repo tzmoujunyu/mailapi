@@ -13,16 +13,28 @@ const apiController = (() => {
   const date = value => value ? new Date(value).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
   const baseUrl = `${location.origin}/v1`;
   let isAdmin = false, activeTab = 'overview', keys = [], usage = {items:[]}, engine = {}, quotaUser = null, revokeKey = null, keyDialogVersion = 0, adminUsage = [], adminGatewayReady = false, limitsKey = null, limitsVersion = 0, limitsSnapshot = '', editorMode = null, menuTrigger = null, calendarMonth = new Date();
+  let tabSequence = 0, adminLoading = null;
   function message(id, value, success = false) { $(id).textContent = t(value); $(id).classList.toggle('success',success); }
   function tab(name) {
     if ((name === 'settings' || name === 'audit') && !isAdmin) return;
+    const token = ++tabSequence;
+    if (name === 'settings') {
+      message('api-key-status','正在加载…');
+      return loadAdmin().then(() => {
+        if (token !== tabSequence) return;
+        showTab(name); message('api-key-status','');
+      }).catch(error => { if (token === tabSequence) message('api-key-status',error.message); });
+    }
+    if (adminLoading && $('api-key-status').textContent === t('正在加载…')) message('api-key-status','');
+    showTab(name);
+  }
+  function showTab(name) {
     activeTab = name;
+    document.querySelectorAll('[data-api-tab]').forEach(node => node.setAttribute('aria-pressed',String(node.dataset.apiTab === name)));
+    document.querySelectorAll('[data-api-panel]').forEach(node => { node.hidden = node.dataset.apiPanel !== name; });
     apiRecordsController.activate(name);
     window.ApiFlowView?.activate(name);
     window.ApiAdmissionView?.activate(name);
-    window.ApiOperationsView?.activate(name);
-    document.querySelectorAll('[data-api-tab]').forEach(node => node.setAttribute('aria-pressed',String(node.dataset.apiTab === name)));
-    document.querySelectorAll('[data-api-panel]').forEach(node => { node.hidden = node.dataset.apiPanel !== name; });
   }
   function renderKeys() {
     const query = $('api-key-search').value.trim().toLowerCase();
@@ -86,17 +98,19 @@ const apiController = (() => {
     const max = Math.max(1,...days.map(day => totals.get(day)?.tokens || 0));
     $('api-chart').innerHTML = `<svg viewBox="0 0 600 170" role="img" aria-label="${esc(t('最近 30 天 Token 用量'))}"><line x1="0" y1="139" x2="600" y2="139"/>${days.map((day,i) => { const row = totals.get(day) || {tokens:0,requests:0}, height = 115 * row.tokens / max; return `<rect x="${i*20+3}" y="${139-height}" width="12" height="${Math.max(height,1)}" rx="3" tabindex="0"><title>${day}: ${num(row.tokens)} Token · ${num(row.requests)} ${esc(t('请求'))}</title></rect>${[0,14,29].includes(i) ? `<text x="${i*20}" y="163" text-anchor="${i===29 ? 'end' : 'start'}">${day.slice(5)}</text>` : ''}`; }).join('')}</svg>`;
   }
-  async function load() {
+  async function load({summaryOnly = false} = {}) {
     const results = await Promise.allSettled([
       api('/api/api2api/keys').then(data => { keys = data.items; renderKeys(); }),
       api('/api/api2api/usage').then(data => { usage = data; renderUsage(); }),
-      api('/api/api2api/engine').then(data => { engine = data || {}; renderEngine(); }),
+      summaryOnly ? null : api('/api/api2api/engine').then(data => { engine = data || {}; renderEngine(); }),
+      summaryOnly ? null : window.ApiOperationsView?.refreshPersonal(),
     ]);
     const failure = results.find(result => result.status === 'rejected');
     if (failure) message('api-key-status',failure.reason.message);
-    await apiRecordsController.refresh();
-    await window.ApiFlowView?.refresh();
-    try { await window.ApiOperationsView?.refreshPersonal(); } catch(error) { message('api-key-status',error.message); }
+    if (!summaryOnly) {
+      Promise.resolve(apiRecordsController.refresh()).catch(error => message('api-key-status',error.message));
+      Promise.resolve(window.ApiFlowView?.refresh()).catch(error => message('api-key-status',error.message));
+    }
   }
   async function loadChannels() {
     if (!adminGatewayReady) { $('api-channels').textContent = t('请先配置并启用网关连接。'); return; }
@@ -112,6 +126,11 @@ const apiController = (() => {
     $('admin-api-usage-rows').innerHTML = filtered.map(row => `<tr><td data-i18n-skip>${esc(row.username || row.user_id)}<small>${esc(row.user_note)}</small></td><td class="api-number">${num(row.requests)}</td><td class="api-number">${num(row.prompt_tokens)}</td><td class="api-number">${num(row.completion_tokens)}</td><td class="api-number">${num(row.total_tokens)}</td><td><button type="button" class="api-link" data-quota-user="${esc(row.user_id)}" data-quota-name="${esc(row.username || row.user_id)}" ${adminGatewayReady?'':'disabled'}>${esc(t('调整额度'))}</button></td></tr>`).join('') || `<tr><td colspan="6" class="api-empty" data-ui-text>${esc(t(query?'没有符合条件的用户。':'创建密钥或发起调用后显示用户。'))}</td></tr>`;
   }
   async function loadAdmin() {
+    if (adminLoading) return adminLoading;
+    adminLoading = refreshAdminData();
+    try { await adminLoading; } finally { adminLoading = null; }
+  }
+  async function refreshAdminData() {
     const [config,data] = await Promise.all([api('/api/admin/api2api/config'),api('/api/admin/api2api/usage')]);
     const native = config.configured && config.engine==='newapi';
     adminGatewayReady = native && config.enabled===true;
@@ -128,8 +147,8 @@ const apiController = (() => {
     $('api-verify').disabled = !adminGatewayReady;
     adminUsage = data.items;
     renderAdminUsage();
-    await loadChannels();
-    await window.ApiOperationsView?.refreshAdmin();
+    if (window.ApiOperationsView) await window.ApiOperationsView.refreshAdmin();
+    else await loadChannels();
   }
   async function copy(value, id) {
     try { await navigator.clipboard.writeText(value); $(id).textContent = t('已复制'); }
@@ -236,7 +255,7 @@ const apiController = (() => {
   $('api-key-search').addEventListener('input',renderKeys);
   $('api-key-filter').addEventListener('change',renderKeys);
   $('api-user-search').addEventListener('input',renderAdminUsage);
-  $('api-refresh').addEventListener('click',async () => { const button = $('api-refresh'); button.disabled = true; message('api-key-status',''); try { await Promise.all([load(),isAdmin ? loadAdmin() : null]); } catch(error) { message('api-key-status',error.message); } finally { button.disabled = false; } });
+  $('api-refresh').addEventListener('click',async () => { const button = $('api-refresh'); button.disabled = true; message('api-key-status',''); try { await Promise.all([load(),isAdmin && activeTab==='settings' ? loadAdmin() : null]); } catch(error) { message('api-key-status',error.message); } finally { button.disabled = false; } });
   async function keyAction(event) {
     const button=event.target.closest('button');
     if(!button || button.disabled)return;

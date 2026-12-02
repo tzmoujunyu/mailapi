@@ -27,11 +27,15 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
   const translate = text => window.SiteLanguage?.t(text) || text;
   const financeEvents = new Set(['finance:changed', 'finance:notifications-changed', 'finance:open-application']);
 
-  function createView(root, page, styles) {
+  function createView(root, page, styles, url = location.href) {
+    root.dataset.loadingLabel = translate('正在加载页面…');
     const view = {root, page, styles, search: null, active: false, mounted: false, scroll: new Map()};
+    const startup = [];
+    view.startup = startup;
     const documentEvents = [], windowEvents = [], intervals = new Set();
     const subscriptions = new AbortController();
     const localWindow = Object.create(null);
+    localWindow.WorkspacePage = {url, waitUntil: promise => startup.push(Promise.resolve(promise))};
     localWindow.__USER_PREVIEW__ = root.hasAttribute('data-test-preview-user');
     localWindow.__PREVIEW_USER_ID__ = root.dataset.testPreviewUser || '';
     function findAll(selector) {
@@ -97,7 +101,9 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
 
   async function mount(view) {
     const controller = view.controller || await loadController(view.page);
-    controller.mount(view.context);
+    await controller.mount(view.context);
+    await Promise.all(view.startup);
+    await window.TestUI?.enhanceResources(view.root);
     // The editor is the only lazy, page-bound script. Vendor libraries keep their
     // normal loader, while the editor receives the console's own DOM scope.
     const performance = view.context.window.PagePerformance;
@@ -109,6 +115,11 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
         : loadScript(source);
     }
     view.mounted = true;
+  }
+
+  function reveal(view) {
+    view.root.removeAttribute('data-test-loading');
+    view.root.removeAttribute('aria-busy');
   }
 
   function moveSearch(view) {
@@ -158,6 +169,7 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
       moveSearch(view);
     }
     current = view;
+    reveal(view);
     view.active = true;
     document.title = view.title;
     if (push && url.href !== location.href) history.pushState(null, '', url);
@@ -171,39 +183,42 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
     window.dispatchEvent(new CustomEvent('test:navigation'));
   }
 
+  async function mayLeave(url, push) {
+    const local = current.context.window;
+    if(url.href!==current.url) for (const editor of [window.SiteAnnouncementEditor,local.FinanceAnnouncementEditor,local.FinanceDrafts,local.CodexTipEditor,local.ApiOperationsView]) {
+      if(editor?.canLeave && !await editor.canLeave()) {
+        if(!push)history.replaceState(null,'',current.url);
+        return false;
+      }
+    }
+    return true;
+  }
+
   async function navigate(input, {push = true, restore = false} = {}) {
     const url = new URL(input, location.href);
     const route = routeFor(url);
     if (!route) return false;
-    if(url.href!==current.url) for (const editor of [window.SiteAnnouncementEditor,current.context.window.FinanceAnnouncementEditor]) {
-      if(editor?.canLeave && !await editor.canLeave()) {
-        if(!push)history.replaceState(null,'',current.url);
-        return true;
-      }
-    }
-    if(url.href!==current.url && current.context.window.FinanceDrafts && !await current.context.window.FinanceDrafts.canLeave()) {
-      if(!push)history.replaceState(null,'',current.url);
-      return true;
-    }
-    if(url.href!==current.url && current.context.window.CodexTipEditor?.canLeave && !await current.context.window.CodexTipEditor.canLeave()) {
-      if(!push)history.replaceState(null,'',current.url);
-      return true;
-    }
-    if(url.href!==current.url && current.context.window.ApiOperationsView?.canLeave && !await current.context.window.ApiOperationsView.canLeave()) {
-      if(!push)history.replaceState(null,'',current.url);
-      return true;
-    }
+    if (!await mayLeave(url, push)) return true;
     const {page, key} = route;
     const token = ++sequence;
     pending?.abort();
     pending = new AbortController();
     status.hidden = true;
     current.root.setAttribute('aria-busy', 'true');
+    const openDialogs = new Set(document.querySelectorAll('dialog[open]'));
+    const edits = new AbortController();
+    let edited = false;
+    for (const type of ['input','change']) document.addEventListener(type, () => { edited = true; }, {signal:edits.signal});
     const progress = setTimeout(() => {
       if (token === sequence) { status.textContent = translate('正在加载…'); status.hidden = false; }
     }, 150);
     try {
       let view = views.get(key);
+      // Keep the same session check, but overlap independent HTML/code transfers.
+      const documentRequest = !view ? fetch(url.pathname + url.search, {cache: 'no-store', signal: pending.signal}) : null;
+      const controllerRequest = !view ? loadController(page) : null;
+      documentRequest?.catch(() => {});
+      controllerRequest?.catch(() => {});
       const session = await fetch('/api/auth/me', {cache: 'no-store', signal: pending.signal});
       if (token !== sequence) return true;
       if (session.status === 401) { location.assign('/login'); return true; }
@@ -221,7 +236,7 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
       window.dispatchEvent(new CustomEvent('test:session', {detail: identity}));
       if (current !== view) {
         if (!view) {
-          const response = await fetch(url.pathname + url.search, {cache: 'no-store', signal: pending.signal});
+          const response = await documentRequest;
           if (token !== sequence) return true;
           if (new URL(response.url || url, location.href).pathname === '/login') {
             location.assign('/login');
@@ -238,27 +253,31 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
           if (accountId && root.dataset.testAccountId !== accountId) { location.assign(url.href); return true; }
           root.querySelectorAll('script').forEach(script => script.remove());
           const styles = [...parsed.querySelectorAll('[data-test-page-style]')];
-          view = createView(root, page, styles);
+          view = createView(root, page, styles, url.href);
           view.title = parsed.title;
           // Load code before changing the content, so a failed request keeps
           // the current screen and the navigation controls usable.
           try {
-            [view.controller] = await Promise.all([loadController(page), loadStyles(styles)]);
+            [view.controller] = await Promise.all([controllerRequest, loadStyles(styles)]);
             if (token !== sequence) { styles.forEach(style => style.remove()); return true; }
-            view.active = true;
-            await mount(view);
-            view.active = false;
+            views.set(key, view);
+            view.ready = mount(view);
+            await view.ready;
           } catch (error) {
             view.dispose();
             styles.forEach(style => style.remove());
+            if (views.get(key) === view) views.delete(key);
             throw error;
           }
-          views.set(key, view);
         }
       }
+      await view.ready;
+      if (token !== sequence) return true;
+      await view.context.window.WorkspacePage.prepare?.(url);
+      if (token !== sequence) return true;
+      if ((edited || [...document.querySelectorAll('dialog[open]')].some(dialog => !openDialogs.has(dialog))) && !await mayLeave(url, push)) return true;
       if (token !== sequence) return true;
       activate(view, url, {push, restore});
-      window.TestUI?.enhanceResources(view.root);
       return true;
     } catch (error) {
       if (token !== sequence || error.name === 'AbortError') return true;
@@ -267,6 +286,7 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
       if (!push) history.replaceState(null, '', current.url);
       return true;
     } finally {
+      edits.abort();
       clearTimeout(progress);
       if (token === sequence) {
         current.root.removeAttribute('aria-busy');
@@ -285,7 +305,17 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
   current = initial;
   initial.active = true;
   moveSearch(initial);
-  const ready = mount(initial).then(() => { initial.entered = true; window.TestUI?.enhanceResources(initial.root); });
+  initial.root.setAttribute('data-test-loading', '');
+  initial.root.setAttribute('aria-busy', 'true');
+  initial.ready = mount(initial);
+  const ready = initial.ready.then(() => initial.context.window.WorkspacePage.prepare?.(new URL(initial.url))).then(() => {
+    initial.entered = true;
+    if (sequence === 0) reveal(initial);
+  }).catch(() => {
+    if (sequence !== 0) return;
+    initial.root.dataset.loadingLabel = translate('页面加载失败，请刷新重试');
+    status.textContent = translate('页面加载失败，请刷新重试'); status.hidden = false;
+  });
   document.addEventListener('click', event => {
     const link = event.target.closest('a[href]');
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
@@ -293,10 +323,10 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
     const url = new URL(link.href);
     if (!routeFor(url)) return;
     event.preventDefault();
-    ready.then(() => navigate(url));
+    navigate(url);
   });
-  window.addEventListener('popstate', () => { ready.then(() => navigate(location.href, {push: false, restore: true})); });
-  const router = {navigate: (...args) => ready.then(() => navigate(...args)), ready};
+  window.addEventListener('popstate', () => { navigate(location.href, {push: false, restore: true}); });
+  const router = {navigate, ready};
   window.TestNavigation = router;
   return router;
 }

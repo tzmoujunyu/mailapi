@@ -7,7 +7,10 @@
 .finance-notice-note { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; font-weight:400; margin:6px 0; }
 .notice-panel-pagination { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:10px; font-size:12px; }
 .test-page-view { display: contents; }
-.test-navigation-status { position: fixed; bottom: 18px; left: 50%; z-index: 90; margin: 0; padding: 9px 16px; border: 1px solid var(--test-line); border-radius: 12px; background: var(--test-card); color: var(--test-ink); box-shadow: var(--test-shadow); font-size: 13px; }
+.test-page-view[data-test-loading] { display:block;position:relative;height:calc(100dvh - var(--test-header-height,56px));min-height:300px;overflow:hidden; }
+.test-page-view[data-test-loading] > * { visibility:hidden; }
+.test-page-view[data-test-loading]::before { content:attr(data-loading-label);position:absolute;top:28px;left:24px;right:24px;padding:32px;border:1px solid var(--test-line);border-radius:16px;background:var(--test-card);color:var(--test-muted);text-align:center; }
+.test-navigation-status { position:fixed;top:calc(var(--test-header-height,56px) + 8px);right:20px;z-index:90;max-width:calc(100vw - 80px);margin:0;padding:8px 14px;border:1px solid var(--test-line);border-radius:10px;background:var(--test-card);color:var(--test-muted);box-shadow:var(--test-shadow);font-size:13px;pointer-events:none; }
 body.test-ui-page:not(.test-ui-login) { --test-header-height: 56px; padding-top: var(--test-header-height); }
 .test-ui-header {
   box-sizing: border-box; width: 100%; max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0;

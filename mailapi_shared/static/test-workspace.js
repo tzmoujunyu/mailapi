@@ -123,8 +123,11 @@
       byId('workspace-load-status').textContent = failures ? '部分资源加载失败，请刷新页面重试。' : '';
     });
   }
-  loadResources();
-  document.addEventListener('test:view-enter', loadResources);
+  window.WorkspaceOverview = {load:loadResources};
+  if (!window.WorkspacePage) {
+    loadResources();
+    document.addEventListener('test:view-enter', loadResources);
+  }
 
   request('/api/auth/me').then(({user}) => {
     if (user.role !== 'admin') return;

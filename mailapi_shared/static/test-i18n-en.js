@@ -1,4 +1,6 @@
 window.MILVLG_EN = {
+  "正在加载页面…": "Loading page…",
+  "页面加载失败，请刷新重试": "Page failed to load. Refresh to retry.",
   "＋ 图片 / PDF": "+ Image / PDF",
   "支持图片和 PDF，单文件最多 8 MB。PDF 最多 5 页，逐页转为高清图片，不保留原文件；动态图保存首帧。": "Images and PDFs up to 8 MB per file. PDFs support up to 5 pages, converted to high-resolution images without retaining the PDF. Animated images use the first frame.",
   "图片或 PDF 须为 1 字节至 8 MB": "Each image or PDF must be between 1 byte and 8 MB",

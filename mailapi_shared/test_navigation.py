@@ -40,7 +40,7 @@ def prepare_workspace_page(page, name, *, performance_monitor=True):
         return re.sub(r"\s*/?>$", ' data-test-page-style="' + name + '">', match.group(0))
 
     page = re.sub(r'<style\b[^>]*>|<link\b(?=[^>]*rel="stylesheet")[^>]*>', style, page)
-    page = re.sub(r"(<body[^>]*>)", rf'\1<div class="test-page-view" data-test-view="{name}">', page, count=1)
+    page = re.sub(r"(<body[^>]*>)", rf'\1<div class="test-page-view" data-test-view="{name}" data-test-loading data-loading-label="正在加载页面…" aria-busy="true">', page, count=1)
     mode = 'test' if performance_monitor else 'disabled'
     page = page.replace('data-performance-monitor="disabled"', f'data-performance-monitor="{mode}"', 1)
     if 'data-performance-monitor=' not in page:

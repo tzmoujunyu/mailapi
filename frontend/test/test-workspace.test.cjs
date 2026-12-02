@@ -44,6 +44,7 @@ test('the overview uses own applications and enabled keys, and links switch the 
     const changed = new Promise(resolve => w.addEventListener('hashchange', resolve, {once: true}));
     w.document.querySelector(`.overview-grid a[href="#view-${view}"]`).click();
     await changed;
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(w.document.querySelector('.workspace-view.active').dataset.view, view);
   }
 });

@@ -40,6 +40,21 @@ test('displayed Base URL, its copy button and copied request example use the pub
   el('api-copy-example').click();await tick();assert.equal(copied,el('api-example').textContent);
 });
 
+test('slow gateway settings stay hidden until ready and cannot replace a later tab choice',async t=>{
+  let release;
+  const response=new Promise(resolve=>{release=resolve;});
+  const {w,el,calls}=setup(t,url=>url==='/api/admin/api2api/config'?response:url==='/api/admin/api2api/usage'?{items:[]}:null);
+  w.apiUnderTest.start(true);
+  el('api-admin-tab').click();el('api-admin-tab').click();
+  assert.equal(w.document.querySelector('[data-api-panel="settings"]').hidden,true);
+  assert.equal(calls.filter(([url])=>url==='/api/admin/api2api/config').length,1);
+  w.document.querySelector('[data-api-tab="keys"]').click();
+  release({configured:false});await tick();await tick();
+  assert.equal(w.document.querySelector('[data-api-panel="keys"]').hidden,false);
+  assert.equal(w.document.querySelector('[data-api-panel="settings"]').hidden,true);
+  assert.equal(el('api-key-status').textContent,'');
+});
+
 test('native key is shown once and cleared when its dialog closes; user never requests admin data',async t => {
   const key = 'sk-fixture-only-never-persist';
   const {w,el,calls,submit} = setup(t,(url,options) => options.method==='POST' ? {item:{id:'new-key',api_key:key}} : null);

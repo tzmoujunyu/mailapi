@@ -220,8 +220,8 @@
       filter();
       if (table.preference) preferenceControls.push({table, state, sort, filter});
     }
-    window.ViewPreferences?.read('resources').then(settings => {
-      if (preferencesTouched || !container.isConnected) return;
+    return window.ViewPreferences?.read('resources').then(settings => {
+      if (preferencesTouched || (!container.isConnected && !root.matches?.('[data-test-view]'))) return;
       for (const {table, state, sort, filter} of preferenceControls) {
         const savedState = settings?.[`${table.preference}Status`], savedSort = settings?.[`${table.preference}Sort`];
         if (table.states.includes(savedState)) state.value = savedState;
