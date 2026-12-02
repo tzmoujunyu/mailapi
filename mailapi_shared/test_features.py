@@ -1023,6 +1023,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     from .api_admission import install_api_admission
     install_api_admission(app, store, gateway, require_admin)
+    from .api_operations_routes import install_api_operations
+    api_operations = install_api_operations(app, store, gateway, current_user, require_admin, gateway_payload)
 
     def user_snapshot(request: Request):
         user = current_user(request)
