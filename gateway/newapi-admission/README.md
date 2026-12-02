@@ -1,4 +1,4 @@
-# 测试网关并发扩展
+# 内部网关并发与计量扩展
 
 在官方 NewAPI `v1.0.0-rc.51` 的固定提交
 `c9c6da2786b6a0912215127e78e28fbc6650c85f` 上叠加本目录源码。
@@ -74,7 +74,7 @@ uv run --offline --python .venv/bin/python python scripts/verify_api_admission.p
 本模块的容量参数是同时进行中的请求数；RPM / TPM 仍由上游执行，不把未核实的套餐数字作为本地额度。
 服务商限额归属、来源和待核实项见 [上游容量核查](../../docs/upstream-capacity-2026-11-27.md)。
 
-## 内部成本计量桥接（测试版）
+## 内部成本计量桥接
 
 `GET/PUT /api/option/milvlg_cost_bridge` 沿用原生 Root 鉴权，只保存认证摘要，使用比较后更新。
 只有本站持有加密内部凭据的请求可以绕开原生钱包计价，使用网站账户 Token／人民币上限；普通请求保持原行为。
