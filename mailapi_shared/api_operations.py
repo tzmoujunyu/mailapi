@@ -119,6 +119,7 @@ def normalize_rule(raw, _depth=0):
     mode = raw.get('mode')
     if mode not in {'token','request','subscription','unpriced','scheduled'} or raw.get('currency','CNY')!='CNY':
         raise ApiOperationsError('价格规则须使用人民币，未知规则请标为待确认')
+    if _depth and mode not in {'token','request'}:raise ApiOperationsError('分时价格须明确每个时段的 Token 或按次价格')
     rule = {'mode':mode,'currency':'CNY','note':text(raw.get('note',''),'价格说明',1000,empty=True)}
     if mode=='request':
         rule['request_price'] = str(decimal(raw.get('request_price')))
@@ -209,7 +210,8 @@ class ApiOperations:
         website=text(payload.get('website',''),'官网',500,empty=True)
         if website:
             from urllib.parse import urlsplit
-            url=urlsplit(website)
+            try:url=urlsplit(website)
+            except ValueError:raise ApiOperationsError('官网地址格式无效') from None
             if url.scheme!='https' or not url.hostname or url.username or url.password or url.query or url.fragment:
                 raise ApiOperationsError('官网须为不含凭据的 HTTPS 地址')
         enabled=payload.get('enabled',True)
@@ -217,7 +219,9 @@ class ApiOperations:
         with self.store._lock, closing(self.store._connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             if identifier:
-                self.revision(db,'api_suppliers',identifier,payload.get('revision'))
+                previous=self.revision(db,'api_suppliers',identifier,payload.get('revision'))
+                if previous['kind']!=kind and db.execute('SELECT 1 FROM api_supplier_accounts WHERE supplier_id=? LIMIT 1',(identifier,)).fetchone():
+                    raise ApiOperationsError('已有账号的服务商不能变更类型，请新建服务商记录')
                 db.execute('UPDATE api_suppliers SET name=?,kind=?,website=?,enabled=?,revision=revision+1 WHERE id=?',(name,kind,website,int(enabled),identifier))
             else:
                 identifier=secrets.token_hex(16)
@@ -233,8 +237,9 @@ class ApiOperations:
         if type(enabled) is not bool:raise ApiOperationsError('同步状态无效')
         with self.store._lock, closing(self.store._connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
-            supplier=db.execute('SELECT id FROM api_suppliers WHERE id=?',(payload.get('supplier_id'),)).fetchone()
+            supplier=db.execute('SELECT id,kind FROM api_suppliers WHERE id=?',(payload.get('supplier_id'),)).fetchone()
             if not supplier:raise ApiOperationsError('服务商不存在',404)
+            if enabled and supplier['kind'] not in {'autodl','qianwen'}:raise ApiOperationsError('此来源暂不支持公开报价自动同步，请导入或手动确认')
             if identifier:
                 previous=self.revision(db,'api_supplier_accounts',identifier,payload.get('revision'))
                 if previous['supplier_id']!=payload['supplier_id']:raise ApiOperationsError('已有账号不能改属其他服务商')

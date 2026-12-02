@@ -1258,7 +1258,9 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
     async def list_user_keys(request: Request):
         user = current_user(request)
         if store.api2api_config_public().get('engine') == 'newapi':
-            return {'items':await gateway.list_keys(user['id'])}
+            rows=await gateway.list_keys(user['id'])
+            rows=await anyio.to_thread.run_sync(request.app.state.api_cost_ledger.decorate_keys,user['id'],gateway.config()['base_url'][:-3],rows)
+            return {'items':rows}
         rows = store.list_api_keys(user['id'])
         return {'items':[{**row,'available_here':False,
                           'revocable':not row['revoked'], 'can_copy':False,
@@ -1315,7 +1317,11 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.post('/api/api2api/models')
     async def available_api_models(request: Request):
-        return JSONResponse(await gateway.models(current_user(request)['id']),headers={'Cache-Control':'no-store, private'})
+        data=await gateway.models(current_user(request)['id'])
+        ledger=request.app.state.api_cost_ledger;origin=gateway.config()['base_url'][:-3]
+        if (await anyio.to_thread.run_sync(ledger.settings,origin))['enabled']:
+            data=await anyio.to_thread.run_sync(ledger.decorate_catalog,origin,await gateway.cost_channels(),data)
+        return JSONResponse(data,headers={'Cache-Control':'no-store, private'})
 
     @router.get('/api/api2api/models/performance')
     async def api_model_performance(request: Request, model: str=Query(...,min_length=1,max_length=120)):
@@ -1343,7 +1349,9 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                             end_timestamp: int=0, type: int=0):
         user = current_user(request)
         filters = api_log_filters(request,page,page_size,start_timestamp,end_timestamp,type)
-        return JSONResponse(await gateway.log_page(user['id'],filters,page,page_size),headers={'Cache-Control':'no-store, private'})
+        data=await gateway.log_page(user['id'],filters,page,page_size)
+        data=await anyio.to_thread.run_sync(request.app.state.api_cost_ledger.decorate_logs,user['id'],gateway.config()['base_url'][:-3],data)
+        return JSONResponse(data,headers={'Cache-Control':'no-store, private'})
 
     @router.get('/api/api2api/logs/export')
     async def export_api_logs(request: Request, start_timestamp: int=0, end_timestamp: int=0, log_type: int=Query(0,alias='type'), format: str='csv'):
@@ -1367,7 +1375,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                     path = Path(file.name)
                     os.chmod(path,0o600)
                     columns = ['id','created_at','type','token_name','model_name','is_stream','prompt_tokens',
-                               'completion_tokens','quota','charged_amount','currency','use_time','request_id','upstream_request_id','billing']
+                               'completion_tokens','quota','charged_amount','currency','use_time','request_id','upstream_request_id','billing','cost_info']
                     writer = csv.writer(file) if format=='csv' else None
                     if writer:
                         writer.writerow(columns)
@@ -1376,6 +1384,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                         if await request.is_disconnected():
                             raise HTTPException(499,'导出已取消')
                         data = await gateway.log_page(user['id'],filters,page,100,include_summary=page==1)
+                        data=await anyio.to_thread.run_sync(request.app.state.api_cost_ledger.decorate_logs,user['id'],gateway.config()['base_url'][:-3],data)
                         if expected is None:
                             expected = data['total']
                             display = data['display']
@@ -1386,8 +1395,9 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                                 raise HTTPException(409,'日志顺序已变化，请重试导出')
                             previous = row['id']
                             amount = Decimal(str(row['quota']))/Decimal(str(display['divisor'])) if type(row.get('quota')) in {int,float} else None
-                            row = {**row,'charged_amount':str(amount) if amount is not None else None,
-                                   'currency':display['symbol'] if display['unit']=='currency' else 'quota'}
+                            cost=row.get('cost_info')
+                            row = {**row,'charged_amount':cost['amount'] if cost is not None else str(amount) if amount is not None else None,
+                                   'currency':'CNY' if cost is not None else display['symbol'] if display['unit']=='currency' else 'quota'}
                             if writer:
                                 values = [json.dumps(row[name],ensure_ascii=False) if isinstance(row.get(name),dict) else row.get(name,'') for name in columns]
                                 writer.writerow(["'"+value if isinstance(value,str) and value.startswith(('=','+','-','@','\t','\r')) else value for value in values])
@@ -1554,13 +1564,31 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         for name in ('openai-beta','openai-project','openai-organization','idempotency-key','x-client-request-id'):
             if name in request.headers:
                 headers[name] = request.headers[name]
+        metered=None
+        ledger=request.app.state.api_cost_ledger
+        from .api_operations import ApiOperationsError
+        if request.method=='POST' and (await anyio.to_thread.run_sync(ledger.settings,key['engine_origin']))['enabled']:
+            try:
+                if proxy_path.strip('/') not in {'chat/completions','completions','messages','responses','embeddings'}:
+                    raise ApiOperationsError('内部计量暂支持对话、Responses 和 Embeddings 端点；此端点尚未接入用量核对',400)
+                linked=await anyio.to_thread.run_sync(partial(store.gateway_user,key['engine_origin'],key['user_id'],create=False))
+                channels=await gateway.cost_channels()
+                metered=await anyio.to_thread.run_sync(ledger.begin,key,key['engine_origin'],model,channels,(linked or {}).get('remote_id'))
+                headers.update(metered['headers'])
+            except ApiOperationsError as error:
+                return JSONResponse({'error':{'message':str(error),'type':'usage_limit_error','code':'usage_limit' if error.status_code==429 else 'metering_unavailable'}},status_code=error.status_code)
+            except NewAPIError:
+                return JSONResponse({'error':{'message':'无法核验网关计量配置，请稍后重试','type':'upstream_error'}},status_code=503)
         started = time.perf_counter()
+        streaming=False;metered_status=502
         try:
             upstream_request = client_holder["client"].build_request(request.method, target, params=list(request.query_params.multi_items()), headers=headers, content=body)
             upstream = await relay_while_connected(request, client_holder["client"].send(upstream_request, stream=True))
+            metered_status=upstream.status_code
             response_type = upstream.headers.get("content-type", "")
             response_headers = {name: value for name, value in upstream.headers.items() if name.lower() in {"content-type", "cache-control",'retry-after','x-request-id'}}
             if "text/event-stream" in response_type:
+                streaming=True
                 response_headers.update({'X-Accel-Buffering':'no','Cache-Control':'no-cache'})
                 collector = _StreamUsage()
 
@@ -1579,6 +1607,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                     finally:
                         with anyio.CancelScope(shield=True):
                             await upstream.aclose()
+                            if metered:await anyio.to_thread.run_sync(ledger.finish,metered['id'],upstream.status_code)
                             collector.feed(b'\n')
                             prompt, completion, total = collector.usage
                             await record_api_usage(key_id=key["id"], user_id=key["user_id"], model=model,
@@ -1608,6 +1637,9 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                                prompt_tokens=0, completion_tokens=0, total_tokens=0, status_code=502,
                                request_ms=int((time.perf_counter() - started) * 1000), error=type(error).__name__)
             return JSONResponse({"error": {"message": "Upstream API unavailable", "type": "upstream_error"}}, status_code=502)
+        finally:
+            if metered and not streaming:
+                with anyio.CancelScope(shield=True):await anyio.to_thread.run_sync(ledger.finish,metered['id'],metered_status)
 
     @router.get("/api/finance/announcements")
     def list_announcements(request: Request):

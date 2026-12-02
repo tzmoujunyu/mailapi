@@ -1,0 +1,29 @@
+#view-api2api .api-ops-summary { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px; }
+#view-api2api .api-ops-summary strong { display:block;font-size:23px;margin:8px 0;font-variant-numeric:tabular-nums; }
+#view-api2api .api-ops-toolbar { display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0; }
+#view-api2api .api-ops-toolbar input { width:min(360px,100%); }
+#view-api2api .api-ops-toolbar .api-hint { margin-left:auto; }
+#view-api2api .api-ops-list { display:grid;gap:12px; }
+#view-api2api .api-ops-item { padding:14px;border:1px solid var(--api-line);border-radius:12px; }
+#view-api2api .api-ops-item header { display:flex;align-items:center;gap:10px;justify-content:space-between; }
+#view-api2api .api-ops-item p { margin:8px 0;color:var(--api-muted);font-size:12px;overflow-wrap:anywhere; }
+#view-api2api .api-ops-dialog { width:min(960px,calc(100vw - 32px));max-width:960px;max-height:90dvh;padding:24px; }
+#view-api2api .api-ops-dialog .api-dialog-heading { position:sticky;top:0;background:var(--api-panel);z-index:1;padding-bottom:14px; }
+#view-api2api .api-ops-dialog textarea { min-height:160px;resize:vertical;font:12px/1.6 ui-monospace,monospace; }
+#view-api2api .api-ops-dialog pre { white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;font-size:12px;background:var(--api-soft);padding:12px;border-radius:8px; }
+#view-api2api .api-ops-dialog details { margin:10px 0;padding:10px;border:1px solid var(--api-line);border-radius:8px; }
+#view-api2api .api-ops-dialog summary { cursor:pointer; }
+#view-api2api .api-ops-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px; }
+#view-api2api .api-ops-dialog .api-form { gap:16px; }
+#view-api2api #api-ops-body { display:grid;gap:16px; }
+#view-api2api .api-ops-dialog .api-dialog-actions { position:sticky;bottom:0;padding:14px 0;background:var(--api-panel);border-top:1px solid var(--api-line);z-index:1; }
+#view-api2api .api-ops-discard { padding:14px;border:1px solid var(--api-line);border-radius:10px;background:var(--api-soft); }
+#view-api2api .api-ops-status { min-height:20px; }
+#view-api2api .api-ops-price-source { overflow-wrap:anywhere;font-size:12px;color:var(--api-muted); }
+#view-api2api .api-ops-price-state { font-size:12px;color:var(--api-accent); }
+#view-api2api .api-ops-source-table td { vertical-align:top; }
+@media(max-width:700px) {
+ #view-api2api .api-ops-summary,#view-api2api .api-ops-grid { grid-template-columns:1fr; }
+ #view-api2api .api-ops-dialog { padding:16px; }
+ #view-api2api .api-ops-item header { align-items:flex-start;flex-wrap:wrap; }
+}

@@ -52,7 +52,7 @@
 
 源码来自 [官方固定版本](https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.51)，
 遵循其 [AGPL-3.0 许可证](https://github.com/QuantumNous/new-api/blob/v1.0.0-rc.51/LICENSE)。
-构建脚本校验源压缩包 SHA-256，从中恢复三个被修改的原文件，再应用源码覆盖和少量 hook，
+构建脚本校验源压缩包 SHA-256，从中恢复被修改的原文件，再应用源码覆盖和少量 hook，
 可重复构建，并输出二进制 SHA-256。完整源码和工具链不提交到本站仓库。
 
 ```sh
@@ -73,3 +73,23 @@ uv run --offline --python .venv/bin/python python scripts/verify_api_admission.p
 
 本模块的容量参数是同时进行中的请求数；RPM / TPM 仍由上游执行，不把未核实的套餐数字作为本地额度。
 服务商限额归属、来源和待核实项见 [上游容量核查](../../docs/upstream-capacity-2026-11-27.md)。
+
+## 内部成本计量桥接（测试版）
+
+`GET/PUT /api/option/milvlg_cost_bridge` 沿用原生 Root 鉴权，只保存认证摘要，使用比较后更新。
+只有本站持有加密内部凭据的请求可以绕开原生钱包计价，使用网站账户 Token／人民币上限；普通请求保持原行为。
+Key 的权限、到期、原生用户身份及模型授权仍由网关校验。内部认证、追踪和已定价渠道标头在中间件中读取后删除，不传给上游。
+配置不会自动开启；网站管理端确认启用后生效。仅同步／流式文本与 Embeddings 端点已接入，不包括异步任务或 WebSocket。
+
+计价按原生结算日志中的实际渠道与网站捕获的不可变价格版本完成；未知用量或价格不当作零。核对日志不保存对话正文。
+人民币上限账户仅允许本次已确认价格的兼容渠道，保留原生分组、优先级、协议、映射和会话边界。
+网站和网关之间的配置意图先加密持久化，网络响应丢失可以重试恢复，切换时不截断进行中的调用。
+
+```sh
+uv run --offline --python .venv/bin/python python scripts/verify_api_costs.py \
+  --binary runtime-test/newapi-cost-build/new-api-admission \
+  --build-info runtime-test/newapi-cost-build/build.json \
+  --output /private/tmp/mailapi-cost-verification.json
+```
+
+该脚本只启动一次性模拟服务商，不使用真实 Key、不产生模型费用。更多规则见[内部 API 设计](../../docs/api-provider-cost-plan-20261202.md)。

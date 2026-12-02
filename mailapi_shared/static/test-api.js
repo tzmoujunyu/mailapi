@@ -20,6 +20,7 @@ const apiController = (() => {
     apiRecordsController.activate(name);
     window.ApiFlowView?.activate(name);
     window.ApiAdmissionView?.activate(name);
+    window.ApiOperationsView?.activate(name);
     document.querySelectorAll('[data-api-tab]').forEach(node => node.setAttribute('aria-pressed',String(node.dataset.apiTab === name)));
     document.querySelectorAll('[data-api-panel]').forEach(node => { node.hidden = node.dataset.apiPanel !== name; });
   }
@@ -53,7 +54,7 @@ const apiController = (() => {
       const ipLabel=ipCount?`${num(ipCount)} ${t('条 IP 规则')}`:ips;
       const expiry=row.expired_at===-1?t('永不'):typeof row.expired_at==='number'?new Date(row.expired_at*1000).toLocaleDateString(document.documentElement.lang==='en'?'en-US':'zh-CN'):'—';
       const copy=row.can_copy?`<button type="button" class="api-icon-button api-key-inline-copy" data-copy-key="${esc(row.id)}" title="${esc(t('复制密钥'))}" aria-label="${esc(t('复制密钥')+' '+row.name)}">${icon('copy')}</button>`:'';
-      return `<tr><td><span data-i18n-skip>${esc(row.name)}</span><div class="api-key-secret-line"><small data-i18n-skip>${esc(row.key_prefix)}…</small>${copy}</div></td><td><span class="${row.enabled?'api-good':'api-dim'}" data-ui-text>${esc(t(status))}</span></td><td class="api-number">${row.provider==='newapi'?num(row.used_quota):'—'}</td><td><span class="api-key-limits" title="${esc(models)}" data-ui-text>${esc(models)}</span></td><td><span class="api-key-limits" title="${esc(ips)}" data-ui-text>${esc(ipLabel)}</span></td><td class="api-key-time"><small><span>${esc(t('创建时间'))}</span><time title="${esc(date(row.created_at))}" data-i18n-skip>${esc(relative(row.created_at))}</time></small><small><span>${esc(t('最后使用'))}</span><time title="${esc(date(row.last_used_at))}" data-i18n-skip>${esc(relative(row.last_used_at))}</time></small></td><td class="api-key-expiry" data-ui-text>${esc(expiry)}</td><td><div class="api-key-actions">${actions || '—'}</div></td></tr>`;
+      return `<tr><td><span data-i18n-skip>${esc(row.name)}</span><div class="api-key-secret-line"><small data-i18n-skip>${esc(row.key_prefix)}…</small>${copy}</div></td><td><span class="${row.enabled?'api-good':'api-dim'}" data-ui-text>${esc(t(status))}</span></td><td class="api-number">${row.internal_cost?num(row.used_tokens):row.provider==='newapi'?num(row.used_quota):'—'}</td><td><span class="api-key-limits" title="${esc(models)}" data-ui-text>${esc(models)}</span></td><td><span class="api-key-limits" title="${esc(ips)}" data-ui-text>${esc(ipLabel)}</span></td><td class="api-key-time"><small><span>${esc(t('创建时间'))}</span><time title="${esc(date(row.created_at))}" data-i18n-skip>${esc(relative(row.created_at))}</time></small><small><span>${esc(t('最后使用'))}</span><time title="${esc(date(row.last_used_at))}" data-i18n-skip>${esc(relative(row.last_used_at))}</time></small></td><td class="api-key-expiry" data-ui-text>${esc(expiry)}</td><td><div class="api-key-actions">${actions || '—'}</div></td></tr>`;
     }).join('') || `<tr><td colspan="8" class="api-empty" data-ui-text>${esc(t('没有符合条件的密钥。'))}</td></tr>`;
     $('api-active-keys').textContent = num(keys.filter(row => row.enabled).length);
     $('dashboard-keys').textContent = keys.filter(row => row.enabled).length;
@@ -72,6 +73,7 @@ const apiController = (() => {
     $('api-engine-description').textContent = t('密钥由网关签发，本站管理入口和用户身份。');
     $('api-metric-quota').textContent = engine.linked ? num(engine.quota) : '—';
     $('api-quota-hint').textContent = t(engine.linked ? 'quota 点 · 以网关为准' : '创建密钥后关联独立网关账户');
+    if(window.ApiOperationsView?.enabled)window.ApiOperationsView.internalMode(true);
     $('api-models').innerHTML = engine.models?.length ? engine.models.map(name => `<span data-i18n-skip>${esc(name)}</span>`).join('') : `<p class="api-hint" data-ui-text>${esc(t('创建密钥后获取可用模型，或由管理员配置渠道。'))}</p>`;
     const series = engine.series || [], totals = new Map();
     for (const row of series) {
@@ -94,6 +96,7 @@ const apiController = (() => {
     if (failure) message('api-key-status',failure.reason.message);
     await apiRecordsController.refresh();
     await window.ApiFlowView?.refresh();
+    try { await window.ApiOperationsView?.refreshPersonal(); } catch(error) { message('api-key-status',error.message); }
   }
   async function loadChannels() {
     if (!adminGatewayReady) { $('api-channels').textContent = t('请先配置并启用网关连接。'); return; }
@@ -126,6 +129,7 @@ const apiController = (() => {
     adminUsage = data.items;
     renderAdminUsage();
     await loadChannels();
+    await window.ApiOperationsView?.refreshAdmin();
   }
   async function copy(value, id) {
     try { await navigator.clipboard.writeText(value); $(id).textContent = t('已复制'); }
@@ -378,7 +382,7 @@ const apiController = (() => {
   $('api-verify').addEventListener('click',async () => { const button = $('api-verify'); button.disabled = true; try { await send('/api/admin/api2api/verify','POST',{}); message('api-config-status','网关连接正常',true); } catch(error) { message('api-config-status',error.message); } finally { button.disabled = false; } });
   $('api-channel-form').addEventListener('submit',async event => {
     event.preventDefault(); const button = event.submitter || $('api-channel-form').querySelector('[type="submit"]'); button.disabled = true;
-    try { await send('/api/admin/api2api/channels','POST',{name:$('api-channel-name').value,base_url:$('api-channel-url').value,api_key:$('api-channel-key').value,models:$('api-channel-models').value.split(',').map(value => value.trim()).filter(Boolean)}); $('api-channel-dialog').close(); await Promise.all([loadChannels(),load()]); }
+    try { await send('/api/admin/api2api/channels','POST',{name:$('api-channel-name').value,base_url:$('api-channel-url').value,api_key:$('api-channel-key').value,models:$('api-channel-models').value.split(',').map(value => value.trim()).filter(Boolean),type:Number($('api-channel-type').value),model_mapping:JSON.parse($('api-channel-mapping').value||'{}'),priority:Number($('api-channel-priority').value),weight:Number($('api-channel-weight').value)}); $('api-channel-dialog').close(); await Promise.all([loadChannels(),load()]); await window.ApiOperationsView?.refreshAdmin(); }
     catch(error) { message('api-channel-status',error.message); }
     finally { button.disabled = false; }
   });
@@ -392,5 +396,5 @@ const apiController = (() => {
   window.addEventListener('hashchange',() => { if (location.hash !== '#view-api2api') { document.querySelectorAll('#view-api2api dialog[open]').forEach(node => node.close()); clearSecrets(); } });
   window.addEventListener('pagehide',()=>{if($('api-limits-dialog').open)$('api-limits-dialog').close();clearSecrets();});
   document.addEventListener('site:language',() => { renderKeys(); renderUsage(); renderEngine(); if($('api-limits-dialog').open)renderKeyCalendar();if(isAdmin)renderAdminUsage(); });
-  return {start(admin) { isAdmin = admin; apiRecordsController.start(admin); window.ApiFlowView?.start(); window.ApiAdmissionView?.start(admin); $('api-admin-tab').hidden = !admin; tab(activeTab); },load,loadAdmin};
+  return {start(admin) { isAdmin = admin; apiRecordsController.start(admin); window.ApiFlowView?.start(); window.ApiAdmissionView?.start(admin); window.ApiOperationsView?.start(admin); $('api-admin-tab').hidden = !admin; tab(activeTab); },load,loadAdmin};
 })();

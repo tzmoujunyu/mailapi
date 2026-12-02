@@ -24,6 +24,16 @@ function setup(t,handler,preferences){
 const row=id=>({id,created_at:1600000000,type:2,token_name:'Laptop',group:'default',model_name:'<img src=x onerror=alert(1)>',prompt_tokens:3,completion_tokens:5,quota:10,use_time:2,is_stream:true,request_id:'request-'+id,billing:{frt:100,group_ratio:1}});
 const page=(items,total=items.length)=>({items,total,groups:['default'],stats:{quota:1450,rpm:1,tpm:8},display:{unit:'currency',divisor:500000,symbol:'$'}});
 
+test('supplier settlement replaces native quota with CNY and never presents unknown cost as zero',async t=>{
+  const data=page([{...row(1),quota:0,cost_info:{amount:'0.000046',supplier:'采购来源',source:'报价版本',price_rule:{mode:'token'}}},
+                   {...row(2),quota:0,cost_info:{amount:null}}]);data.display.cost_metered=true;
+  const {w,el}=setup(t,()=>data);w.records.start(false);await w.records.activate('logs');
+  const cells=[...el('api-usage-rows').querySelectorAll('[data-log-col="cost"]')].map(node=>node.textContent);
+  assert.deepEqual(cells,['¥0.000046','待核对']);assert.match(el('api-log-stats-note').textContent,/1 条待核对/);
+  el('api-usage-rows').querySelector('[data-log-detail="1"]').click();
+  assert.match(el('api-log-detail').textContent,/采购来源/);assert.match(el('api-log-detail').textContent,/报价版本/);
+});
+
 test('API preferences restore page sizes, columns and privacy while relative dates use today',async t=>{
   const writes=[];
   const {w,el,calls}=setup(t,()=>page([row(1)]),{

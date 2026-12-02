@@ -74,3 +74,4 @@ class ApiOperationsTests(unittest.TestCase):
         with self.assertRaises(ApiOperationsError):normalize_rule({'mode':'eval','expression':'arbitrary()'})
         with self.assertRaises(ApiOperationsError):self.ops.set_limits('admin','alice',{'token_limit':-1,'amount_limit':None,'revision':0})
         with self.assertRaises(ApiOperationsError):self.ops.supplier('admin',{'name':'x','kind':'manual','website':'https://secret:password@example.com'})
+        with self.assertRaises(ApiOperationsError):self.ops.account('admin',{'supplier_id':self.supplier['id'],'name':'No public source','sync_enabled':True})

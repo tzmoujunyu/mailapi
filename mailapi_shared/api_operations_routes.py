@@ -1,5 +1,6 @@
 """Authenticated supplier, price and account policy administration."""
 import asyncio
+from contextlib import closing
 from functools import partial
 
 import anyio
@@ -12,6 +13,8 @@ from .api_price_sources import PriceSources
 
 def install_api_operations(app, store, gateway, current_user, require_admin, read_payload):
     operations=ApiOperations(store)
+    from .api_cost_routes import install_api_costs
+    ledger=install_api_costs(app,operations,gateway,current_user,require_admin,read_payload)
     sources=PriceSources()
     app.state.api_operations=operations
     app.state.api_price_sources=sources
@@ -46,6 +49,7 @@ def install_api_operations(app, store, gateway, current_user, require_admin, rea
     async def overview(request: Request):
         require_admin(request)
         data=await run(operations.overview,origin())
+        data['metering']=await run(ledger.settings,origin())
         config=store.api2api_config_public()
         data['channels']=await gateway.channels() if config.get('configured') and config.get('engine')=='newapi' else []
         return result(data)
@@ -70,6 +74,24 @@ def install_api_operations(app, store, gateway, current_user, require_admin, rea
         if not any(channel['id']==channel_id for channel in channels):raise ApiOperationsError('当前网关渠道不存在',404)
         await run(operations.bind,actor['id'],origin(),channel_id,payload['account_id'],payload['revision'])
         return result({'ok':True})
+
+    @router.put('/channels/{channel_id}')
+    async def edit_channel(channel_id: int,request: Request):
+        actor=require_admin(request);payload=await read_payload(request)
+        from urllib.parse import urlsplit
+        try:target=urlsplit(str(payload.get('base_url','')))
+        except ValueError:raise ApiOperationsError('上游地址格式无效') from None
+        if target.netloc==request.url.netloc:raise ApiOperationsError('上游不能指向网站自身')
+        data=await gateway.edit_channel(channel_id,payload)
+        with store._lock,closing(store._connect()) as db,db:operations.audit(db,actor['id'],'channel.updated',str(channel_id))
+        return result(data)
+
+    @router.put('/channels/{channel_id}/enabled')
+    async def toggle_channel(channel_id: int,request: Request):
+        actor=require_admin(request)
+        data=await gateway.toggle_channel(channel_id,await read_payload(request))
+        with store._lock,closing(store._connect()) as db,db:operations.audit(db,actor['id'],'channel.status',str(channel_id))
+        return result(data)
 
     @router.get('/accounts/{identifier}/prices')
     async def prices(identifier: str, request: Request):

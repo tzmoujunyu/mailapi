@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/milvlgadmission"
+	"github.com/QuantumNous/new-api/pkg/milvlgbridge"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -100,7 +101,15 @@ func UpdateMilvlgAdmission(c *gin.Context) {
 // Selection and reservation happen together before the upstream attempt. The
 // caller defers release across all later preparation, error and stream paths.
 func acquireMilvlgAdmission(c *gin.Context, info *relaycommon.RelayInfo, original *model.Channel) (*model.Channel, func(), *types.NewAPIError) {
-	if !admissionManager.Enabled() {
+	var priced map[int]bool
+	if c.GetBool("milvlg_internal_cost") {
+		var err error
+		priced, err = milvlgbridge.Channels(c.GetString("milvlg_priced_channels"))
+		if err != nil {
+			return nil, nil, admissionError(c, err)
+		}
+	}
+	if !admissionManager.Enabled() && priced == nil {
 		return original, func() {}, nil
 	}
 	bound := service.MilvlgRoutingBound(c, info.RetryIndex, info.Request)
@@ -110,6 +119,18 @@ func acquireMilvlgAdmission(c *gin.Context, info *relaycommon.RelayInfo, origina
 		candidates, err = model.MilvlgRoutingPeers(info.UsingGroup, info.OriginModelName, original.Id, service.GetChannelConstraints(c).Filters)
 		if err != nil {
 			return nil, nil, admissionError(c, errors.New("admission_candidates_unavailable"))
+		}
+	}
+	if priced != nil {
+		filtered := make([]milvlgadmission.Candidate, 0, len(candidates))
+		for _, candidate := range candidates {
+			if priced[candidate.Channel] {
+				filtered = append(filtered, candidate)
+			}
+		}
+		candidates = filtered
+		if len(candidates) == 0 {
+			return nil, nil, admissionError(c, errors.New("price_unconfirmed"))
 		}
 	}
 	channelID, release, err := admissionManager.AcquireAny(c.Request.Context(), c.GetInt("id"), candidates)

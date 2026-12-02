@@ -14,6 +14,7 @@ import time
 from urllib.parse import urlsplit
 
 import httpx
+import anyio
 
 
 class NewAPIError(ValueError):
@@ -40,6 +41,7 @@ class NewAPIGateway:
         self.sessions = {}
         self.locks = {}
         self.flow_cache = {}
+        self.channel_cache = None
 
     async def close(self):
         await self.client.aclose()
@@ -165,6 +167,9 @@ class NewAPIGateway:
                 if current.get('remain_quota',0)!=expected:
                     raise NewAPIError('密钥余额已变化，请刷新后重新设置额度',409)
             settings['remain_quota'] = quota
+        ledger=getattr(self,'cost_ledger',None)
+        if ledger and (await anyio.to_thread.run_sync(ledger.settings,self.config()['base_url'][:-3]))['enabled']:
+            settings.update(unlimited_quota=True,allow_user_quota_query=False)
         return settings
 
     async def create_key(self, user_id, name, payload=None):
@@ -425,8 +430,76 @@ class NewAPIGateway:
                 raise NewAPIError('网关渠道列表不完整，请重试')
         else:
             raise NewAPIError('网关渠道过多，请在网关中管理')
-        return [{key:row.get(key) for key in ('id','name','base_url','models','status','response_time')}
-                for row in rows]
+        safe=[{key:row.get(key) for key in ('id','name','base_url','models','status','response_time','type','group','priority','weight','model_mapping')} for row in rows]
+        return [{**row,'revision':self.channel_revision(row)} for row in safe]
+
+    @staticmethod
+    def channel_revision(row):
+        fields={key:row.get(key) for key in ('id','name','base_url','models','status','type','group','priority','weight','model_mapping')}
+        return hashlib.sha256(json.dumps(fields,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+    async def edit_channel(self, identifier, payload):
+        allowed={'revision','name','base_url','type','models','model_mapping','priority','weight','api_key'}
+        if set(payload)-allowed:raise NewAPIError('渠道字段无效',400)
+        origin=self.config()['base_url'][:-3]
+        async with self.locks.setdefault(('channel_edit',origin,identifier),asyncio.Lock()):
+            credential=self.management(self.config())
+            previous=await self.request(credential,'GET',f'/api/channel/{identifier}')
+            if not isinstance(previous,dict) or previous.get('id')!=identifier:raise NewAPIError('渠道不存在',404)
+            if payload.get('revision')!=self.channel_revision(previous):raise NewAPIError('渠道配置已变化，请刷新后重试',409)
+            channel=self.channel_fields(payload,require_key=False)
+            channel.update(id=identifier,group=previous.get('group') or 'default')
+            await self.request(credential,'PUT','/api/channel/',json=channel)
+            self.channel_cache=None
+        return {'ok':True}
+
+    async def toggle_channel(self, identifier, payload):
+        if set(payload)!={'enabled','revision'} or type(payload['enabled']) is not bool:raise NewAPIError('渠道状态字段无效',400)
+        origin=self.config()['base_url'][:-3]
+        async with self.locks.setdefault(('channel_edit',origin,identifier),asyncio.Lock()):
+            credential=self.management(self.config())
+            previous=await self.request(credential,'GET',f'/api/channel/{identifier}')
+            if not isinstance(previous,dict) or previous.get('id')!=identifier:raise NewAPIError('渠道不存在',404)
+            if payload['revision']!=self.channel_revision(previous):raise NewAPIError('渠道配置已变化，请刷新重试',409)
+            await self.request(credential,'POST',f'/api/channel/{identifier}/status',json={'status':1 if payload['enabled'] else 2})
+            self.channel_cache=None
+        return {'ok':True}
+
+    async def cost_channels(self, *, refresh=False):
+        origin=self.config()['base_url'][:-3]
+        cached=self.channel_cache
+        if not refresh and cached and cached[0]==origin and time.monotonic()-cached[1]<30:
+            return cached[2]
+        lock=self.locks.setdefault(('cost_channels',origin),asyncio.Lock())
+        async with lock:
+            cached=self.channel_cache
+            if not refresh and cached and cached[0]==origin and time.monotonic()-cached[1]<30:return cached[2]
+            channels=await self.channels()
+            self.channel_cache=(origin,time.monotonic(),channels)
+            return channels
+
+    async def cost_bridge(self, payload=None):
+        return await self.request(self.management(self.config()),'GET' if payload is None else 'PUT','/api/option/milvlg_cost_bridge',json=payload)
+
+    async def cost_logs(self, *, request_id=None):
+        params={'p':1,'page_size':100}
+        if request_id:params['request_id']=request_id
+        data=await self.request(self.management(self.config()),'GET','/api/log/',params=params)
+        if not isinstance(data,dict) or not isinstance(data.get('items'),list) or len(data['items'])>100:
+            raise NewAPIError('计量日志响应无效')
+        rows=[]
+        for item in data['items']:
+            if not isinstance(item,dict):raise NewAPIError('计量日志格式无效')
+            try:other=json.loads(item.get('other') or '{}')
+            except (ValueError,TypeError):other={}
+            if not isinstance(other,dict):other={}
+            allowed={'usage_semantic','input_tokens_total','cache_tokens','cache_write_tokens','cache_creation_tokens',
+                     'cache_creation_tokens_5m','cache_creation_tokens_1h','cache_creation_tokens_12h','image','audio_input_seperate_price','upstream_model_name'}
+            safe={key:value for key,value in other.items() if key in allowed and (type(value) in {int,bool} or isinstance(value,str))}
+            if other.get('tool_surcharges'):safe['tool_surcharges']=True
+            rows.append({**{key:item.get(key) for key in ('id','user_id','token_id','channel','type','created_at','request_id','upstream_request_id','prompt_tokens','completion_tokens')},
+                         'other':json.dumps(safe,separators=(',',':'))})
+        return rows
 
     async def admission(self, payload=None):
         manager = self.management(self.config())
@@ -489,7 +562,7 @@ class NewAPIGateway:
             self.flow_cache[period] = {'source':source, 'expires':time.monotonic()+45, 'data':result}
             return result
 
-    async def add_channel(self, payload):
+    def channel_fields(self, payload, *, require_key=True):
         config = self.config()
         base = self.store._base_url(payload.get('base_url'))
         if base.endswith('/v1'):
@@ -501,15 +574,29 @@ class NewAPIGateway:
             raise NewAPIError('上游不能指向网关自身',400)
         name = self.store._text(payload.get('name'),'渠道名称',80,required=True)
         key = payload.get('api_key')
-        if not isinstance(key,str) or not 1 <= len(key) <= 4096:
+        if not isinstance(key,str) or not (1 if require_key else 0) <= len(key) <= 4096 or '\n' in key or '\r' in key:
             raise NewAPIError('请填写上游 API Key',400)
         models = payload.get('models')
         if not isinstance(models,list) or not 1 <= len(models) <= 100:
             raise NewAPIError('请填写 1–100 个模型名称',400)
         models = [self.store._text(value,'模型名',120,required=True) for value in models]
-        await self.request(self.management(config),'POST','/api/channel/',json={
-            'mode':'single','channel':{'type':1,'name':name,'key':key,'base_url':base,
-            'models':','.join(models),'group':'default','setting':'{"pass_through_body_enabled":true}'}})
+        if any(',' in model or '\n' in model or '\r' in model for model in models):raise NewAPIError('每个模型名称须单独填写，不能包含逗号或换行',400)
+        models=list(dict.fromkeys(models))
+        adapter=payload.get('type',1)
+        if type(adapter) is not int or adapter not in {1,14,24}:raise NewAPIError('请选择 OpenAI、Anthropic 或 Gemini 适配类型',400)
+        mapping=payload.get('model_mapping',{})
+        if not isinstance(mapping,dict) or len(mapping)>100 or any(not isinstance(k,str) or not isinstance(v,str) or not k or not v or len(k)>120 or len(v)>120 for k,v in mapping.items()):
+            raise NewAPIError('模型映射须为模型名到上游模型名的 JSON 对象',400)
+        priority,weight=payload.get('priority',0),payload.get('weight',1)
+        if any(type(value) is not int or not 0<=value<=10000 for value in (priority,weight)):raise NewAPIError('优先级与权重须为 0–10000 的整数',400)
+        return {'type':adapter,'name':name,'key':key,'base_url':base,'models':','.join(models),
+                'priority':priority,'weight':weight,'model_mapping':json.dumps(mapping,separators=(',',':'))}
+
+    async def add_channel(self, payload):
+        channel=self.channel_fields(payload)
+        await self.request(self.management(self.config()),'POST','/api/channel/',json={
+            'mode':'single','channel':{**channel,'group':'default','setting':'{"pass_through_body_enabled":true}'}})
+        self.channel_cache=None
         return {'ok':True}
 
     async def set_quota(self, user_id, value):

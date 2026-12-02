@@ -57,6 +57,8 @@ function fixture(t, {initial = 'features', real = false, previewUser = ''} = {})
   const apiData = url => {
     if (url === '/api/auth/me') return {user: {id: 'admin', username: 'admin', role: blocked ? 'user' : 'admin'}, groups: []};
     if (url === '/api/test-features/status') return {role: 'admin'};
+    if (url === '/api/api2api/costs') return {settings:{enabled:false}};
+    if (url === '/api/admin/api2api/operations') return {suppliers:[],accounts:[],bindings:[],channels:[],presets:{},metering:{enabled:false,revision:0}};
     if (url === '/api/admin/users') return {items: [{id: 'alice', username: 'alice', role: 'user'}]};
     if (url.includes('/usage')) return {items: [], requests: 0, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0};
     if (url.includes('/config')) return {};
@@ -255,6 +257,7 @@ test('actual resources, accounts, console, API and finance controllers work toge
   assert.ok(calls.includes('/api/admin/users'));
   assert.ok(calls.includes('/api/accounts'));
   assert.ok(calls.includes('/api/finance/applications'));
+  assert.ok(calls.includes('/api/api2api/costs'));
   assert.ok(!calls.some(url => url.includes('gpt-password') || url.includes('totp-code')));
   assert.ok(!w.document.getElementById('api-key-status').textContent);
 });

@@ -58,6 +58,10 @@ const apiRecordsController = (() => {
     }
     return `${num(quota)} ${t('配额点')}`;
   }
+  function rowCost(row,display){
+    if(!row.cost_info)return money(row.quota,display);
+    return row.cost_info.amount===null?t('待核对'):'¥'+Number(row.cost_info.amount).toLocaleString(document.documentElement.lang==='en'?'en-US':'zh-CN',{maximumFractionDigits:8});
+  }
   function query(state){return new URLSearchParams({...state.params,page:state.page,page_size:state.size});}
   function selectOptions(id,entries,placeholder){
     const select=$(id),selected=select.value || (id==='api-log-group'?logs.params?.group:id==='api-log-key'?logs.params?.key_id:'');
@@ -132,11 +136,16 @@ const apiRecordsController = (() => {
     $('api-log-quota').textContent=money(stats?.quota ?? data.items.reduce((sum,row)=>sum+(row.quota || 0),0),data.display);
     $('api-log-rpm').textContent=num(stats?.rpm);$('api-log-tpm').textContent=num(stats?.tpm);
     $('api-log-stats-note').textContent=stats?'':t('用量为当前页统计');
+    if(data.display.cost_metered){
+      const known=data.items.reduce((sum,row)=>sum+Number(row.cost_info?.amount||0),0),pending=data.items.filter(row=>row.cost_info?.amount==null).length;
+      $('api-log-quota').textContent='¥'+known.toLocaleString('zh-CN',{maximumFractionDigits:8});
+      $('api-log-stats-note').textContent=`当前页服务商计价 · ${pending} 条待核对`;
+    }
     selectOptions('api-log-group',data.groups.map(value=>[value,value]),'全部分组');
     $('api-usage-rows').innerHTML=data.items.map(row=>{
-      return `<tr><td data-log-col="time"><time data-i18n-skip>${esc(time(row.created_at))}</time>${typeBadge(row)}</td><td data-log-col="key"><button type="button" class="api-log-key-name" data-log-detail="${esc(row.id)}" title="${esc(t('查看令牌与分组'))}">${icon('key')}<span data-i18n-skip>${masked(row.token_name)}</span></button><small data-i18n-skip>${masked(row.group)}</small></td><td data-log-col="model">${modelBadge(row)}</td><td data-log-col="stream">${streamInfo(row)}</td><td data-log-col="tokens" class="api-number">${tokenInfo(row)}</td><td data-log-col="cost" class="api-number"><button type="button" class="api-log-cost" data-log-detail="${esc(row.id)}" title="${esc(t('查看费用详情'))}">${esc(money(row.quota,data.display))}</button></td><td data-log-col="timing">${timingInfo(row)}</td><td data-log-col="details"><button type="button" class="api-link" data-log-detail="${esc(row.id)}">${esc(t('详情'))}${icon('chevron-right')}</button></td></tr>`;
+      return `<tr><td data-log-col="time"><time data-i18n-skip>${esc(time(row.created_at))}</time>${typeBadge(row)}</td><td data-log-col="key"><button type="button" class="api-log-key-name" data-log-detail="${esc(row.id)}" title="${esc(t('查看令牌与分组'))}">${icon('key')}<span data-i18n-skip>${masked(row.token_name)}</span></button><small data-i18n-skip>${masked(row.group)}</small></td><td data-log-col="model">${modelBadge(row)}</td><td data-log-col="stream">${streamInfo(row)}</td><td data-log-col="tokens" class="api-number">${tokenInfo(row)}</td><td data-log-col="cost" class="api-number"><button type="button" class="api-log-cost" data-log-detail="${esc(row.id)}" title="${esc(t('查看费用详情'))}">${esc(rowCost(row,data.display))}</button></td><td data-log-col="timing">${timingInfo(row)}</td><td data-log-col="details"><button type="button" class="api-link" data-log-detail="${esc(row.id)}">${esc(t('详情'))}${icon('chevron-right')}</button></td></tr>`;
     }).join('') || `<tr><td colspan="${visibleColumns.size}">${emptyLogs()}</td></tr>`;
-    $('api-log-cards').innerHTML=data.items.map(row=>`<article class="api-log-card" role="listitem" data-log-record="${esc(row.id)}"><header><div data-log-col="model">${modelBadge(row)}</div><button type="button" class="api-log-cost" data-log-col="cost" data-log-detail="${esc(row.id)}" title="${esc(t('查看费用详情'))}">${esc(money(row.quota,data.display))}</button></header><div class="api-log-card-status" data-log-col="time">${typeBadge(row)}<time data-i18n-skip>${esc(time(row.created_at))}</time></div><div class="api-log-card-performance"><div data-log-col="stream">${streamInfo(row)}</div><div data-log-col="timing">${timingInfo(row)}</div></div><dl class="api-log-card-key" data-log-col="key"><div><dt>${esc(t('令牌'))}</dt><dd data-i18n-skip>${masked(row.token_name)}</dd></div><div><dt>${esc(t('分组'))}</dt><dd data-i18n-skip>${masked(row.group)}</dd></div></dl><div class="api-log-card-tokens" data-log-col="tokens">${tokenInfo(row)}</div><footer data-log-col="details"><button type="button" class="api-link" data-log-detail="${esc(row.id)}">${esc(t('查看详情'))}${icon('chevron-right')}</button></footer></article>`).join('') || emptyLogs();
+    $('api-log-cards').innerHTML=data.items.map(row=>`<article class="api-log-card" role="listitem" data-log-record="${esc(row.id)}"><header><div data-log-col="model">${modelBadge(row)}</div><button type="button" class="api-log-cost" data-log-col="cost" data-log-detail="${esc(row.id)}" title="${esc(t('查看费用详情'))}">${esc(rowCost(row,data.display))}</button></header><div class="api-log-card-status" data-log-col="time">${typeBadge(row)}<time data-i18n-skip>${esc(time(row.created_at))}</time></div><div class="api-log-card-performance"><div data-log-col="stream">${streamInfo(row)}</div><div data-log-col="timing">${timingInfo(row)}</div></div><dl class="api-log-card-key" data-log-col="key"><div><dt>${esc(t('令牌'))}</dt><dd data-i18n-skip>${masked(row.token_name)}</dd></div><div><dt>${esc(t('分组'))}</dt><dd data-i18n-skip>${masked(row.group)}</dd></div></dl><div class="api-log-card-tokens" data-log-col="tokens">${tokenInfo(row)}</div><footer data-log-col="details"><button type="button" class="api-link" data-log-detail="${esc(row.id)}">${esc(t('查看详情'))}${icon('chevron-right')}</button></footer></article>`).join('') || emptyLogs();
     document.querySelectorAll('[data-log-col]').forEach(node=>{node.hidden=!visibleColumns.has(node.dataset.logCol);});
     pager('logs',logs,'api-log-pager');
     updateLogQueryNote();
@@ -151,11 +160,17 @@ const apiRecordsController = (() => {
     let tokenFields=field('输入 Token',num(row.prompt_tokens))+field('输出 Token',num(row.completion_tokens));
     for(const [key,label] of Object.entries({cache_tokens:'缓存读取',cache_creation_tokens:'缓存写入'}))if(typeof row.billing?.[key]==='number')tokenFields+=field(label,num(row.billing[key]));
     let billingFields='';
-    for(const [key,label] of Object.entries({model_ratio:'模型倍率',completion_ratio:'输出倍率',group_ratio:'分组倍率',user_group_ratio:'用户分组倍率',cache_ratio:'缓存倍率',cache_creation_ratio:'缓存写入倍率'}))if(typeof row.billing?.[key]==='number')billingFields+=field(label,row.billing[key].toLocaleString(document.documentElement.lang==='en'?'en-US':'zh-CN',{maximumFractionDigits:8})+'×');
-    if(row.billing?.model_price>0)billingFields+=field('按次价格参数',num(row.billing.model_price));
-    billingFields+=field('总费用',money(row.quota,logs.data.display));
+    if(row.cost_info){
+      const cost=row.cost_info;
+      billingFields=field('服务商',cost.supplier)+field('计价依据',cost.source)+field('计价状态',cost.amount===null?'待核对':'服务商计价')+
+        (cost.price_rule?`<div><dt>价格快照</dt><dd><pre>${esc(JSON.stringify(cost.price_rule,null,2))}</pre></dd></div>`:'');
+    }
+
+    for(const [key,label] of Object.entries({model_ratio:'模型倍率',completion_ratio:'输出倍率',group_ratio:'分组倍率',user_group_ratio:'用户分组倍率',cache_ratio:'缓存倍率',cache_creation_ratio:'缓存写入倍率'}))if(!row.cost_info && typeof row.billing?.[key]==='number')billingFields+=field(label,row.billing[key].toLocaleString(document.documentElement.lang==='en'?'en-US':'zh-CN',{maximumFractionDigits:8})+'×');
+    if(!row.cost_info && row.billing?.model_price>0)billingFields+=field('按次价格参数',num(row.billing.model_price));
+    billingFields+=field('总费用',rowCost(row,logs.data.display));
     $('api-log-detail-type').textContent=t(types[row.type] || '未知');$('api-log-detail-type').className='api-log-type '+(row.type===5?'is-error':row.type===2?'is-consumption':'');
-    $('api-log-detail').innerHTML=`<div class="api-log-detail-summary">${modelBadge(row)}<strong>${esc(money(row.quota,logs.data.display))}</strong></div>${section('请求信息',requestFields)}${[2,5].includes(row.type)?section('Token 明细',tokenFields):''}${section('计费详情',billingFields)}`;
+    $('api-log-detail').innerHTML=`<div class="api-log-detail-summary">${modelBadge(row)}<strong>${esc(rowCost(row,logs.data.display))}</strong></div>${section('请求信息',requestFields)}${[2,5].includes(row.type)?section('Token 明细',tokenFields):''}${section('计费详情',billingFields)}`;
   }
   async function copyLogValue(button,value,feedback){
     try{await navigator.clipboard.writeText(value);if(!$('view-api2api').isConnected || window.location.hash!=='#view-api2api')return;message(feedback,t('已复制'),true);const use=button.querySelector('use'),previous=use?.getAttribute('href');button.classList.add('is-copied');use?.setAttribute('href','/static/test-api-icons.svg#check');setTimeout(()=>{if(button.isConnected){button.classList.remove('is-copied');if(previous)use.setAttribute('href',previous);}},1600);}
