@@ -65,3 +65,38 @@ test('unsaved edits require an explicit discard and channel editing never expose
  el('api-ops-keep').click();assert.equal(el('api-ops-discard').hidden,true);
  el('api-ops-close').click();el('api-ops-discard-confirm').click();assert.equal(el('api-ops-dialog').open,false);
 });
+
+test('navigation guard preserves edits until the user explicitly discards them',async t=>{
+ const {w,el}=fixture(t);await w.ApiOperationsView.refresh();
+ w.document.querySelector('[data-ops-limits="alice"]').click();
+ assert.equal(w.document.activeElement.name,'token_limit');
+ el('api-ops-form').elements.amount_limit.value='12';el('api-ops-form').dispatchEvent(new w.Event('input',{bubbles:true}));
+ let decided=false;const stay=w.ApiOperationsView.canLeave().then(value=>{decided=true;return value;});
+ await tick();assert.equal(decided,false);assert.equal(el('api-ops-discard').hidden,false);
+ el('api-ops-keep').click();assert.equal(await stay,false);assert.equal(el('api-ops-form').elements.amount_limit.value,'12');
+ const leave=w.ApiOperationsView.canLeave();el('api-ops-discard-confirm').click();assert.equal(await leave,true);
+ assert.equal(el('api-ops-dialog').open,false);
+});
+
+test('save freezes fields and a failed refresh reports that the write already succeeded',async t=>{
+ const {w,el,submit}=fixture(t);await w.ApiOperationsView.refresh();
+ w.document.querySelector('[data-ops-limits="alice"]').click();
+ const previous=w.fetch;let finish;
+ w.fetch=async(url,options={})=>options.method==='PUT'?new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>({ok:true})});}):{ok:false,json:async()=>({detail:'刷新失败'})};
+ submit();assert.equal(el('api-ops-body').inert,true);assert.equal(el('api-ops-save').disabled,true);
+ assert.equal(w.ApiOperationsView.canLeave(),false);
+ finish();await tick();await tick();
+ assert.equal(el('api-ops-dialog').open,false);assert.match(el('api-ops-feedback').textContent,/已保存，但页面刷新未完成/);
+ assert.equal(el('api-ops-save').disabled,false);w.fetch=previous;
+});
+
+test('quote state and keyword remain after confirmation',async t=>{
+ const {w,el}=fixture(t);await w.ApiOperationsView.refresh();
+ w.document.querySelector('[data-ops-prices="account"]').click();await tick();
+ el('api-ops-price-state').value='current';el('api-ops-price-state').dispatchEvent(new w.Event('change'));
+ assert.match(el('api-ops-price-list').textContent,/暂无匹配报价/);
+ el('api-ops-price-state').value='pending';el('api-ops-price-state').dispatchEvent(new w.Event('change'));
+ el('api-ops-price-search').value='test-model';el('api-ops-price-search').dispatchEvent(new w.Event('input'));
+ w.document.querySelector('[data-ops-confirm="price"]').click();await tick();await tick();
+ assert.equal(el('api-ops-price-state').value,'pending');assert.equal(el('api-ops-price-search').value,'test-model');
+});

@@ -262,6 +262,18 @@ test('actual resources, accounts, console, API and finance controllers work toge
   assert.ok(!w.document.getElementById('api-key-status').textContent);
 });
 
+test('API operations participate in the persistent shell leave decision',async t=>{
+  const {w,router,contexts}=fixture(t,{real:true});await router.ready;
+  await router.navigate('/test-features#view-api2api');await settle();
+  const operations=contexts.get('features').window.ApiOperationsView;let decide;
+  operations.canLeave=()=>new Promise(resolve=>{decide=resolve;});
+  const blocked=router.navigate('/');await settle();
+  assert.equal(w.location.pathname,'/test-features');decide(false);await blocked;
+  assert.equal(w.document.querySelector('[data-test-view]').dataset.testView,'features');
+  const accepted=router.navigate('/');await settle();decide(true);await accepted;
+  assert.equal(w.document.querySelector('[data-test-view]').dataset.testView,'home');
+});
+
 test('shared reimbursement notifications reach the mounted finance view and page changes refresh the header', async t => {
   const {w,router,calls,contexts}=fixture(t,{real:true});
   await router.ready;

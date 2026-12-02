@@ -5,28 +5,32 @@ window.ApiOperationsView=(()=>{
   const num=value=>Number(value||0).toLocaleString('zh-CN');
   const yuan=value=>value===null||value===undefined?'待核对':'¥'+Number(value).toLocaleString('zh-CN',{maximumFractionDigits:8});
   const stamp=value=>value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}):'尚未同步';
-  let admin=false,data=null,personal=null,users=[],priceAccount=null,priceData=null,pricePage=1,costUser=null,costPage=1;
-  let saving=false,dirty=false,submitAction=null,sequence=0;
+  let admin=false,data=null,personal=null,users=[],priceAccount=null,priceData=null,pricePage=1,costUser=null;
+  let saving=false,dirty=false,submitAction=null,sequence=0,leaveDecision=null,opener=null;
   const dialog=$('api-ops-dialog');
   async function request(url,method='GET',payload){
     const response=await fetch(url,{method,cache:'no-store',...(payload===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})});
-    const result=await response.json();if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:result.error?.message||`HTTP ${response.status}`);return result;
+    let result;try{result=await response.json();}catch{throw new Error('服务暂未返回可读取的信息，请稍后重试');}
+    if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:result.error?.message||`HTTP ${response.status}`);return result;
   }
   function notice(text){$('api-ops-feedback').textContent=text;}
   function close(){
-    if(saving)return;
-    if(dirty){$('api-ops-discard').hidden=false;return;}
+    if(saving){$('api-ops-status').textContent='正在保存，请稍候。';return;}
+    if(dirty){$('api-ops-discard').hidden=false;$('api-ops-keep').focus();return;}
     dialog.close();
   }
   function open(title,body,save=null){
+    if(saving)return;
+    if(!dialog.open)opener=document.activeElement;
     sequence++;dirty=false;submitAction=save;$('api-ops-title').textContent=title;
     $('api-ops-body').innerHTML=body;$('api-ops-save').hidden=!save;$('api-ops-save').textContent='保存';
-    $('api-ops-status').textContent='';$('api-ops-discard').hidden=true;
+    $('api-ops-status').textContent='';$('api-ops-discard').hidden=true;$('api-ops-cancel').textContent=save?'取消':'关闭';
     if(!dialog.open)dialog.showModal();
+    ($('api-ops-body').querySelector('input:not([type="checkbox"]),select,textarea')||$('api-ops-close')).focus({preventScroll:true});
   }
-  const field=(label,name,value='',type='text',extra='')=>`<label>${esc(label)}<input name="${name}" type="${type}" value="${esc(value)}" ${extra} /></label>`;
-  const textarea=(label,name,value,extra='')=>`<label>${esc(label)}<textarea name="${name}" ${extra}>${esc(value)}</textarea></label>`;
-  const select=(label,name,rows,value)=>`<label>${esc(label)}<select name="${name}" required>${rows.map(([id,label])=>`<option value="${esc(id)}" ${String(id)===String(value)?'selected':''}>${esc(label)}</option>`).join('')}</select></label>`;
+  const field=(label,name,value='',type='text',extra='')=>`<label for="api-ops-field-${name}">${esc(label)}<input id="api-ops-field-${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra} /></label>`;
+  const textarea=(label,name,value,extra='')=>`<label for="api-ops-field-${name}">${esc(label)}<textarea id="api-ops-field-${name}" name="${name}" ${extra}>${esc(value)}</textarea></label>`;
+  const select=(label,name,rows,value)=>`<label for="api-ops-field-${name}">${esc(label)}<select id="api-ops-field-${name}" name="${name}" required>${rows.map(([id,label])=>`<option value="${esc(id)}" ${String(id)===String(value)?'selected':''}>${esc(label)}</option>`).join('')}</select></label>`;
   const check=(label,name,checked)=>`<label class="api-checkbox"><input name="${name}" type="checkbox" ${checked?'checked':''} />${esc(label)}</label>`;
   const values=()=>Object.fromEntries(new FormData($('api-ops-form')).entries());
   const checked=name=>$('api-ops-form').elements.namedItem(name)?.checked===true;
@@ -87,7 +91,7 @@ window.ApiOperationsView=(()=>{
   }
   function supplierEditor(id){
     const row=data.suppliers.find(row=>row.id===id),presets=data.presets;
-    open(row?'编辑服务商':'添加服务商',field('名称','name',row?.name||'', 'text','required maxlength="80"')+select('平台类型','kind',Object.entries(presets).map(([id,p])=>[id,p.name]),row?.kind||'qiqi')+field('官网（HTTPS）','website',row?.website||presets.qiqi.website,'url')+check('启用报价来源（不改变渠道开关）','enabled',row?row.enabled:true),async()=>{
+    open(row?'编辑服务商':'添加服务商',field('名称','name',row?.name||presets.qiqi.name, 'text','required maxlength="80"')+select('平台类型','kind',Object.entries(presets).map(([id,p])=>[id,p.name]),row?.kind||'qiqi')+field('官网（HTTPS）','website',row?.website||presets.qiqi.website,'url')+check('启用报价来源（不改变渠道开关）','enabled',row?row.enabled:true),async()=>{
       const v=values();await request(base+'/suppliers'+(row?'/'+row.id:''),row?'PUT':'POST',{...v,enabled:checked('enabled'),...(row?{revision:row.revision}:{})});
     });
     $('api-ops-form').elements.kind.addEventListener('change',event=>{if(!row){const p=presets[event.target.value];$('api-ops-form').elements.name.value=p.name;$('api-ops-form').elements.website.value=p.website;}});
@@ -120,12 +124,15 @@ window.ApiOperationsView=(()=>{
     const row=users.find(row=>row.id===identifier),limit=row.usage.limits;
     open('账户月度使用上限 · '+row.username,`<p class="api-hint">同一账户全部 Key 合并。北京时间每月 1 日 00:00 开始新周期；任一上限达到后暂停新请求，已开始的调用继续完成。留空表示不限，0 表示不允许新调用。</p><div class="api-ops-grid">${field('Token 上限','token_limit',limit.token_limit??'','number','min="0" max="9007199254740991" step="1"')}${field('人民币上限（元）','amount_limit',limit.amount_limit??'','number','min="0" max="1000000000" step="any"')}</div><p class="api-hint">设置人民币上限后，没有已确认价格的模型不可调用。此处设置使用上限，不涉及充值或余额。</p>`,async()=>{const v=values();await request(base+`/users/${encodeURIComponent(identifier)}/limits`,'PUT',{token_limit:v.token_limit===''?null:Number(v.token_limit),amount_limit:v.amount_limit===''?null:v.amount_limit,revision:limit.revision});});
   }
-  async function prices(identifier){
+  async function prices(identifier,preserve=false){
+    const previous=preserve?{query:$('api-ops-price-search').value,state:$('api-ops-price-state').value,page:pricePage}:null;
     const version=++sequence;notice('正在读取报价…');
     const result=await request(base+`/accounts/${identifier}/prices`);if(version!==sequence)return;
-    priceAccount=identifier;priceData=result;pricePage=1;
-    open('模型报价 · '+data.accounts.find(row=>row.id===identifier).name,`<div class="api-ops-toolbar"><input id="api-ops-price-search" type="search" placeholder="搜索模型 ID…" aria-label="搜索采购报价" /><button type="button" data-ops-manual="">手动确认报价</button><button type="button" data-ops-import="">导入报价 JSON</button></div><p class="api-hint">公开报价须先核对账号计费档位再确认；未知规则保留原文，不记作零费用。</p><div id="api-ops-price-list"></div><div id="api-ops-price-pager"></div>`);
-    $('api-ops-price-search').addEventListener('input',()=>{pricePage=1;renderPrices();});renderPrices();notice('');
+    priceAccount=identifier;priceData=result;pricePage=previous?.page||1;
+    open('模型报价 · '+data.accounts.find(row=>row.id===identifier).name,`<div class="api-ops-toolbar"><input id="api-ops-price-search" type="search" placeholder="搜索模型 ID…" aria-label="搜索采购报价" /><select id="api-ops-price-state" aria-label="报价版本状态"><option value="all">全部版本</option><option value="current">当前生效</option><option value="pending">待确认</option><option value="history">历史版本</option></select><button type="button" data-ops-manual="">手动确认报价</button><button type="button" data-ops-import="">导入报价 JSON</button></div><p class="api-hint">公开报价须先核对账号计费档位再确认；未知规则保留原文，不记作零费用。</p><div id="api-ops-price-list"></div><div id="api-ops-price-pager"></div>`);
+    $('api-ops-price-search').value=previous?.query||'';$('api-ops-price-state').value=previous?.state||'all';
+    $('api-ops-price-search').addEventListener('input',()=>{pricePage=1;renderPrices();});
+    $('api-ops-price-state').addEventListener('change',()=>{pricePage=1;renderPrices();});renderPrices();notice('');
   }
   function rateDescription(rule){
     if(rule.mode==='subscription')return '套餐来源 · 逐次费用待核对';
@@ -139,7 +146,8 @@ window.ApiOperationsView=(()=>{
     return offers.map(row=>`<article class="api-ops-item"><header><strong>${esc(row.supplier)}</strong><span class="api-ops-price-state">已确认报价</span></header><p>上游模型：${esc(row.model)}</p><p>${esc(rateDescription(row.rule))}</p><p class="api-ops-price-source">${esc(row.source)} · 价格版本 ${esc(row.price_id)}</p><details><summary>完整计价规则</summary><pre>${esc(JSON.stringify(row.rule,null,2))}</pre></details></article>`).join('');
   }
   function renderPrices(){
-    const query=$('api-ops-price-search').value.toLowerCase(),rows=priceData.items.filter(row=>row.model.toLowerCase().includes(query));
+    const query=$('api-ops-price-search').value.toLowerCase(),state=$('api-ops-price-state').value;
+    const rows=priceData.items.filter(row=>row.model.toLowerCase().includes(query)&&(state==='all'||state==='current'&&row.current||state==='pending'&&!row.approved||state==='history'&&row.approved&&!row.current));
     pricePage=Math.min(pricePage,Math.max(1,Math.ceil(rows.length/20)));
     $('api-ops-price-list').innerHTML=rows.slice((pricePage-1)*20,pricePage*20).map(row=>{const raw=priceData.quotes.find(q=>q.model===row.model);return `<article class="api-ops-item"><header><strong>${esc(row.model)}</strong><span class="api-ops-price-state">${row.current?'当前生效':row.approved?'历史已确认':'待确认'}</span></header><p>${esc(rateDescription(row.rule))}</p><p>${esc(row.source)} · ${esc(stamp(row.observed_at))}</p><details><summary>计价规则与原始报价</summary><pre>${esc(JSON.stringify(row.rule,null,2))}</pre>${raw?`<pre>${esc(JSON.stringify(raw.raw,null,2))}</pre>`:''}</details><div class="api-actions">${!['unpriced','subscription'].includes(row.rule.mode)?`<button type="button" data-ops-confirm="${row.id}">${row.current?'确认并自动跟踪':'确认此报价并自动跟踪'}</button>`:''}<button type="button" data-ops-manual="${row.id}">手动修订</button></div></article>`;}).join('')||'<p class="api-empty">暂无匹配报价，可同步公开报价、导入或手动确认。</p>';
     $('api-ops-price-pager').innerHTML=pageButtons(pricePage,rows.length,'prices');
@@ -148,7 +156,7 @@ window.ApiOperationsView=(()=>{
     const row=priceData.items.find(row=>row.id===identifier),rule=row?.rule||{mode:'token',tiers:[{max_input_tokens:null,rates:{input:'',output:''}}]};
     const rates=rule.tiers?.[0]?.rates||{},advanced=rule.mode==='scheduled'||(rule.tiers?.length||0)>1;
     const rateFields=Object.entries({input:'输入',output:'输出',cache_read:'缓存读取',cache_write_5m:'缓存写入（5分钟）',cache_write_1h:'缓存写入（1小时）'}).map(([key,label])=>field(label+'（元／百万 Token）',key,rates[key]??'','number','min="0" step="any"')).join('');
-    open('手动确认模型报价',field('上游模型 ID','model',row?.model||'','text','required maxlength="120"')+field('计价依据／官方价格链接','source',row?.source||'','text','required maxlength="1800"')+select('计价方式','mode',[['token','按 Token'],['request','按请求次数'],['subscription','Coding Plan 套餐'],['unpriced','暂未确认']],advanced?'token':rule.mode)+`<div id="api-ops-token-rates" class="api-ops-grid">${rateFields}</div><div id="api-ops-request-rate">${field('每次请求（元）','request_price',rule.request_price??'','number','min="0" step="any"')}</div>`+check('使用已核对的分档／分时规则','advanced',advanced)+`<details ${advanced?'open':''}><summary>高级计价规则</summary>${textarea('规则 JSON','rule',JSON.stringify(rule,null,2))}</details><p class="api-hint">缓存单价未知时留空；0 仅用于服务商明确免费的项目。保存创建新价格版本并停止自动跟踪，旧记录不变。</p>`,async()=>{
+    open('手动确认模型报价',field('上游模型 ID','model',row?.model||'','text','required maxlength="120"')+field('计价依据／官方价格链接','source',row?.source?.replace(/^手动确认 · /,'')||'','text','required maxlength="1800"')+select('计价方式','mode',[['token','按 Token'],['request','按请求次数'],['subscription','Coding Plan 套餐'],['unpriced','暂未确认']],advanced?'token':rule.mode)+`<div id="api-ops-token-rates" class="api-ops-grid">${rateFields}</div><div id="api-ops-request-rate">${field('每次请求（元）','request_price',rule.request_price??'','number','min="0" step="any"')}</div>`+check('使用已核对的分档／分时规则','advanced',advanced)+`<details ${advanced?'open':''}><summary>高级计价规则</summary>${textarea('规则 JSON','rule',JSON.stringify(rule,null,2))}</details><p class="api-hint">缓存单价未知时留空；0 仅用于服务商明确免费的项目。保存创建新价格版本并停止自动跟踪，旧记录不变。</p>`,async()=>{
       const v=values();let price;
       if(checked('advanced'))price=JSON.parse(v.rule);
       else if(v.mode==='token'){
@@ -167,7 +175,7 @@ window.ApiOperationsView=(()=>{
   }
   async function costs(user=null,page=1){
     const version=++sequence;const result=await request(user?base+`/users/${encodeURIComponent(user)}/costs?page=${page}&page_size=20`:`/api/api2api/costs?page=${page}&page_size=20`);if(version!==sequence)return;
-    costUser=user;costPage=page;const rows=result.records;
+    costUser=user;const rows=result.records;
     open('服务商计价记录',`<p class="api-hint">不保存对话正文。缺少用量或价格时保留“待核对”，不会按零费用统计。</p><div class="api-table-wrap"><table><thead><tr><th>时间（北京）</th><th>模型／服务商</th><th>Token</th><th>人民币</th><th>依据</th></tr></thead><tbody>${rows.items.map(row=>`<tr><td>${esc(stamp(row.occurred_at))}</td><td>${esc(row.model)}<small>${esc(row.supplier)}</small></td><td>${row.total_tokens===null?'待核对':num(row.total_tokens)}</td><td>${yuan(row.amount)}</td><td><details><summary>来源与快照</summary><pre>${esc(JSON.stringify(row,null,2))}</pre></details>${admin&&user?`<button type="button" class="api-link" data-ops-reconcile="${row.log_id}" data-origin="${esc(row.origin)}">登记核对结果</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5" class="api-empty">暂无计价记录</td></tr>'}</tbody></table></div>${pageButtons(page,rows.total,'costs')}`);
   }
   async function handle(event){
@@ -179,32 +187,44 @@ window.ApiOperationsView=(()=>{
       if(d.opsChannel)channelEditor(Number(d.opsChannel));
       if(d.opsLimits)limitsEditor(d.opsLimits);
       if(d.opsUserCosts)await costs(d.opsUserCosts);
-      if(d.opsPrices)await prices(d.opsPrices);
+      if(d.opsPrices){button.disabled=true;button.textContent='读取中…';await prices(d.opsPrices);}
       if(d.opsManual!==undefined)manualPrice(d.opsManual);
       if(d.opsImport!==undefined)importPrices();
       if(d.opsSync){button.disabled=true;await request(base+`/accounts/${d.opsSync}/sync`,'POST',{});notice('同步完成；新价格须核对确认。');await refreshAdmin();}
       if(d.opsToggle){const row=data.channels.find(row=>row.id===Number(d.opsToggle));button.disabled=true;await request(base+`/channels/${row.id}/enabled`,'PUT',{enabled:row.status!==1,revision:row.revision});await refreshAdmin();}
-      if(d.opsConfirm){button.disabled=true;await request(base+`/prices/${d.opsConfirm}/confirm`,'POST',{track:true});await prices(priceAccount);}
+      if(d.opsConfirm){button.disabled=true;await request(base+`/prices/${d.opsConfirm}/confirm`,'POST',{track:true});await prices(priceAccount,true);}
       if(d.opsReconcile){const id=d.opsReconcile,origin=d.origin;open('登记费用核对结果',field('服务商计价（元）','amount','','number','required min="0" step="any"')+field('总 Token（未知则留空）','total_tokens','','number','min="0" step="1"')+textarea('核对依据','note','','required maxlength="500"'),async()=>{const v=values();await request(base+`/costs/${id}/reconcile`,'POST',{origin,amount:v.amount,total_tokens:v.total_tokens===''?null:Number(v.total_tokens),note:v.note});});}
       if(d.opsPage==='prices'){pricePage=Number(d.page);renderPrices();}
       if(d.opsPage==='costs')await costs(costUser,Number(d.page));
     }catch(error){if(dialog.open)$('api-ops-status').textContent=error.message;else notice(error.message);}
-    finally{if(button.isConnected)button.disabled=false;}
+    finally{if(button.isConnected){button.disabled=false;if(d.opsPrices)button.textContent='查看报价';}}
   }
   $('api-ops-form').addEventListener('submit',async event=>{
     event.preventDefault();if(!submitAction||saving)return;saving=true;$('api-ops-save').disabled=true;
-    try{await submitAction();dirty=false;dialog.close();await refresh();notice('已保存');}
-    catch(error){$('api-ops-status').textContent=error.message;}
-    finally{saving=false;$('api-ops-save').disabled=false;}
+    const label=$('api-ops-save').textContent;$('api-ops-save').textContent='保存中…';$('api-ops-form').setAttribute('aria-busy','true');
+    $('api-ops-body').inert=true;
+    try{
+      await submitAction();dirty=false;dialog.close();notice('已保存');
+      try{await refresh();}catch{notice('已保存，但页面刷新未完成，请点击刷新。');}
+    }
+    catch(error){$('api-ops-status').textContent=error instanceof SyntaxError?'JSON 格式无效，请检查引号、逗号和括号。':error.message;}
+    finally{saving=false;$('api-ops-body').inert=false;$('api-ops-save').disabled=false;$('api-ops-save').textContent=label;$('api-ops-form').removeAttribute('aria-busy');}
   });
   $('api-ops-form').addEventListener('input',()=>{if(submitAction)dirty=true;});
   $('api-ops-form').addEventListener('change',()=>{if(submitAction)dirty=true;});
   $('api-ops-close').addEventListener('click',close);$('api-ops-cancel').addEventListener('click',close);
-  dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
-  dialog.addEventListener('close',()=>{sequence++;dirty=false;submitAction=null;$('api-ops-body').innerHTML='';});
-  $('api-ops-discard-confirm').addEventListener('click',()=>{dirty=false;dialog.close();});
-  $('api-ops-keep').addEventListener('click',()=>{$('api-ops-discard').hidden=true;});
-  window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
+  function resolveLeave(value){const decision=leaveDecision;leaveDecision=null;$('api-ops-discard').hidden=true;decision?.resolve(value);}
+  function canLeave(){
+    if(!dialog.open)return true;if(saving)return false;
+    if(!dirty){dialog.close();return true;}
+    close();if(!leaveDecision){let resolve;const promise=new Promise(done=>{resolve=done;});leaveDecision={promise,resolve};}
+    return leaveDecision.promise;
+  }
+  dialog.addEventListener('cancel',event=>{event.preventDefault();if(!$('api-ops-discard').hidden)resolveLeave(false);else close();});
+  dialog.addEventListener('close',()=>{resolveLeave(!dirty);sequence++;dirty=false;submitAction=null;$('api-ops-body').innerHTML='';(opener?.isConnected?opener:$('api-ops-refresh')).focus({preventScroll:true});});
+  $('api-ops-discard-confirm').addEventListener('click',()=>{dirty=false;resolveLeave(true);dialog.close();});
+  $('api-ops-keep').addEventListener('click',()=>{resolveLeave(false);$('api-ops-body').querySelector('input,select,textarea')?.focus({preventScroll:true});});
+  window.addEventListener('beforeunload',event=>{if(dirty||saving){event.preventDefault();event.returnValue='';}});
   $('view-api2api').addEventListener('click',handle);
   $('api-ops-refresh').addEventListener('click',()=>refresh().catch(error=>notice(error.message)));
   $('api-ops-user-search').addEventListener('input',render);
@@ -214,6 +234,6 @@ window.ApiOperationsView=(()=>{
     const enabled=!data.metering.enabled;
     open(enabled?'启用内部计量':'暂停内部计量',`<p>${enabled?'本站按服务商价格记录费用，不使用用户钱包；支持对话、Responses 和 Embeddings，流式调用结束后后台核对网关用量。':'暂停后，新的请求恢复网关原有计量方式。已有费用记录保留，账户人民币／Token 上限暂停执行。'}</p><p class="api-hint">当前限额依据已入账用量；已开始及等待结算的调用可能使最终用量超过上限。</p>`,async()=>{await request(base+'/metering','PUT',{enabled,revision:data.metering.revision});});
   });
-  return {start(isAdmin){admin=isAdmin;$('api-ops-admin').hidden=!admin;$('api-ops-users-card').hidden=!admin;},refresh,refreshPersonal,refreshAdmin,renderChannels,modelPrices,internalMode,
+  return {start(isAdmin){admin=isAdmin;$('api-ops-admin').hidden=!admin;$('api-ops-users-card').hidden=!admin;},refresh,refreshPersonal,refreshAdmin,renderChannels,modelPrices,internalMode,canLeave,
     activate(name){if(name==='settings'&&admin)refreshAdmin().catch(error=>notice(error.message));},get enabled(){return personal?.settings.enabled===true;}};
 })();

@@ -33,6 +33,9 @@
 #view-api2api #api-channels { grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));max-height:520px;overflow:auto;align-content:start; }
 #view-api2api .api-ops-user-state { display:block;margin-top:6px;font-size:11px; }
 #view-api2api .api-ops-limit-meter { display:block;width:130px;height:5px;margin:6px 0 12px;accent-color:var(--api-accent); }
+#view-api2api #api-ops-suppliers { display:flex;gap:8px;flex-wrap:wrap; }
+#view-api2api #api-ops-suppliers .api-tag { display:inline-flex;align-items:center;gap:8px;padding:6px 10px; }
+#view-api2api #api-ops-form[aria-busy="true"] { cursor:progress; }
 @media(max-width:700px) {
  #view-api2api .api-ops-summary,#view-api2api .api-ops-grid { grid-template-columns:1fr; }
  #view-api2api .api-ops-dialog { padding:16px; }
