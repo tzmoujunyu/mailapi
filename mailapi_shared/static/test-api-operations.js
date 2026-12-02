@@ -58,13 +58,20 @@ window.ApiOperationsView=(()=>{
   function render(){
     if(!data)return;
     const suppliers=new Map(data.suppliers.map(row=>[row.id,row]));
+    const accountQuery=$('api-ops-account-search').value.trim().toLowerCase();
+    const accounts=data.accounts.filter(row=>[row.name,row.billing_group,suppliers.get(row.supplier_id)?.name].join(' ').toLowerCase().includes(accountQuery));
+    $('api-ops-account-count').textContent=`${accounts.length} / ${data.accounts.length} 个采购账号`;
     $('api-ops-metering').textContent=data.metering.enabled?'暂停内部计量':'启用内部计量';
     $('api-ops-mode').textContent=data.metering.enabled?'已启用 · 不使用钱包余额':'尚未启用 · 配置报价后可启用';
     $('api-ops-suppliers').innerHTML=data.suppliers.map(row=>`<span class="api-tag">${esc(row.name)}${row.enabled?'':' · 报价停用'} <button type="button" class="api-link" data-ops-supplier="${row.id}">编辑</button></span>`).join(' ')||'<p class="api-hint">先添加服务商，再登记采购账号和渠道归属。</p>';
-    $('api-ops-accounts').innerHTML=data.accounts.map(row=>`<article class="api-ops-item"><header><strong>${esc(row.name)} <small class="api-hint">${esc(suppliers.get(row.supplier_id)?.name)} · ${esc(row.billing_group||'标准档位')}</small></strong><div class="api-actions"><button type="button" data-ops-account="${row.id}">编辑</button><button type="button" data-ops-sync="${row.id}" ${['autodl','qianwen'].includes(suppliers.get(row.supplier_id)?.kind)?'':'disabled title="此来源暂无可用的公开报价接口，请导入或手动确认"'}>同步报价</button><button type="button" data-ops-prices="${row.id}">查看报价</button></div></header><p>同步：${esc(stamp(row.last_sync))} · ${row.sync_enabled?'每小时自动同步':'手动同步'}</p>${row.sync_error?`<p class="api-bad">${esc(row.sync_error)}</p>`:''}</article>`).join('')||'<p class="api-hint">暂无采购账号。账号别名用于区分实际共享账单与容量；这里不填写登录密码。</p>';
+    $('api-ops-accounts').innerHTML=accounts.map(row=>`<article class="api-ops-item"><header><strong>${esc(row.name)} <small class="api-hint">${esc(suppliers.get(row.supplier_id)?.name)} · ${esc(row.billing_group||'标准档位')}</small></strong><div class="api-actions"><button type="button" data-ops-account="${row.id}">编辑</button><button type="button" data-ops-sync="${row.id}" ${['autodl','qianwen'].includes(suppliers.get(row.supplier_id)?.kind)?'':'disabled title="此来源暂无可用的公开报价接口，请导入或手动确认"'}>同步报价</button><button type="button" data-ops-prices="${row.id}">查看报价</button></div></header><p>同步：${esc(stamp(row.last_sync))} · ${row.sync_enabled?'每小时自动同步':'手动同步'}</p>${row.sync_error?`<p class="api-bad">${esc(row.sync_error)}</p>`:''}</article>`).join('')||`<p class="api-hint">${accountQuery?'没有匹配的采购账号。':'暂无采购账号。账号别名用于区分实际共享账单与容量；这里不填写登录密码。'}</p>`;
     renderChannels();
     const query=$('api-ops-user-search').value.toLowerCase();
-    $('api-ops-users').innerHTML=users.filter(row=>`${row.username} ${row.note}`.toLowerCase().includes(query)).map(row=>{const s=row.usage;return `<tr><td>${esc(row.username)}<small>${esc(row.note)}</small></td><td>${num(s.monthly.tokens)}</td><td>${yuan(s.monthly.amount)}${s.monthly.unpriced?'<small>含待核对费用</small>':''}</td><td>${s.limits.token_limit===null?'不限':num(s.limits.token_limit)} Token<br>${s.limits.amount_limit===null?'不限':yuan(s.limits.amount_limit)}</td><td><div class="api-actions"><button type="button" class="api-link" data-ops-limits="${esc(row.id)}">使用上限</button><button type="button" class="api-link" data-ops-user-costs="${esc(row.id)}">计价记录</button></div></td></tr>`;}).join('')||'<tr><td colspan="5" class="api-empty">没有符合条件的用户</td></tr>';
+    $('api-ops-users').innerHTML=users.filter(row=>`${row.username} ${row.note}`.toLowerCase().includes(query)).map(row=>{
+      const s=row.usage,l=s.limits,paused=data.metering.enabled&&((l.token_limit!==null&&s.monthly.tokens>=l.token_limit)||(l.amount_limit!==null&&Number(s.monthly.amount)>=Number(l.amount_limit)));
+      const meter=(value,maximum,label)=>maximum===null?'':`<meter class="api-ops-limit-meter" min="0" max="${Math.max(1,Number(maximum))}" value="${Math.min(Number(value),Math.max(1,Number(maximum)))}" aria-label="${esc(row.username+' '+label+'使用情况')}" title="${esc(num(Number(value))+' / '+num(Number(maximum)))}"></meter>`;
+      return `<tr><td>${esc(row.username)}<small>${esc(row.note)}</small><span class="api-ops-user-state ${paused?'api-bad':'api-dim'}">${paused?'已暂停新调用':data.metering.enabled?'按上限核验':'计量未启用'}</span></td><td>${num(s.monthly.tokens)}${meter(s.monthly.tokens,l.token_limit,'Token')}</td><td>${yuan(s.monthly.amount)}${meter(s.monthly.amount,l.amount_limit,'人民币')}${s.monthly.unpriced?`<small>${s.monthly.unpriced} 条费用待核对</small>`:''}</td><td>${l.token_limit===null?'不限':num(l.token_limit)} Token<br>${l.amount_limit===null?'不限':yuan(l.amount_limit)}</td><td><div class="api-actions"><button type="button" class="api-link" data-ops-limits="${esc(row.id)}">使用上限</button><button type="button" class="api-link" data-ops-user-costs="${esc(row.id)}">计价记录</button></div></td></tr>`;
+    }).join('')||'<tr><td colspan="5" class="api-empty">没有符合条件的用户</td></tr>';
   }
   function renderChannels(){
     if(!data)return;
@@ -201,11 +208,12 @@ window.ApiOperationsView=(()=>{
   $('view-api2api').addEventListener('click',handle);
   $('api-ops-refresh').addEventListener('click',()=>refresh().catch(error=>notice(error.message)));
   $('api-ops-user-search').addEventListener('input',render);
+  $('api-ops-account-search').addEventListener('input',render);
   $('api-ops-my-costs').addEventListener('click',()=>costs().catch(error=>notice(error.message)));
   $('api-ops-metering').addEventListener('click',()=>{
     const enabled=!data.metering.enabled;
     open(enabled?'启用内部计量':'暂停内部计量',`<p>${enabled?'本站按服务商价格记录费用，不使用用户钱包；支持对话、Responses 和 Embeddings，流式调用结束后后台核对网关用量。':'暂停后，新的请求恢复网关原有计量方式。已有费用记录保留，账户人民币／Token 上限暂停执行。'}</p><p class="api-hint">当前限额依据已入账用量；已开始及等待结算的调用可能使最终用量超过上限。</p>`,async()=>{await request(base+'/metering','PUT',{enabled,revision:data.metering.revision});});
   });
-  return {start(isAdmin){admin=isAdmin;$('api-ops-admin').hidden=!admin;},refresh,refreshPersonal,refreshAdmin,renderChannels,modelPrices,internalMode,
+  return {start(isAdmin){admin=isAdmin;$('api-ops-admin').hidden=!admin;$('api-ops-users-card').hidden=!admin;},refresh,refreshPersonal,refreshAdmin,renderChannels,modelPrices,internalMode,
     activate(name){if(name==='settings'&&admin)refreshAdmin().catch(error=>notice(error.message));},get enabled(){return personal?.settings.enabled===true;}};
 })();
