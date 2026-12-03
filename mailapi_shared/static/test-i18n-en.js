@@ -1,4 +1,10 @@
 window.MILVLG_EN = {
+  "最新接收": "Latest received",
+  "主题 / 规则": "Subject / rule",
+  "收起历史": "Hide history",
+  "暂无可用邮箱，请联系管理员上架并分配到分组。": "No mailboxes available. Ask an administrator to list one and assign it to your group.",
+  "历史记录加载失败或访问权限已撤销。": "History could not be loaded or access has been revoked.",
+  "邮箱接码加载失败，请重新登录或稍后重试。": "Email codes could not be loaded. Sign in again or retry later.",
   "上游中转站": "Upstream providers",
   "＋ 添加中转站": "+ Add provider",
   "搜索中转站或模型…": "Search providers or models…",

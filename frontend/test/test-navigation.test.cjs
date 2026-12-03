@@ -419,10 +419,11 @@ test('the account preview link uses the new shell and isolates each selected use
   assert.equal(w.document.querySelector('.test-ui-header'), header);
   assert.equal(alice.dataset.testPreviewUser, 'alice');
   assert.equal(w.document.querySelector('[aria-current="page"]').getAttribute('href'), '/');
-  assert.equal(alice.querySelectorAll('.home-directory .resource-count').length, 4);
+  assert.equal(alice.querySelectorAll('.home-directory .resource-count').length, 5);
   assert.ok(alice.querySelector('.resource-search-tools'));
   assert.equal(contexts.get('home').window.__USER_PREVIEW__, true);
   assert.ok(calls.includes('/api/accounts?preview=1&user_id=alice'));
+  assert.ok(calls.includes('/api/mailboxes?preview=1&user_id=alice'));
   assert.ok(calls.includes('/api/coding-plans?preview=1&user_id=alice'));
   assert.ok(calls.includes('/api/relay-accounts?preview=1&user_id=alice'));
   await router.navigate('/preview?user_id=bob');

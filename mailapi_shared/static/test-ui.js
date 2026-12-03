@@ -116,6 +116,7 @@
     const sections = [
       ['chatgpt-accounts', '#rows', '.account-email'],
       ['codex-tips', '#codex-tip-list', '.codex-tip-item'],
+      ['mailbox-codes', '#mailbox-resource-rows', '.account-email'],
       ['coding-plans', '#coding-plan-rows', '.resource-name'],
       ['relay-accounts', '#relay-account-rows', '.resource-name'],
     ];

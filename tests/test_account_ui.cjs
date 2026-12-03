@@ -121,7 +121,7 @@ test('resource metadata uses confirmed workspace availability and preserves unkn
 test('homepage lists Codex tip titles and opens plain-text details from directory 02', async () => {
   const root = process.env.MAILAPI_UI_ROOT || 'static';
   const source = fs.readFileSync(`${root}/index.html`, 'utf8');
-  for (const [id, index] of [['codex-tips', '02'], ['coding-plans', '03'], ['relay-accounts', '04']]) {
+  for (const [id, index] of [['codex-tips', '02'], ['mailbox-codes', '03'], ['coding-plans', '04'], ['relay-accounts', '05']]) {
     assert.ok(source.includes(`href="#${id}"><span class="directory-index">${index}</span>`));
   }
   assert.match(source, /id="account-help"[^>]*>订阅标识：PRO = 200 Pro，PROLITE = 100 Pro。<\/span>/);
@@ -202,11 +202,36 @@ test('console history escapes content, searches by tag and sends the selected re
   assert.deepEqual(JSON.parse(restore.body), { field: 'secret' });
 });
 
-test('homepage omits standalone mailbox resources and their polling', async () => {
+test('standalone mailbox resources show full history independently of GPT details', async () => {
   const app = page('static/index.html', true, 'reader'); await flush();
-  const root = process.env.MAILAPI_UI_ROOT || 'static';
-  assert.doesNotMatch(fs.readFileSync(`${root}/index.html`, 'utf8'), /mailbox-codes|mailbox-resource-rows/);
-  assert.ok(!app.calls.some(([url]) => url.startsWith('/api/mailboxes')));
+  const rows = app.nodes.get('mailbox-resource-rows');
+  assert.match(rows.innerHTML, /321321|SiliconFlow/);
+  assert.match(rows.innerHTML, /claude\.ai\/login#mail-only/);
+  assert.match(rows.innerHTML, /硅基流动登录码 &lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(rows.innerHTML, /<img src=x/);
+  await app.click('mailbox-resource-rows', '[data-mailbox-history]', {mailboxHistory:'account-1'});
+  assert.ok(app.calls.some(([url]) => url === '/api/history/account-1?scope=mailbox&preview=1&user_id=reader'));
+  assert.match(rows.innerHTML, /654321/);
+  assert.doesNotMatch(app.nodes.get('rows').innerHTML, /654321/);
+  await app.click('mailbox-resource-rows', '[data-copy-type]', {copyType:'mail',value:'321321'});
+  assert.ok(app.calls.some(([kind,value]) => kind==='clipboard' && value==='321321'));
+  app.context.fetch = async () => ({ok:true,json:async()=>({items:[]})});
+  await [...app.timers.values()].at(-1)(); await flush();
+  assert.doesNotMatch(rows.innerHTML, /654321|claude\.ai/);
+  assert.match(rows.innerHTML, /暂无可用邮箱/);
+});
+
+test('mailbox list failures clear previous codes and ignore late history responses', async () => {
+  const app=page('static/index.html'); await flush();
+  let resolve;
+  app.context.fetch=async url => url.includes('/api/history/')
+    ? new Promise(done=>{resolve=done;}) : {ok:false};
+  await app.click('mailbox-resource-rows','[data-mailbox-history]',{mailboxHistory:'account-1'});
+  await [...app.timers.values()].at(-1)(); await flush();
+  assert.doesNotMatch(app.nodes.get('mailbox-resource-rows').innerHTML,/321321|claude\.ai/);
+  assert.match(app.nodes.get('mailbox-error').textContent,/加载失败/);
+  resolve({ok:true,json:async()=>({items:[{code:'late-secret'}]})});await flush();
+  assert.doesNotMatch(app.nodes.get('mailbox-resource-rows').innerHTML,/late-secret/);
 });
 
 test('console changes mailbox listing without toggling its listener', async () => {

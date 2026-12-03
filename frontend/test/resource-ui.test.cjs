@@ -29,9 +29,13 @@ function page(t, preferences) {
 
 test('resource counts reuse the directory and repeated enhancement does not duplicate controls', async t => {
   const {w, d, rows} = page(t);
-  assert.equal(d.querySelectorAll('.resource-count').length, 4);
+  assert.equal(d.querySelectorAll('.resource-count').length, 5);
   assert.equal(d.querySelector('.home-directory a[href="#chatgpt-accounts"] .resource-count').textContent, '2');
   assert.equal(d.querySelector('.home-directory a[href="#codex-tips"] .resource-count').textContent, '1');
+  const mailbox = d.querySelector('#mailbox-resource-rows');
+  mailbox.innerHTML = '<tr><td><span class="account-email">mailbox@example.test</span></td></tr>';
+  await settle();
+  assert.equal(d.querySelector('.home-directory a[href="#mailbox-codes"] .resource-count').textContent, '1');
   w.TestUI.enhanceResources(d);
   assert.equal(d.querySelectorAll('.resource-search-tools').length, 3);
   assert.equal(d.querySelector('.test-ui-home-summary'), null);
