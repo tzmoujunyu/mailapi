@@ -124,6 +124,7 @@
     <link rel="stylesheet" href="/static/theme.css">
     <script src="/static/theme.js" defer></script>
     <script src="/static/session.js" defer></script>
+    <script src="/static/item-interactions.js" defer></script>
     <script src="/static/help-hints.js" defer></script>
     <script src="/static/home-directory.js" defer></script>
   </head>
@@ -409,7 +410,7 @@
         const details = hasDetails ? `<button class="small-btn" aria-expanded="${expanded}" data-expand-key="${escapeAttr(row.key)}">${expanded ? '收起' : '登陆'}</button>` : '<span class="muted" data-ui-text>仅账号名</span>';
         const loginActions = `<div class="resource-secret">${details}${edit}</div>`;
         const statuses = row.codexItems.map(item => statusLine(codexStatus(item), 'Codex')).join('') + emailStatuses.map(status => statusLine(status, '邮箱')).join('');
-        return `<tr ${resourceAccountAttributes(row, index)}><td>${accountCell(row)}</td><td>${row.codexItems.length ? row.codexItems.map(item => codexQuotaCell(item, row.key)).join('<hr>') : quotaCell(null)}</td><td>${loginActions}</td><td><div class="status-block">${statuses || '<span class="muted">—</span>'}</div></td></tr>`;
+        return `<tr ${hasDetails?'data-item-action="[data-expand-key]" title="查看登录信息"':''} ${resourceAccountAttributes(row, index)}><td>${accountCell(row)}</td><td>${row.codexItems.length ? row.codexItems.map(item => codexQuotaCell(item, row.key)).join('<hr>') : quotaCell(null)}</td><td>${loginActions}</td><td><div class="status-block">${statuses || '<span class="muted">—</span>'}</div></td></tr>`;
       }
       async function loadHistory(name) {
         if (rowsNode.querySelector('[data-copy-type]:disabled')) return;

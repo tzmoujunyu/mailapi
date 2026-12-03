@@ -23,6 +23,7 @@ function fixture(t,admin=true){
   else body={settings:{enabled:true,revision:1},summary:usage,records:{items:[],page:1,page_size:20,total:0}};
   return {ok:true,json:async()=>body};
  };
+ w.eval(read('item-interactions.js'));
  w.eval(read('test-api-stations.js')+'\n'+read('test-api-operations.js'));w.ApiOperationsView.start(admin);
  const submit=()=>el('api-ops-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
  return {w,el,calls,submit,overview,station};
@@ -148,4 +149,18 @@ test('a model form combines endpoint name key selection and human-readable price
  submit();await tick();await tick();const call=calls.find(([url,o])=>url.endsWith('/supplier/models/model')&&o.method==='PUT');const body=JSON.parse(call[1].body);
  assert.equal(body.upstream_model,'upstream-model');assert.equal(body.base_url,'https://other.example/api/v1');assert.deepEqual(body.key_ids,['up-key']);
  assert.deepEqual(body.rule.tiers[0].rates,{input:'0.5',output:'2.5'});assert.equal(body.type,1);
+});
+
+test('upstream key and model card bodies open their editors while power remains independent',async t=>{
+ const {w,el,calls}=fixture(t);await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();
+ el('api2api-admin').hidden=false;
+ const key=w.document.querySelector('.api-station-key-row');
+ key.querySelector('.api-station-secret').click();assert.equal(el('api-ops-title').textContent,'编辑上游 API Key');assert.equal(el('api-ops-dialog').open,true);
+ assert.equal(key.querySelectorAll('[data-station-key]').length,1);assert.equal(key.querySelector('[data-station-key]').textContent,'Key 1');
+ el('api-ops-close').click();assert.equal(el('api-ops-dialog').open,false);
+ const before=calls.length;key.querySelector('[data-station-key-toggle]').click();await tick();await tick();
+ assert.equal(el('api-ops-dialog').open,false);assert.ok(calls.slice(before).some(([url,o])=>url.endsWith('/keys/up-key')&&o.method==='PUT'));
+ const model=w.document.querySelector('.api-station-model-card');model.querySelector('dd').click();
+ assert.equal(el('api-ops-dialog').open,true);assert.equal(el('api-ops-title').textContent,'编辑模型与计价');
+ assert.equal(model.querySelectorAll('[data-station-model]').length,1);
 });

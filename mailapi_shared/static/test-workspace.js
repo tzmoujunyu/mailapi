@@ -16,8 +16,8 @@
   function action(kind, key, label) {
     return `<button type="button" class="btn-mini-action" data-workspace-action="${kind}" data-key="${escape(key)}">${label}</button>`;
   }
-  function item(name, badges, detail, actions) {
-    return `<div class="tree-item" data-workspace-search><div class="tree-item-info"><div class="tree-item-title"><span class="tree-account-name">${escape(name)}</span>${badges}</div><div class="tree-item-sub">${detail}</div></div><div class="tree-item-action">${actions}</div></div>`;
+  function item(name, badges, detail, actions, primary = false) {
+    return `<div class="tree-item" ${primary?'data-item-action="a[href]" title="查看资源详情"':''} data-workspace-search><div class="tree-item-info"><div class="tree-item-title"><span class="tree-account-name">${escape(name)}</span>${badges}</div><div class="tree-item-sub">${detail}</div></div><div class="tree-item-action">${actions}</div></div>`;
   }
   function gptItem(account) {
     const codex = account.codex || [];
@@ -33,7 +33,7 @@
     if (account.has_gpt_password) buttons += action('password', account.gpt_password_account, '密码');
     if (account.has_totp_secret) buttons += action('totp', account.totp_secret_account, '2FA');
     buttons += '<a class="btn-mini-action" href="/#chatgpt-accounts">详情</a>';
-    return item(account.login || account.email, badges, detail, buttons);
+    return item(account.login || account.email, badges, detail, buttons, true);
   }
   function planItem(plan) {
     return item(plan.name, '', escape(plan.note || plan.provider || 'Coding Plan'), action('plan', plan.id, '复制 Key'));
@@ -41,7 +41,7 @@
   function relayItem(relay) {
     let buttons = relay.has_password ? action('relay', relay.id, '密码') : '';
     buttons += '<a class="btn-mini-action" href="/#relay-accounts">详情</a>';
-    return item(relay.name, '', escape(relay.account || relay.note || '中转站'), buttons);
+    return item(relay.name, '', escape(relay.account || relay.note || '中转站'), buttons, true);
   }
 
   const search = byId('overview-search');

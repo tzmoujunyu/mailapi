@@ -625,7 +625,7 @@ test('2FA clock ignores slow samples and wall-clock jumps and catches up after p
 test('console separates GPT and mailbox rows and routes credential changes', async () => {
   const app = page('static/admin.html'); await flush();
   const html = app.nodes.get('account-rows').innerHTML;
-  assert.equal((html.match(/<tr>/g) || []).length, 2);
+  assert.equal((html.match(/<tr\b/g) || []).length, 2);
   assert.match(html, /GPT密码/); assert.match(html, /监听邮箱/); assert.match(html, /移除 Codex/); assert.match(html, /删除 GPT 账号/);
   assert.doesNotMatch(html, /data-mail-action/);
   assert.match(app.nodes.get('mailbox-rows').innerHTML, /移除邮箱/);

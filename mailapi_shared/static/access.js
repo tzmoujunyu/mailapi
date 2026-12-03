@@ -129,12 +129,12 @@ function render() {
     if (currentUser.role === 'admin' && user.role !== 'admin') actions.push(`<button type="button" class="danger" data-delete-user="${escapeHtml(user.id)}">删除</button>`);
     const displayName = user.note ? `${user.username}（${user.note}）` : user.username;
     const passwordStatus = user.must_change_password ? ' <small class="muted" data-ui-text>需修改初始密码</small>' : '';
-    return `<tr><td>${escapeHtml(displayName)}${passwordStatus}</td><td><span data-ui-text>${roleNames[user.role]}</span></td><td>${tags(groups.filter(group => group.member_ids.includes(user.id)).map(group => group.name))}</td><td><div class="actions">${actions.join('')}</div></td></tr>`;
+    return `<tr${currentUser.role === 'admin' || user.role === 'user' ? ' data-item-action="[data-edit-user]" title="编辑账户"' : ''}><td>${escapeHtml(displayName)}${passwordStatus}</td><td><span data-ui-text>${roleNames[user.role]}</span></td><td>${tags(groups.filter(group => group.member_ids.includes(user.id)).map(group => group.name))}</td><td><div class="actions">${actions.join('')}</div></td></tr>`;
   }).join('');
   const usersById = new Map(users.map(user => [user.id, user]));
   const groupMembers = group => group.member_ids.map(id => usersById.get(id) || { username: '已删除账户' });
   const resourceNames = new Map(resources.map(item => [item.key, `${kindNames[item.kind]} · ${item.name}${item.listed === false ? '（已下架）' : ''}`]));
-  byId('groups').innerHTML = groups.length ? groups.map(group => `<tr>
+  byId('groups').innerHTML = groups.length ? groups.map(group => `<tr data-item-action="button[data-edit-group]" title="编辑成员与资源">
     <td>${escapeHtml(group.name)}</td><td>${tags(groupMembers(group).map(user => user.username))}</td>
     <td>${tags(group.resource_keys.map(key => resourceNames.get(key) || '已移除资源'))}</td>
     <td>${groupActions(group, '编辑成员与资源')}</td>

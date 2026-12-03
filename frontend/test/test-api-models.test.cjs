@@ -17,6 +17,7 @@ function setup(t,data,handler){
     dialog.close=()=>{dialog.removeAttribute('open');dialog.dispatchEvent(new w.Event('close'));};
   }
   w.fetch=async(url,options={})=>{calls.push([url,options]);const result=await handler?.(url,options);return result?.ok===false?result:{ok:true,json:async()=>result || data};};
+  w.eval(fs.readFileSync(path.join(assets,'item-interactions.js'),'utf8'));
   w.eval(fs.readFileSync(path.join(assets,'vendor/billing-expression/billing.js'),'utf8'));
   w.eval(fs.readFileSync(path.join(assets,'test-api-models.js'),'utf8')+'\nwindow.catalog=apiModelCatalog;');
   const change=(id,value)=>{el(id).value=value;el(id).dispatchEvent(new w.Event('change',{bubbles:true}));};
@@ -121,6 +122,17 @@ test('small nonzero prices are not rounded to free and per-request prices ignore
   const cards=[...el('api-model-grid').children];
   assert.match(cards.find(row=>row.textContent.includes('tiny')).textContent,/e-16/);
   assert.match(cards.find(row=>row.textContent.includes('image')).textContent,/\$0\.01/);
+});
+
+test('catalog card and table bodies open details without interfering with model ID copying',async t=>{
+  const {w,el,click}=setup(t,catalog([model('gpt-test')]));let copied='';
+  Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async value=>{copied=value;}}});
+  await w.catalog.load();w.document.querySelector('[data-api-panel="models"]').hidden=false;
+  el('api-model-grid').querySelector('.api-model-pricing').click();assert.equal(el('api-model-dialog').open,true);
+  el('api-model-dialog-close').click();el('api-model-grid').querySelector('[data-catalog-copy]').click();await tick();
+  assert.equal(copied,'gpt-test');assert.equal(el('api-model-dialog').open,false);
+  click('[data-catalog-view="table"]');el('api-model-rows').querySelector('td:nth-child(3)').click();
+  assert.equal(el('api-model-dialog').open,true);
 });
 
 test('model details escape metadata, show group prices and generate examples with the site Base URL',async t=>{

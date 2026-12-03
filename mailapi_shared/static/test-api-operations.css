@@ -105,7 +105,8 @@
 #view-api2api .api-station-model-card dt { color:var(--api-muted); }
 #view-api2api .api-station-model-card dd { margin:0;overflow-wrap:anywhere; }
 #view-api2api .api-station-price { padding-top:12px;border-top:1px solid var(--api-line);color:var(--api-muted);font-size:12px;line-height:1.7; }
-#view-api2api .api-station-model-card>button { margin-top:8px; }
+#view-api2api :is(.api-station-key-name,.api-station-model-card) strong .api-link { font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere; }
+#view-api2api :is(.api-station-key-row,.api-station-model-card):hover { border-color:var(--api-accent); }
 #view-api2api .api-station-choices,#view-api2api .api-station-pricing { border:1px solid var(--api-line);border-radius:12px;padding:16px;margin:0;min-width:0;display:grid;gap:12px; }
 #view-api2api .api-station-choices legend,#view-api2api .api-station-pricing legend { padding:0 6px;font-size:13px;font-weight:600; }
 #view-api2api .api-station-choices .api-checkbox { display:flex;align-items:center;gap:8px;overflow-wrap:anywhere; }

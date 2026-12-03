@@ -22,6 +22,7 @@ async function setup(t, {admin=false, richEditor=false, preferences, mine=[], al
   const requests=[];
   const fixtures={'/api/finance/applications':{items:mine},'/api/finance/announcements':{items:announcements},'/api/finance/groups':{items:groups},'/api/admin/finance/applications':{items:all},'/api/admin/finance/history':{items:history},'/api/admin/finance/payers':{items:payers}};
   w.fetch=async(url,options={})=>{requests.push([url,options]);return {ok:true,json:async()=>fixtures[url] || {items:[]}};};
+  w.eval(read('item-interactions.js'));
   w.eval(read('test-finance.js')+`\nwindow.financeFixtureController=financeController;`);
   w.financeFixtureController.start(admin,'admin');await w.financeFixtureController.load();
   return {w,el:id=>w.document.getElementById(id),requests};
@@ -246,20 +247,22 @@ test('review rows open details from text or the keyboard while action buttons an
   assert.equal(count(),before);assert.equal(el('fin-review-dialog').open,true);el('fin-review-dialog').close();
   row.querySelector('a').addEventListener('click',event=>event.preventDefault());row.querySelector('a').click();await tick();
   assert.equal(count(),before);
-  row.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));await tick();
+  const primary=row.querySelector('[data-history]');
+  assert.equal(primary.tagName,'BUTTON');assert.equal(primary.tabIndex,0);
+  primary.click();await tick();
   assert.equal(count(),before+1);assert.equal(el('fin-detail-dialog').open,true);
 });
 test('late application details cannot replace a newer application or reopen a closed detail dialog',async t=>{
   const {w,el}=await setup(t,{admin:true,all:[application(),application({id:'app-2',project:'新申请'})]});
   const pending=new Map(),original=w.fetch;
   w.fetch=(url,options)=>url.includes('/applications/')&&url.endsWith('/history')?new Promise(resolve=>pending.set(url,resolve)):original(url,options);
-  el('admin-finance-rows').querySelector('[data-open-finance="app-1"]').click();await tick();
-  el('admin-finance-rows').querySelector('[data-open-finance="app-2"]').click();await tick();
+  el('admin-finance-rows').querySelector('[data-history="app-1"]').closest('tr').click();await tick();
+  el('admin-finance-rows').querySelector('[data-history="app-2"]').closest('tr').click();await tick();
   pending.get('/api/finance/applications/app-2/history')({ok:true,json:async()=>({item:application({id:'app-2',project:'新申请'}),items:[]})});await tick();
   pending.get('/api/finance/applications/app-1/history')({ok:true,json:async()=>({item:application(),items:[]})});await tick();
   assert.match(el('fin-detail-content').textContent,/新申请/);
   assert.doesNotMatch(el('fin-detail-content').textContent,/模型订阅/);
-  el('admin-finance-rows').querySelector('[data-open-finance="app-1"]').click();await tick();el('fin-detail-dialog').close();
+  el('admin-finance-rows').querySelector('[data-history="app-1"]').closest('tr').click();await tick();el('fin-detail-dialog').close();
   pending.get('/api/finance/applications/app-1/history')({ok:true,json:async()=>({item:application(),items:[]})});await tick();
   assert.equal(el('fin-detail-dialog').open,false);assert.equal(el('fin-detail-content').textContent,'');
 });

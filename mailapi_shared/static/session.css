@@ -10,3 +10,11 @@
 .site-password input { min-width: 0; padding: 9px; border: 1px solid var(--theme-border-strong, #c7ced6); border-radius: 5px; font: inherit; }
 .site-password .site-password-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .site-password .site-password-error { color: var(--theme-danger-text, #b91c1c); font-size: 13px; }
+
+/* The native primary button remains the keyboard entry point for each item. */
+[data-item-action] { cursor: pointer; }
+[data-item-action]:focus-within { outline: 2px solid var(--theme-link, #5346eb); outline-offset: -2px; }
+@media (hover: hover) {
+  [data-item-action]:hover { background-color: var(--theme-surface-muted, #f8f8fc); }
+  tr[data-item-action]:hover > td { background-color: var(--theme-surface-muted, #f8f8fc); }
+}

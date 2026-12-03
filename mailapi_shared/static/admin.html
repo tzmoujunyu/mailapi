@@ -216,6 +216,7 @@
     <link rel="stylesheet" href="/static/theme.css">
     <script src="/static/theme.js" defer></script>
     <script src="/static/session.js" defer></script>
+    <script src="/static/item-interactions.js" defer></script>
     <script src="/static/help-hints.js" defer></script>
     <script src="/static/management-tabs.js" defer></script>
     <script src="/static/management-search.js" defer></script>
@@ -786,7 +787,7 @@
       function codingPlanRow(item) {
         const masked = item.api_key_masked || item.api_key || '未设置';
         const provider = codingPlanProviders[item.provider];
-        return `<tr><td><strong>${escapeHtml(item.name || '-')}</strong>${provider ? `<div class="muted">${escapeHtml(provider)}</div>` : ''}${renderCodingPlanDocs(item, escapeHtml)}</td><td><div class="plan-copy-line"><span>${escapeHtml(masked)}</span><button class="btn" data-copy-plan-key="${escapeAttr(item.id || '')}">复制</button></div></td><td>${renderCodingPlanBaseUrls(item, escapeHtml, 'btn')}</td><td>${renderCodingPlanQuota(item, escapeHtml, formatTime)}</td><td>${escapeHtml(item.note || '-')}</td><td><div class="actions"><button class="btn" data-coding-plan-action="edit" data-id="${escapeAttr(item.id || '')}">修改</button><button class="btn btn-danger" data-coding-plan-action="delete" data-id="${escapeAttr(item.id || '')}">删除</button></div></td></tr>`;
+        return `<tr data-item-action="[data-coding-plan-action=edit]" title="编辑 Coding Plan"><td><strong>${escapeHtml(item.name || '-')}</strong>${provider ? `<div class="muted">${escapeHtml(provider)}</div>` : ''}${renderCodingPlanDocs(item, escapeHtml)}</td><td><div class="plan-copy-line"><span>${escapeHtml(masked)}</span><button class="btn" data-copy-plan-key="${escapeAttr(item.id || '')}">复制</button></div></td><td>${renderCodingPlanBaseUrls(item, escapeHtml, 'btn')}</td><td>${renderCodingPlanQuota(item, escapeHtml, formatTime)}</td><td>${escapeHtml(item.note || '-')}</td><td><div class="actions"><button class="btn" data-coding-plan-action="edit" data-id="${escapeAttr(item.id || '')}">修改</button><button class="btn btn-danger" data-coding-plan-action="delete" data-id="${escapeAttr(item.id || '')}">删除</button></div></td></tr>`;
       }
 
       function relayAccountRow(item) {
@@ -799,7 +800,7 @@
         } else if (item.mailbox_key) {
           methods.push(`<div class="warn">${item.mailbox_email ? '请选择收件规则' : '接码邮箱已移除'}</div>`);
         }
-        return `<tr><td><strong>${name}</strong></td><td>${escapeHtml(item.account || '-')}</td><td>${methods.join('') || '<span class="muted" data-ui-text>未设置</span>'}</td><td>${escapeHtml(item.note || '-')}</td><td><div class="actions"><button class="btn" data-relay-account-action="edit" data-id="${escapeAttr(item.id || '')}">修改</button><button class="btn btn-danger" data-relay-account-action="delete" data-id="${escapeAttr(item.id || '')}">删除</button></div></td></tr>`;
+        return `<tr data-item-action="[data-relay-account-action=edit]" title="编辑中转站"><td><strong>${name}</strong></td><td>${escapeHtml(item.account || '-')}</td><td>${methods.join('') || '<span class="muted" data-ui-text>未设置</span>'}</td><td>${escapeHtml(item.note || '-')}</td><td><div class="actions"><button class="btn" data-relay-account-action="edit" data-id="${escapeAttr(item.id || '')}">修改</button><button class="btn btn-danger" data-relay-account-action="delete" data-id="${escapeAttr(item.id || '')}">删除</button></div></td></tr>`;
       }
 
       async function loadCodingPlans() {
@@ -960,7 +961,7 @@
         const conditionDetails = item.conditions?.slice(0, 3).map(condition => `${condition.field === 'body' ? '正文' : '主题'}${conditionOperatorLabels[condition.operator] || '匹配'}：${condition.value}`).join('；');
         const conditions = item.builtin ? '主题或正文同时包含 ChatGPT/OpenAI 与登录、验证等关键词（固定规则）' : conditionDetails ? `${conditionDetails}${item.conditions.length > 3 ? '；…' : ''}` : [item.subject ? `主题：${item.subject}` : '', item.body ? `正文：${item.body}` : ''].filter(Boolean).join('；') || '仅按发件人和验证码格式';
         const relation = item.condition_logic === 'any' || item.match_mode === 'any' ? '任一条件' : '全部条件';
-        return `<tr><td><strong>${escapeHtml(item.name)}</strong>${item.builtin ? '<div class="muted">内置，固定启用</div>' : (item.enabled === false ? '<div class="warn" data-ui-text>已停用</div>' : '')}</td><td>${escapeHtml(item.sender_mode === 'regex' ? item.sender_pattern : item.senders.join(', '))}<div class="muted">${escapeHtml(senderModeLabels[item.sender_mode] || item.sender_mode || '完整邮箱')} · ${item.extract_type === 'link' ? '登录链接' : item.extract_type === 'auto' ? '自动识别' : '验证码'}</div></td><td>${escapeHtml(conditions)}</td><td>${relation}<div class="muted">关键词：${item.text_mode === 'any' ? '任一' : '全部'}</div></td><td>${item.builtin ? `<button class="btn" data-filter-action="edit" data-id="${escapeAttr(item.id)}">查看</button>` : `<button class="btn" data-filter-action="edit" data-id="${escapeAttr(item.id)}">修改</button><button class="btn btn-danger" data-filter-action="delete" data-id="${escapeAttr(item.id)}">删除</button>`}</td></tr>`;
+        return `<tr data-item-action="[data-filter-action=edit]" title="${item.builtin ? '查看收件设置' : '编辑收件设置'}"><td><strong>${escapeHtml(item.name)}</strong>${item.builtin ? '<div class="muted">内置，固定启用</div>' : (item.enabled === false ? '<div class="warn" data-ui-text>已停用</div>' : '')}</td><td>${escapeHtml(item.sender_mode === 'regex' ? item.sender_pattern : item.senders.join(', '))}<div class="muted">${escapeHtml(senderModeLabels[item.sender_mode] || item.sender_mode || '完整邮箱')} · ${item.extract_type === 'link' ? '登录链接' : item.extract_type === 'auto' ? '自动识别' : '验证码'}</div></td><td>${escapeHtml(conditions)}</td><td>${relation}<div class="muted">关键词：${item.text_mode === 'any' ? '任一' : '全部'}</div></td><td>${item.builtin ? `<button class="btn" data-filter-action="edit" data-id="${escapeAttr(item.id)}">查看</button>` : `<button class="btn" data-filter-action="edit" data-id="${escapeAttr(item.id)}">修改</button><button class="btn btn-danger" data-filter-action="delete" data-id="${escapeAttr(item.id)}">删除</button>`}</td></tr>`;
       }
 
       async function loadFilters() {
@@ -1411,7 +1412,7 @@
         const refreshActions = item.codex.map(account => `<button class="btn" data-codex-action="refresh" data-id="${escapeAttr(account.id)}" ${item.codex.length > 1 ? `title="${escapeAttr(account.workspace_id || account.id)}"` : ''}>刷新额度</button>`).join('');
         const mailboxActions = `<details class="console-disclosure console-credential"><summary><span>监听邮箱</span><small class="${item.mail.length ? 'good' : 'muted'}">${item.mail.length ? item.mail.length + ' 个' : '未配置'}</small></summary><div class="actions">
           <button class="btn" type="button" data-listen-account="${escapeAttr(item.key)}">${item.mail.length ? '修改' : '添加'}</button></div></details>`;
-        return `<tr><td><div class="account-line"><span class="email">${escapeHtml(item.login || item.email)}</span><span class="plan">${primary ? escapeHtml(codexPlan(primary)) : '无Codex'}</span></div><div class="muted">${primary ? 'Codex 已关联' : 'GPT 登录账号'}</div>${renderAccountSubscription(item, escapeHtml)}</td>
+        return `<tr data-item-action="[data-edit-gpt]" title="编辑 GPT 账号"><td><div class="account-line"><span class="email">${escapeHtml(item.login || item.email)}</span><span class="plan">${primary ? escapeHtml(codexPlan(primary)) : '无Codex'}</span></div><div class="muted">${primary ? 'Codex 已关联' : 'GPT 登录账号'}</div>${renderAccountSubscription(item, escapeHtml)}</td>
           <td>${item.codex.length ? item.codex.map(account => quotaCell(account.usage)).join('<hr>') : '<span class="muted">未提供</span>'}</td>
           <td>${credentialActions(item, 'password', 'GPT密码', 'gpt_password')}${credentialActions(item, 'totp', '身份验证器(2FA)', 'totp_secret')}${mailboxActions}</td>
           <td><div class="${listed ? 'good' : 'warn'}">${listed ? '已上架' : '已下架（仅管理员可用）'}</div>${codexStatuses || '<div class="muted">未关联 <span class="plan">Codex</span></div>'}${mailStatuses || '<div class="muted">无邮箱验证 <span class="plan" data-ui-text>邮箱</span></div>'}</td>
@@ -1742,7 +1743,7 @@
       let codexTips = [], editingCodexTip = '';
 
       function renderCodexTips() {
-        codexTipRows.innerHTML = codexTips.map(tip => `<tr data-search-text="${escapeAttr(tip.body)}"><td>${escapeHtml(tip.title)}</td><td><div class="actions"><button class="btn" type="button" data-edit-codex-tip="${escapeAttr(tip.id)}">修改</button><button class="btn btn-danger" type="button" data-delete-codex-tip="${escapeAttr(tip.id)}">删除</button></div></td></tr>`).join('') || '<tr><td colspan="2" class="muted" data-ui-text>暂无使用提示。</td></tr>';
+        codexTipRows.innerHTML = codexTips.map(tip => `<tr data-item-action="[data-edit-codex-tip]" title="编辑使用提示" data-search-text="${escapeAttr(tip.body)}"><td>${escapeHtml(tip.title)}</td><td><div class="actions"><button class="btn" type="button" data-edit-codex-tip="${escapeAttr(tip.id)}">修改</button><button class="btn btn-danger" type="button" data-delete-codex-tip="${escapeAttr(tip.id)}">删除</button></div></td></tr>`).join('') || '<tr><td colspan="2" class="muted" data-ui-text>暂无使用提示。</td></tr>';
       }
 
       async function loadCodexTips() {

@@ -17,12 +17,21 @@ function setup(t,handler,preferences){
     dialog.showModal=()=>dialog.setAttribute('open','');
     dialog.close=()=>{dialog.removeAttribute('open');dialog.dispatchEvent(new w.Event('close'));};
   }
+  w.eval(fs.readFileSync(path.join(assets,'item-interactions.js'),'utf8'));
   w.eval(fs.readFileSync(path.join(assets,'test-api-models.js'),'utf8')+'\n'+fs.readFileSync(path.join(assets,'test-api-records.js'),'utf8')+'\nwindow.records=apiRecordsController;');
   const submit=id=>el(id).dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
   return {w,el,calls,submit,scroll};
 }
 const row=id=>({id,created_at:1600000000,type:2,token_name:'Laptop',group:'default',model_name:'<img src=x onerror=alert(1)>',prompt_tokens:3,completion_tokens:5,quota:10,use_time:2,is_stream:true,request_id:'request-'+id,billing:{frt:100,group_ratio:1}});
 const page=(items,total=items.length)=>({items,total,groups:['default'],stats:{quota:1450,rpm:1,tpm:8},display:{unit:'currency',divisor:500000,symbol:'$'}});
+
+test('log table rows and mobile cards open the same details from non-button content',async t=>{
+  const {w,el}=setup(t,()=>page([row(1)]));w.records.start(false);await w.records.activate('logs');
+  w.document.querySelector('[data-api-panel="logs"]').hidden=false;
+  el('api-usage-rows').querySelector('time').click();assert.equal(el('api-log-detail-dialog').open,true);
+  el('api-log-detail-dialog').close();el('api-log-cards').querySelector('.api-log-card-tokens').click();
+  assert.equal(el('api-log-detail-dialog').open,true);
+});
 
 test('supplier settlement replaces native quota with CNY and never presents unknown cost as zero',async t=>{
   const data=page([{...row(1),quota:0,cost_info:{amount:'0.000046',supplier:'采购来源',source:'报价版本',price_rule:{mode:'token'}}},
