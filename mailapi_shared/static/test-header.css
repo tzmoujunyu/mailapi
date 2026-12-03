@@ -31,6 +31,7 @@ body.test-ui-page:not(.test-ui-login) { --test-header-height: 56px; padding-top:
 .test-ui-header-search .management-search-status { display: none; }
 .test-ui-header-search .management-search-results { position: absolute; top: 100%; right: 0; min-width: 100%; padding: 10px; border-radius: 12px; border: 1px solid var(--test-line); background: var(--test-card); box-shadow: var(--test-shadow); }
 .test-ui-header-actions { display: flex; align-items: center; gap: 4px; margin-left: 12px; padding-right: 14px; }
+.test-ui-header-actions:not(:has(.test-ui-account))::after { content: ""; flex: 0 0 36px; height: 36px; }
 .test-ui-header .header-icon, .header-icon {
   position: relative; display: inline-grid; place-items: center; width: 36px; height: 36px; min-height: 36px;
   padding: 7px; border: 0; border-radius: 9px; background: transparent; color: var(--test-ink); cursor: pointer; font: inherit;
