@@ -637,10 +637,10 @@ class GatewayHttpTests(unittest.TestCase):
         body = b'{ "model":"gpt-4o-mini", "temperature":0.23, "messages":[] }'
         headers = {'Authorization':'Bearer '+key['api_key'],'Content-Type':'application/json','Cookie':'website-session=secret','OpenAI-Beta':'responses=v1'}
         with patch('mailapi_shared.test_features.httpx.AsyncClient',return_value=relay):
-            for prefix in ('/v1','/api2api/v1'):
+            for prefix in ('/api/v1','/v1','/api2api/v1'):
                 response = self.client.post(prefix+'/chat/completions?test=1',content=body,headers=headers,follow_redirects=False)
                 self.assertEqual(response.status_code,200,response.text)
-        self.assertEqual(len(seen),2)
+        self.assertEqual(len(seen),3)
         for request in seen:
             self.assertEqual(request.url.path,'/v1/chat/completions')
             self.assertEqual(request.url.query,b'test=1')
@@ -649,14 +649,14 @@ class GatewayHttpTests(unittest.TestCase):
             self.assertNotIn('cookie',request.headers)
             self.assertEqual(request.headers['openai-beta'],'responses=v1')
         self.assertEqual(len(self.engine.calls),before)
-        self.assertEqual(self.client.get('/api/api2api/usage').json()['total_tokens'],10)
+        self.assertEqual(self.client.get('/api/api2api/usage').json()['total_tokens'],15)
         self.users['alice']['status']='disabled'
-        for prefix in ('/v1','/api2api/v1'):
+        for prefix in ('/api/v1','/v1','/api2api/v1'):
             self.assertEqual(self.client.post(prefix+'/chat/completions',content=body,headers=headers).status_code,401)
         self.users.pop('alice')
-        for prefix in ('/v1','/api2api/v1'):
+        for prefix in ('/api/v1','/v1','/api2api/v1'):
             self.assertEqual(self.client.post(prefix+'/chat/completions',content=body,headers=headers).status_code,401)
-        self.assertEqual(len(seen),2)
+        self.assertEqual(len(seen),3)
 
     def test_public_relay_aliases_stream_with_the_same_key_and_honor_its_disabled_state(self):
         key = self.create()
@@ -668,18 +668,18 @@ class GatewayHttpTests(unittest.TestCase):
         relay = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
         headers = {'Authorization':'Bearer '+key['api_key']}
         with patch('mailapi_shared.test_features.httpx.AsyncClient',return_value=relay):
-            for prefix in ('/v1','/api2api/v1'):
+            for prefix in ('/api/v1','/v1','/api2api/v1'):
                 response = self.client.post(prefix+'/chat/completions',json={'model':'gpt-4o-mini','stream':True},headers=headers,follow_redirects=False)
                 self.assertEqual(response.status_code,200,response.text)
                 self.assertEqual(response.content,body)
                 self.assertIn('text/event-stream',response.headers['content-type'])
             self.store.set_api_key_enabled(key['id'],'alice',False)
-            for prefix in ('/v1','/api2api/v1'):
+            for prefix in ('/api/v1','/v1','/api2api/v1'):
                 response = self.client.post(prefix+'/chat/completions',json={'model':'gpt-4o-mini'},headers=headers)
                 self.assertEqual(response.status_code,401)
-        self.assertEqual(len(seen),2)
+        self.assertEqual(len(seen),3)
         usage = self.store.usage_summary('alice')
-        self.assertEqual((usage['requests'],usage['total_tokens']),(2,10))
+        self.assertEqual((usage['requests'],usage['total_tokens']),(3,15))
 
     def test_usage_events_survive_fragmentation_and_later_usage_free_events(self):
         collector = _StreamUsage()

@@ -1508,7 +1508,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         return {"items": list(rows.values())}
 
     @router.api_route("/api2api/v1/{proxy_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], include_in_schema=False)
-    @router.api_route("/v1/{proxy_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+    @router.api_route("/v1/{proxy_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], include_in_schema=False)
+    @router.api_route("/api/v1/{proxy_path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
     async def api2api_proxy(proxy_path: str, request: Request):
         if request.method == "OPTIONS":
             return Response(status_code=204)

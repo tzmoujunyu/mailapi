@@ -9,6 +9,7 @@ const apiModelCatalog = (() => {
   const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><use href="/static/test-api-icons.svg#${name}"></use></svg>`;
   const kindNames = {token:'按量计费',request:'按次计费',dynamic:'动态计费',unknown:'定价未提供'};
   const endpointNames = {openai:'Chat','openai-response':'Responses',anthropic:'Messages',embeddings:'Embeddings','image-generation':'Images','jina-rerank':'Rerank'};
+  const endpointUrl = path => location.origin + path.replace(/^\/v1(?=\/|$)/, '/api/v1');
   const vendorCategories = [
     ['anthropic','Anthropic','rose',/^(anthropic|claude)$/i,/^claude(?:[-_.\d]|$)/i],
     ['openai','OpenAI','violet',/^openai$/i,/^(?:gpt-|chatgpt-|o[1-9](?:-|$)|dall-e|sora(?:-|$)|text-embedding-|whisper(?:-|$)|tts-)/i],
@@ -228,18 +229,18 @@ const apiModelCatalog = (() => {
   }
   function example(){
     if(!selected)return;
-    const endpoint=(selected.endpoints || []).find(value=>value.id===$('api-model-example-endpoint').value),host=location.origin;
+    const endpoint=(selected.endpoints || []).find(value=>value.id===$('api-model-example-endpoint').value);
     const path=endpoint?.path,payload=path==='/v1/chat/completions'?{model:selected.id,messages:[{role:'user',content:'Hello'}]}:path==='/v1/responses'?{model:selected.id,input:'Hello'}:path==='/v1/embeddings'?{model:selected.id,input:'Hello'}:null;
     $('api-model-copy-code').disabled=!payload;
-    if(!payload){$('api-model-example').textContent=endpoint?`${endpoint.method} ${host}${path}\n\n${t('请按此端点协议准备请求体，并使用 Authorization: Bearer API_KEY。')}`:t('端点信息暂未提供');return;}
-    const url=host+path,body=JSON.stringify(payload,null,2),quote=value=>"'"+value.replace(/'/g,"'\"'\"'")+"'";
+    if(!payload){$('api-model-example').textContent=endpoint?`${endpoint.method} ${endpointUrl(path)}\n\n${t('请按此端点协议准备请求体，并使用 Authorization: Bearer API_KEY。')}`:t('端点信息暂未提供');return;}
+    const url=endpointUrl(path),body=JSON.stringify(payload,null,2),quote=value=>"'"+value.replace(/'/g,"'\"'\"'")+"'";
     $('api-model-example').textContent=codeLanguage==='curl'?`curl ${quote(url)} \\\n  -H "Authorization: Bearer $API_KEY" \\\n  -H 'Content-Type: application/json' \\\n  -d ${quote(body)}`:codeLanguage==='python'?`import json, os, urllib.request\n\npayload = ${body}\nrequest = urllib.request.Request(\n    ${JSON.stringify(url)},\n    data=json.dumps(payload).encode(),\n    headers={"Authorization": "Bearer " + os.environ["API_KEY"],\n             "Content-Type": "application/json"},\n)\nwith urllib.request.urlopen(request) as response:\n    print(response.read().decode())`:`const response = await fetch(${JSON.stringify(url)}, {\n  method: 'POST',\n  headers: {\n    Authorization: 'Bearer ' + process.env.API_KEY,\n    'Content-Type': 'application/json',\n  },\n  body: JSON.stringify(${body}),\n});\n${codeLanguage==='typescript'?'const data: unknown = await response.json();\nconsole.log(data);':'console.log(await response.json());'}`;
   }
   function renderApi(){
     const endpoint=$('api-model-example-endpoint').value;
     $('api-model-example-endpoint').innerHTML=(selected.endpoints || []).map(value=>`<option value="${esc(value.id)}" data-i18n-skip>${esc(endpointLabel(value))}</option>`).join('');
     if((selected.endpoints || []).some(value=>value.id===endpoint))$('api-model-example-endpoint').value=endpoint;
-    $('api-model-endpoint-list').innerHTML=`<h4>${esc(t('可用端点'))}</h4>`+(selected.endpoints || []).map(value=>`<div class="api-model-endpoint"><b data-i18n-skip>${esc(value.method)}</b><code data-i18n-skip>${esc(location.origin+value.path)}</code></div>`).join('');
+    $('api-model-endpoint-list').innerHTML=`<h4>${esc(t('可用端点'))}</h4>`+(selected.endpoints || []).map(value=>`<div class="api-model-endpoint"><b data-i18n-skip>${esc(value.method)}</b><code data-i18n-skip>${esc(endpointUrl(value.path))}</code></div>`).join('');
     example();
   }
   function selectDetailTab(value){

@@ -132,13 +132,14 @@ test('model details escape metadata, show group prices and generate examples wit
   assert.equal(el('api-model-dialog').open,true);assert.match(el('api-model-overview').textContent,/基础价格/);
   assert.equal(el('api-model-overview').querySelector('script'),null);
   click('[data-catalog-detail-tab="api"]');
-  assert.match(el('api-model-example').textContent,/http:\/\/localhost\/v1\/chat\/completions/);
+  assert.match(el('api-model-example').textContent,/http:\/\/localhost\/api\/v1\/chat\/completions/);
+  assert.ok(el('api-model-endpoint-list').textContent.includes('http://localhost/api/v1/chat/completions'));
   assert.ok(!el('api-model-endpoint-list').textContent.includes('/api2api/'));
   assert.match(el('api-model-example').textContent,/API_KEY/);
   assert.ok(el('api-model-example').textContent.includes("'\"'\"'"));
   for(const language of ['python','javascript','typescript']){
     click(`[data-catalog-code="${language}"]`);
-    assert.ok(el('api-model-example').textContent.includes('http://localhost/v1/chat/completions'));
+    assert.ok(el('api-model-example').textContent.includes('http://localhost/api/v1/chat/completions'));
     assert.ok(!el('api-model-example').textContent.includes('/api2api/'));
     el('api-model-copy-code').click();await tick();assert.equal(copied,el('api-model-example').textContent);
   }
