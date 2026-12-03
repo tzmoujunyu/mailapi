@@ -23,7 +23,7 @@ window.ApiOperationsView=(()=>{
     if(saving)return;
     if(!dialog.open)opener=document.activeElement;
     sequence++;dirty=false;submitAction=save;$('api-ops-title').textContent=title;
-    $('api-ops-body').innerHTML=body;$('api-ops-save').hidden=!save;$('api-ops-save').textContent='保存';
+    $('api-ops-body').innerHTML=body;$('api-ops-save').hidden=!save;$('api-ops-save').disabled=false;$('api-ops-save').textContent='保存';
     $('api-ops-status').textContent='';$('api-ops-discard').hidden=true;$('api-ops-cancel').textContent=save?'取消':'关闭';
     if(!dialog.open)dialog.showModal();
     ($('api-ops-body').querySelector('input:not([type="checkbox"]),select,textarea')||$('api-ops-close')).focus({preventScroll:true});

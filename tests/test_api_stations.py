@@ -104,6 +104,19 @@ class ApiStationTests(unittest.TestCase):
         other=next(r for r in rows if r['base_url']=='https://other.example/api')
         self.assertEqual((other['models'],other['key']),('model-b','fixture-secret-B'))
 
+    def test_autodl_key_without_sk_prefix_saves_before_models_and_is_forwarded_unchanged(self):
+        response=self.client.post(BASE,json={'request_id':secrets.token_hex(16),'name':'AutoDL','base_url':'https://www.autodl.art/api/v1'})
+        self.assertEqual(response.status_code,201,response.text);station=response.json()['id']
+        secret='00000000-1234-5678-abcd-000000000000'
+        response=self.client.post(BASE+'/'+station+'/keys',json={'request_id':secrets.token_hex(16),'revision':1,
+            'name':'AutoDL Key','api_key':secret,'model_ids':[],'enabled':True})
+        self.assertEqual(response.status_code,201,response.text);key=response.json()['id']
+        self.assertEqual(response.json()['errors'],[]);self.assertEqual(self.engine.channels,{})
+        self.assertNotIn(secret,json.dumps(self.stations()))
+        self.model(station,[key],base='https://www.autodl.art/api/v1')
+        channel=next(iter(self.engine.channels.values()))
+        self.assertEqual(channel['key'],secret);self.assertEqual(channel['base_url'],'https://www.autodl.art/api')
+
     def test_retry_after_create_response_loss_reuses_disabled_channel(self):
         station=self.station();key=self.key(station);self.engine.drop_create=True
         r,payload=self.model(station,[key]);self.assertTrue(r.json()['errors'])

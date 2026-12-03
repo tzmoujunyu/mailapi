@@ -144,6 +144,18 @@ test('adding an upstream key selects models and never asks for manual binding',a
  assert.ok(calls.every(([url])=>!url.endsWith('/binding')));assert.ok(!w.document.body.textContent.includes('synthetic-upstream-secret'));
 });
 
+test('closing discovery resets the next editor save button and permits keys without an sk prefix',async t=>{
+ const {w,el,calls}=fixture(t);await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();
+ w.document.querySelector('[data-station-import]').click();assert.equal(el('api-ops-save').disabled,true);
+ el('api-ops-close').click();assert.equal(el('api-ops-dialog').open,false);
+ w.document.querySelector('[data-station-new-key]').click();
+ const form=el('api-ops-form');form.elements.name.value='AutoDL Key';form.elements.api_key.value='synthetic-autodl-token-1234567890';
+ assert.equal(form.checkValidity(),true);assert.equal(el('api-ops-save').disabled,false);
+ el('api-ops-save').click();await tick();await tick();
+ const call=calls.find(([url,o])=>url.endsWith('/supplier/keys')&&o.method==='POST');assert.ok(call);
+ assert.equal(JSON.parse(call[1].body).api_key,'synthetic-autodl-token-1234567890');assert.equal(el('api-ops-dialog').open,false);
+});
+
 test('a model form combines endpoint name key selection and human-readable prices',async t=>{
  const {w,el,calls,submit}=fixture(t);await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-model="model"]').click();
  const form=el('api-ops-form');form.elements.upstream_model.value='upstream-model';form.elements.base_url.value='https://other.example/api/v1';form.elements.input.value='0.5';form.elements.output.value='2.5';
