@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import asyncio
 from contextlib import ExitStack
 import importlib.util
 import json
@@ -12,6 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi.testclient import TestClient
 import requests
+import httpx
 
 from mailapi_shared.accounts import SESSION_COOKIE
 from mailapi_shared.site_accounts import SiteAccountStore
@@ -252,6 +254,71 @@ class MailOAuthFlowTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400, response.text)
                 self.assertEqual(self.module.load_accounts(), [])
                 self.assertEqual(self.module.ACCOUNTS, [])
+
+    def test_google_token_timeout_preserves_existing_authorization(self):
+        cfg=self.existing('gmail');before=Path(cfg['token_file']).read_bytes(),self.account_file.read_bytes()
+        state,session=self.begin('gmail',cfg['name'])
+        session['flow'].oauth2session.request.side_effect=requests.ReadTimeout('synthetic timeout')
+        response=self.complete('gmail',state,cfg['email'],'manual')
+        self.assertEqual(response.status_code,400)
+        self.assertIn('连接 Google 授权服务超时',response.json()['detail'])
+        self.assertEqual(session['flow'].oauth2session.request.call_args.kwargs['timeout'],(5,15))
+        self.assertEqual((Path(cfg['token_file']).read_bytes(),self.account_file.read_bytes()),before)
+
+    def test_google_profile_timeout_can_retry_without_redeeming_the_code_twice(self):
+        cfg=self.existing('gmail');before=Path(cfg['token_file']).read_bytes()
+        state,session=self.begin('gmail',cfg['name'])
+        service=self.module.build.return_value
+        service.users().getProfile().execute.side_effect=TimeoutError('synthetic timeout')
+        response=self.complete('gmail',state,cfg['email'],'manual')
+        self.assertEqual(response.status_code,400)
+        self.assertEqual(Path(cfg['token_file']).read_bytes(),before)
+        self.assertEqual(self.module.build.call_args.kwargs['http'].http.timeout,15)
+        service.users().getProfile().execute.side_effect=lambda:{'emailAddress':cfg['email']}
+        response=self.complete('gmail',state,cfg['email'],'manual')
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(session['flow'].oauth2session.request.call_count,1)
+
+    def test_google_duplicate_submission_is_rejected_while_one_is_processing(self):
+        state,session=self.begin('gmail');lock=session['completion_lock'];lock.acquire()
+        try:
+            response=self.complete('gmail',state,'added@example.test','manual')
+            self.assertEqual(response.status_code,400)
+            self.assertIn('正在处理中',response.json()['detail'])
+            session['flow'].oauth2session.request.assert_not_called()
+        finally:lock.release()
+        self.assertEqual(self.complete('gmail',state,'added@example.test','manual').status_code,200)
+
+    def test_google_cancelled_during_profile_lookup_cannot_replace_the_old_token(self):
+        cfg=self.existing('gmail');before=Path(cfg['token_file']).read_bytes(),self.account_file.read_bytes()
+        state,session=self.begin('gmail',cfg['name'])
+        def profile():
+            session['cancelled']=True
+            return {'emailAddress':cfg['email']}
+        self.module.build.return_value.users().getProfile().execute.side_effect=profile
+        response=self.complete('gmail',state,cfg['email'],'manual')
+        self.assertEqual(response.status_code,400)
+        self.assertEqual((Path(cfg['token_file']).read_bytes(),self.account_file.read_bytes()),before)
+
+    def test_waiting_for_google_does_not_block_other_website_requests(self):
+        state,session=self.begin('gmail');started=threading.Event();release=threading.Event()
+        exchange=self.module.fetch_google_oauth_token
+        def delayed(*args):
+            started.set()
+            if not release.wait(3):raise requests.ReadTimeout('synthetic timeout')
+            return exchange(*args)
+        async def exercise():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.module.app),base_url='https://mailapi.example.test',cookies={SESSION_COOKIE:self.admin_token}) as client:
+                pending=asyncio.create_task(client.post('/api/admin/gmail/auth/complete',json={'callback_url':'http://localhost:8000/?'+urlencode({'state':state,'code':'synthetic-code'})}))
+                try:
+                    self.assertTrue(await asyncio.to_thread(started.wait,1))
+                    self.assertFalse(pending.done(),'Google blocked the event loop until its timeout')
+                    response=await asyncio.wait_for(client.get('/api/auth/me'),.8)
+                    self.assertEqual(response.status_code,200)
+                finally:release.set()
+                result=await pending
+                self.assertEqual(result.status_code,200,result.text)
+        with patch.object(self.module,'fetch_google_oauth_token',side_effect=delayed):asyncio.run(exercise())
 
     def test_concurrent_saves_cannot_overwrite_a_newer_mailbox_list(self):
         module = self.module

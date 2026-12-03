@@ -23,6 +23,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import jwt
+import httplib2
+from google_auth_httplib2 import AuthorizedHttp
+from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout as RequestsTimeout
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -470,6 +473,7 @@ def create_auth_session(
         "error": None,
         "managed": managed,
         "cfg": dict(cfg),
+        "completion_lock": threading.Lock(),
     }
     with AUTH_SESSION_LOCK:
         if stop_event is not None and stop_event.is_set():
@@ -544,12 +548,16 @@ def is_google_cert_error(detail: str) -> bool:
 
 def format_google_auth_error(error: Exception) -> str:
     detail = str(error)
+    if isinstance(error, (RequestsTimeout, TimeoutError)):
+        return "连接 Google 授权服务超时，请检查服务器外网或代理后重试；授权已过期时请重新发起授权。"
     if is_google_cert_error(detail):
         return (
             "HTTPS 证书校验失败。通常是代理、抓包工具或网络网关使用了 Python 不信任的"
             "自签根证书。请先把该根证书加入系统/Python 信任链，或设置 REQUESTS_CA_BUNDLE/"
             f"SSL_CERT_FILE 指向 CA 证书文件（可写入 .env），然后重启程序重新授权。原始错误: {detail}"
         )
+    if isinstance(error, RequestsConnectionError):
+        return "无法连接 Google 授权服务，请检查服务器外网或代理后重试。"
     return detail
 
 
@@ -564,22 +572,26 @@ def fetch_google_oauth_token(
         redirect_uri,
     )
     if parsed.scheme.lower() != "http":
-        flow.fetch_token(authorization_response=authorization_response)
+        flow.fetch_token(authorization_response=authorization_response, timeout=(5, 15))
         return
 
     if (parsed.hostname or "").lower() not in {"localhost", "127.0.0.1", "::1"}:
         raise RuntimeError("Google OAuth 的非本地回调必须使用 HTTPS")
 
-    with GOOGLE_OAUTH_TRANSPORT_LOCK:
+    if not GOOGLE_OAUTH_TRANSPORT_LOCK.acquire(timeout=5):
+        raise RuntimeError("Google 授权正在处理中，请稍候重试。")
+    try:
         previous = os.environ.get("OAUTHLIB_INSECURE_TRANSPORT")
         os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
         try:
-            flow.fetch_token(authorization_response=authorization_response)
+            flow.fetch_token(authorization_response=authorization_response, timeout=(5, 15))
         finally:
             if previous is None:
                 os.environ.pop("OAUTHLIB_INSECURE_TRANSPORT", None)
             else:
                 os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = previous
+    finally:
+        GOOGLE_OAUTH_TRANSPORT_LOCK.release()
 
 
 def should_reauth_after_google_refresh_error(error: Exception) -> bool:
@@ -2739,25 +2751,35 @@ def finish_google_auth_session(
     session: Dict[str, object],
     callback: GoogleCallbackLink,
 ) -> Optional[AccountConfig]:
-    flow = session["flow"]
-    if not isinstance(flow, InstalledAppFlow):
-        raise RuntimeError("授权会话数据异常")
-    credentials = session.get("credentials")
-    if not isinstance(credentials, Credentials):
-        fetch_google_oauth_token(flow, callback)
-        credentials = flow.credentials
+    with AUTH_SESSION_LOCK:
+        completion_lock = session.setdefault("completion_lock", threading.Lock())
+    if not completion_lock.acquire(blocking=False):
+        raise RuntimeError("此 Google 授权正在处理中，请稍候，不要重复提交。")
+    try:
+        with AUTH_SESSION_LOCK:
+            if session.get("cancelled") or AUTH_SESSIONS.get(str(session["state"])) is not session:
+                raise RuntimeError("授权会话已取消或完成，请重新发起授权。")
+        flow = session["flow"]
+        if not isinstance(flow, InstalledAppFlow):
+            raise RuntimeError("授权会话数据异常")
+        credentials = session.get("credentials")
         if not isinstance(credentials, Credentials):
-            raise RuntimeError("Google token 交换完成但未收到 credentials")
-        session["credentials"] = credentials
-    session["error"] = None
-    event = session["event"]
-    if session.get("managed"):
-        cfg = complete_managed_gmail_auth(session, credentials)
-        remove_google_auth_session(session)
-        return cfg
-    if hasattr(event, "set"):
-        event.set()
-    return None
+            fetch_google_oauth_token(flow, callback)
+            credentials = flow.credentials
+            if not isinstance(credentials, Credentials):
+                raise RuntimeError("Google token 交换完成但未收到 credentials")
+            session["credentials"] = credentials
+        session["error"] = None
+        event = session["event"]
+        if session.get("managed"):
+            cfg = complete_managed_gmail_auth(session, credentials)
+            remove_google_auth_session(session)
+            return cfg
+        if hasattr(event, "set"):
+            event.set()
+        return None
+    finally:
+        completion_lock.release()
 
 
 def fail_google_auth_session(
@@ -3338,8 +3360,10 @@ def complete_managed_gmail_auth(
     if not isinstance(raw_cfg, dict):
         raise RuntimeError("Gmail 授权会话缺少账号配置")
     cfg = dict(raw_cfg)
-    service = build("gmail", "v1", credentials=credentials)
+    service = build("gmail", "v1", http=AuthorizedHttp(credentials, http=httplib2.Http(timeout=15)))
     profile = service.users().getProfile(userId="me").execute()
+    if session.get("cancelled"):
+        raise RuntimeError("授权会话已取消，请重新发起授权。")
     email = str(profile.get("emailAddress") or "").strip()
     if not email:
         raise RuntimeError("Google 授权成功，但无法读取 Gmail 地址")
@@ -3892,7 +3916,7 @@ async def complete_gmail_admin_auth(request: FastAPIRequest):
         )
 
     try:
-        cfg = finish_google_auth_session(session, callback)
+        cfg = await run_in_threadpool(finish_google_auth_session, session, callback)
     except Exception as error:  # noqa: BLE001
         log_exception(
             f"提交 Google OAuth 返回链接 account={session.get('account_name') or 'unknown'}",

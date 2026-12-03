@@ -1,4 +1,8 @@
 window.MILVLG_EN = {
+  "提交等待超时，请先刷新邮箱列表确认结果；未完成时请重新发起 Google 授权。": "Submission timed out. Refresh the mailbox list to check the result; restart Google authorization if it did not finish.",
+  "连接 Google 授权服务超时，请检查服务器外网或代理后重试；授权已过期时请重新发起授权。": "The connection to Google authorization timed out. Check the server network or proxy, then retry. Restart authorization if it has expired.",
+  "无法连接 Google 授权服务，请检查服务器外网或代理后重试。": "Cannot connect to Google authorization. Check the server network or proxy and retry.",
+  "此 Google 授权正在处理中，请稍候，不要重复提交。": "This Google authorization is already being processed. Please wait without submitting again.",
   "最新接收": "Latest received",
   "主题 / 规则": "Subject / rule",
   "收起历史": "Hide history",

@@ -234,6 +234,19 @@ test('mailbox list failures clear previous codes and ignore late history respons
   assert.doesNotMatch(app.nodes.get('mailbox-resource-rows').innerHTML,/late-secret/);
 });
 
+test('Google callback submission times out visibly and releases the submit button', async () => {
+  const app=page('static/admin.html'); await flush();
+  app.context.fetch=async (url,options) => {
+    app.calls.push([url,options]);
+    const error=new Error('synthetic timeout');error.name='TimeoutError';throw error;
+  };
+  app.nodes.get('gmail-callback-url').value='http://localhost:8000/?state=fixture&code=fixture';
+  await app.nodes.get('gmail-callback-form').listeners.submit[0]({preventDefault(){}});
+  assert.match(app.nodes.get('mail-pool-message').textContent,/提交等待超时/);
+  assert.equal(app.nodes.get('gmail-callback-submit').disabled,false);
+  assert.ok(app.calls.find(([url])=>url==='/api/admin/gmail/auth/complete')[1].signal);
+});
+
 test('console changes mailbox listing without toggling its listener', async () => {
   const app = page('static/admin.html'); await flush();
   await app.click('mailbox-rows', '[data-mail-listing]', { name: 'account-1', listed: 'false' });

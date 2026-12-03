@@ -1165,12 +1165,15 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ callback_url: callbackUrl }),
+            signal: AbortSignal.timeout(60000),
           });
           gmailCallbackUrl.value = '';
           setMessage(mailPoolMessage, data.detail || 'Google 授权完成。');
           await loadMailboxes();
         } catch (error) {
-          setMessage(mailPoolMessage, error.message, true);
+          setMessage(mailPoolMessage, ['TimeoutError', 'AbortError'].includes(error.name)
+            ? '提交等待超时，请先刷新邮箱列表确认结果；未完成时请重新发起 Google 授权。'
+            : error.message, true);
         } finally {
           gmailCallbackSubmit.disabled = false;
         }
