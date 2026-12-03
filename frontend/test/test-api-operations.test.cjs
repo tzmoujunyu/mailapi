@@ -5,7 +5,7 @@ const path=require('node:path');
 const {JSDOM}=require('jsdom');
 const read=name=>fs.readFileSync(path.resolve(__dirname,'../../mailapi_shared/static',name),'utf8');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture(t,admin=true){
+function fixture(t,admin=true,handler){
  const dom=new JSDOM(read('test-features.html'),{url:'http://localhost/test-features#view-api2api',runScripts:'outside-only'});t.after(()=>dom.window.close());
  const w=dom.window,el=id=>w.document.getElementById(id),calls=[];
  for(const d of w.document.querySelectorAll('dialog')){d.showModal=()=>d.setAttribute('open','');d.close=()=>{d.removeAttribute('open');d.dispatchEvent(new w.Event('close'));};}
@@ -15,6 +15,7 @@ function fixture(t,admin=true){
  const station={id:'supplier',name:'测试服务商',kind:'manual',base_url:'https://example.com/v1',revision:1,keys:[{id:'up-key',name:'Key 1',enabled:true,has_saved_key:true}],models:[{id:'model',name:'test-model',upstream_model:'test-model',base_url:'https://example.com/v1',type:1,key_ids:['up-key'],enabled:true,price:{rule:{mode:'token',tiers:[{max_input_tokens:null,rates:{input:'1',output:'2'}}]},source:'manual'}}],errors:[],quote_account:{id:'account'}};
  w.fetch=async(url,options={})=>{
   calls.push([url,options]);let body;
+  const custom=await handler?.(url,options);if(custom!==undefined)return custom.ok===false?custom:{ok:true,json:async()=>custom};
   if(options.method&&options.method!=='GET')body={ok:true};
   else if(url==='/api/admin/api2api/operations')body=overview;
   else if(url.endsWith('/operations/stations'))body={items:[station]};
@@ -24,7 +25,7 @@ function fixture(t,admin=true){
   return {ok:true,json:async()=>body};
  };
  w.eval(read('item-interactions.js'));
- w.eval(read('test-api-stations.js')+'\n'+read('test-api-operations.js'));w.ApiOperationsView.start(admin);
+ w.eval(read('test-api-station-import.js')+'\n'+read('test-api-stations.js')+'\n'+read('test-api-operations.js'));w.ApiOperationsView.start(admin);
  const submit=()=>el('api-ops-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
  return {w,el,calls,submit,overview,station};
 }
@@ -163,4 +164,71 @@ test('upstream key and model card bodies open their editors while power remains 
  const model=w.document.querySelector('.api-station-model-card');model.querySelector('dd').click();
  assert.equal(el('api-ops-dialog').open,true);assert.equal(el('api-ops-title').textContent,'编辑模型与计价');
  assert.equal(model.querySelectorAll('[data-station-model]').length,1);
+});
+
+const importedModel=(index,extra={})=>({name:'model-'+index,upstream_model:'model-'+index,base_url:'https://example.com/v1',type:1,key_ids:['up-key'],state:'new',supported:true,source:'公开目录',rule:null,existing_id:null,...extra});
+
+test('batch import requires preview and selection, keeps choices across search and submits only selected fields',async t=>{
+ const data={items:Array.from({length:45},(_,index)=>importedModel(index)),revision:1,warnings:[]};
+ const {w,el,calls,submit}=fixture(t,true,async url=>url.endsWith('/discover')?data:undefined);
+ await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-import]').click();
+ assert.equal(el('api-ops-save').disabled,true);assert.equal(calls.some(([url])=>url.endsWith('/discover')),false);
+ assert.equal(el('api-ops-form').checkValidity(),true,[...el('api-ops-form').querySelectorAll(':invalid')].map(node=>[node.name,node.value,node.validationMessage]).join(' '));
+ w.document.querySelector('[data-import-fetch]').click();await tick();await tick();
+ assert.equal(el('api-import-preview').children.length,30,el('api-ops-status').textContent);assert.equal(el('api-ops-save').disabled,true);
+ w.document.querySelector('[data-import-select="0"]').click();
+ assert.equal(w.document.activeElement.dataset.importSelect,'0');
+ el('api-import-search').value='model-44';el('api-import-search').dispatchEvent(new w.Event('input',{bubbles:true}));
+ w.document.querySelector('[data-import-select="44"]').click();
+ assert.match(el('api-import-count').textContent,/已选择 2/);assert.equal(el('api-ops-save').disabled,false);
+ submit();await tick();await tick();
+ const call=calls.find(([url,o])=>url.endsWith('/models/batch')&&o.method==='POST'),body=JSON.parse(call[1].body);
+ assert.deepEqual(body.models.map(row=>row.upstream_model),['model-0','model-44']);assert.equal(body.accept_prices,false);
+ assert.equal(body.models[0].state,undefined);assert.deepEqual(body.key_ids,['up-key']);assert.equal(el('api-ops-dialog').open,false);
+});
+
+test('existing connection changes require opt-in, unknown protocols cannot be selected and metadata is escaped',async t=>{
+ const data={items:[importedModel(0,{state:'changed',existing_id:'model',existing_base_url:'https://old.example/v1'}),
+   importedModel(1,{supported:false,note:'专用接口'}),importedModel(2,{name:'<img src=x onerror=alert(1)>',upstream_model:'<img src=x onerror=alert(1)>',source:'<script>bad()</script>',rule:{mode:'request',request_price:'0.1'}})],revision:1,warnings:['目录未验证调用权限']};
+ const {w,el,calls,submit}=fixture(t,true,async url=>url.endsWith('/discover')?data:undefined);
+ await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-import]').click();
+ w.document.querySelector('[data-import-fetch]').click();await tick();await tick();
+ assert.equal(el('api-import-preview').querySelector('img,script'),null);assert.equal(w.document.querySelector('[data-import-select="1"]').disabled,true);
+ assert.equal(w.document.querySelector('[data-import-replace="0"]').checked,false);assert.match(el('api-import-warnings').textContent,/目录未验证/);
+ w.document.querySelector('[data-import-select="0"]').click();w.document.querySelector('[data-import-replace="0"]').click();
+ submit();await tick();await tick();
+ const body=JSON.parse(calls.find(([url])=>url.endsWith('/models/batch'))[1].body);
+ assert.equal(body.models[0].update_existing,true);assert.equal(body.models[0].existing_id,'model');
+});
+
+test('connection edits invalidate previews, paste is sent only for parsing and closing protects edits',async t=>{
+ const {w,el,calls}=fixture(t,true,async url=>url.endsWith('/discover')?{items:[importedModel(0)],revision:1,warnings:[]}:undefined);
+ await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-import]').click();
+ const form=el('api-ops-form');form.elements.import_content.value='one\ntwo';form.elements.import_content.dispatchEvent(new w.Event('input',{bubbles:true}));
+ w.document.querySelector('[data-import-fetch]').click();await tick();await tick();
+ assert.equal(JSON.parse(calls.find(([url])=>url.endsWith('/discover'))[1].body).content,'one\ntwo');
+ w.document.querySelector('[data-import-select="0"]').click();assert.equal(el('api-ops-save').disabled,false);
+ form.elements.import_base.value='https://changed.example/v1';form.elements.import_base.dispatchEvent(new w.Event('input',{bubbles:true}));
+ assert.equal(el('api-ops-save').disabled,true);assert.match(el('api-ops-status').textContent,/重新获取/);
+ el('api-ops-close').click();assert.equal(el('api-ops-dialog').open,true);assert.equal(el('api-ops-discard').hidden,false);
+ el('api-ops-discard-confirm').click();assert.equal(el('api-ops-dialog').open,false);assert.equal(el('api-ops-body').textContent,'');
+});
+
+test('closed import dialogs ignore late directory responses and permit a fresh fetch',async t=>{
+ let finish;const {w,el}=fixture(t,true,async url=>url.endsWith('/discover')?new Promise(resolve=>{finish=resolve;}):undefined);
+ await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-import]').click();
+ w.document.querySelector('[data-import-fetch]').click();await tick();el('api-ops-close').click();assert.equal(el('api-ops-dialog').open,false);
+ finish({items:[importedModel(0)],revision:1});await tick();await tick();
+ assert.equal(el('api-ops-body').textContent,'');assert.equal(el('api-ops-dialog').open,false);
+ w.document.querySelector('[data-station-import]').click();assert.equal(w.document.querySelector('[data-import-fetch]').disabled,false);assert.equal(el('api-ops-save').disabled,true);
+});
+
+test('bulk key paste is masked and cleared after saving without browser storage',async t=>{
+ const {w,el,calls,submit}=fixture(t);await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-bulk-keys]').click();
+ const input=el('api-ops-form').elements.batch_keys;assert.ok(input.classList.contains('api-import-secrets'));
+ assert.equal(el('api-ops-form').elements.batch_existing_models.checked,false);el('api-ops-form').elements.batch_existing_models.click();
+ input.value='synthetic-key-A\nsynthetic-key-B\n';submit();await tick();await tick();
+ const body=JSON.parse(calls.find(([url])=>url.endsWith('/keys/batch'))[1].body);
+ assert.deepEqual(body.keys.map(row=>row.api_key),['synthetic-key-A','synthetic-key-B']);assert.deepEqual(body.model_ids,['model']);
+ assert.equal(el('api-ops-body').textContent,'');assert.equal(w.localStorage.length,0);assert.equal(w.sessionStorage.length,0);
 });

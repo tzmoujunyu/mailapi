@@ -43,6 +43,12 @@ class PriceParsingTests(unittest.TestCase):
 
 
 class PriceFetchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_directories_are_allowed_only_when_explicitly_reading_model_metadata(self):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:httpx.Response(200,json={'code':'Success','data':{'result_total':0,'list':[]}}))) as client:
+            source=PriceSources(client)
+            with self.assertRaises(ApiOperationsError):await source.fetch({'kind':'autodl','billing_group':'enterprise'})
+            rows,_=await source.fetch({'kind':'autodl','billing_group':'enterprise'},allow_empty=True)
+            self.assertEqual(rows,[])
     async def test_pagination_preserves_exact_group_and_stops_at_total(self):
         calls=[]
         def response(request):

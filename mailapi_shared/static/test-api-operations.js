@@ -8,8 +8,8 @@ window.ApiOperationsView=(()=>{
   let admin=false,data=null,personal=null,users=[],priceAccount=null,priceData=null,pricePage=1,costUser=null;
   let saving=false,dirty=false,submitAction=null,sequence=0,leaveDecision=null,opener=null;
   const dialog=$('api-ops-dialog');
-  async function request(url,method='GET',payload){
-    const response=await fetch(url,{method,cache:'no-store',...(payload===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})});
+  async function request(url,method='GET',payload,options={}){
+    const response=await fetch(url,{method,cache:'no-store',...(payload===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),...options});
     let result;try{result=await response.json();}catch{throw new Error('服务暂未返回可读取的信息，请稍后重试');}
     if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:result.error?.message||`HTTP ${response.status}`);return result;
   }

@@ -166,7 +166,7 @@ class PriceSources:
                 return bytes(data)
         except httpx.HTTPError:raise ApiOperationsError('报价同步失败，已保留原报价',502) from None
 
-    async def fetch(self, account):
+    async def fetch(self, account, *, allow_empty=False):
         kind=account['kind']
         if kind=='autodl':
             group=account['billing_group']
@@ -178,6 +178,7 @@ class PriceSources:
                     value=json.loads(raw);data=value['data'];batch=data['list']
                     if value['code']!='Success' or type(data['result_total']) is not int or not isinstance(batch,list):raise ValueError()
                     if total is None:total=data['result_total']
+                    if allow_empty and total==0 and not batch and not rows:return [],AUTODL+'#'+group
                     if not 0<total<=5000 or data['result_total']!=total:raise ValueError()
                     for row in batch:
                         if row.get('token_group')!=group:raise ValueError()

@@ -22,12 +22,17 @@ BASE='/api/admin/api2api/operations/stations'
 class StationEngine(EngineFixture):
     def __init__(self):
         super().__init__();self.channels={};self.next_id=1;self.drop_create=False;self.status_changes=[]
+        self.catalogs={};self.directory_calls=[]
         self.admission={'revision':1,'config':{'enabled':False,'pools':[],'user_limit':0,'user_limits':{},'queue_limit':64,'user_queue_limit':4,'wait_ms':5000}}
 
     async def __call__(self, request):
         path=request.url.path;body=json.loads(request.content) if request.content else {}
         if path.startswith('/api/channel/'):
             assert request.headers.get('authorization')=='Bearer auth-1'
+            if '/fetch_models' in path:
+                secret=body.get('key') if request.method=='POST' else self.channels[int(path.rsplit('/',1)[-1])]['key']
+                self.directory_calls.append((path,body))
+                return self.response(self.catalogs.get(secret,['auto-model']))
             if path=='/api/channel/':
                 if request.method=='GET':return self.response({'items':list(self.channels.values()),'total':len(self.channels)})
                 if request.method=='POST':
@@ -200,3 +205,141 @@ class ApiStationTests(unittest.TestCase):
         retried=self.client.post(BASE+'/'+station+'/apply')
         self.assertEqual(retried.json()['errors'],[])
         self.assertEqual((len(self.engine.channels),self.engine.channels[channel]['status']),(1,1))
+
+    def test_bulk_keys_are_atomic_encrypted_deduplicated_and_idempotent(self):
+        station=self.station();one=self.key(station)
+        current=self.stations()[0]
+        payload={'request_id':secrets.token_hex(16),'revision':current['revision'],'model_ids':[],
+            'keys':[{'api_key':'fixture-secret-Key 1'},{'api_key':'synthetic-new-bulk-key'},{'api_key':'synthetic-new-bulk-key'}]}
+        result=self.client.post(f'{BASE}/{station}/keys/batch',json=payload)
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual((result.json()['added'],result.json()['skipped']),(1,2))
+        self.assertEqual(result.json()['ids'][0],one)
+        revision=self.stations()[0]['revision']
+        replay=self.client.post(f'{BASE}/{station}/keys/batch',json=payload)
+        self.assertEqual(replay.json(),result.json());self.assertEqual(self.stations()[0]['revision'],revision)
+        self.assertEqual(len(self.stations()[0]['keys']),2)
+        self.assertNotIn('synthetic-new-bulk-key',str(self.stations()))
+        payload['keys'][1]['api_key']='changed-secret'
+        self.assertEqual(self.client.post(f'{BASE}/{station}/keys/batch',json=payload).status_code,409)
+        bad={'request_id':secrets.token_hex(16),'revision':revision,'model_ids':[],
+            'keys':[{'api_key':'must-roll-back'},{'api_key':''}]}
+        self.assertEqual(self.client.post(f'{BASE}/{station}/keys/batch',json=bad).status_code,400)
+        self.assertEqual((len(self.stations()[0]['keys']),self.stations()[0]['revision']),(2,revision))
+        self.assertNotIn(b'synthetic-new-bulk-key',b''.join(p.read_bytes() for p in self.store.root.iterdir() if p.is_file()))
+
+    def test_directory_preview_merges_key_permissions_without_writes_or_inference(self):
+        station=self.station();one=self.key(station,'One');two=self.key(station,'Two')
+        self.engine.catalogs={'fixture-secret-One':['shared','first'],'fixture-secret-Two':['shared','second']}
+        before=self.stations();response=self.client.post(f'{BASE}/{station}/discover',json={'key_ids':[one,two]})
+        self.assertEqual(response.status_code,200,response.text);rows={r['upstream_model']:r for r in response.json()['items']}
+        self.assertEqual(set(rows),{'shared','first','second'});self.assertEqual(set(rows['shared']['key_ids']),{one,two})
+        self.assertEqual(rows['first']['key_ids'],[one]);self.assertFalse(response.json()['inference_tested'])
+        self.assertEqual(self.engine.channels,{});self.assertEqual(self.stations(),before)
+        self.assertEqual(len(self.engine.directory_calls),2);self.assertNotIn('fixture-secret',response.text)
+
+    def test_legacy_directory_fetch_does_not_extract_or_save_the_gateway_key(self):
+        self.engine.channels[1]={'id':1,'name':'Legacy','base_url':'https://legacy.example','type':1,'key':'legacy-private-fixture','models':'existing','status':1}
+        self.engine.next_id=2;station=self.stations()[0];key=station['keys'][0]['id']
+        response=self.client.post(f"{BASE}/{station['id']}/discover",json={'key_ids':[key]})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(self.engine.directory_calls[0],('/api/channel/fetch_models/1',{}))
+        self.assertFalse(self.stations()[0]['keys'][0]['has_saved_key']);self.assertNotIn('legacy-private-fixture',response.text)
+
+    def test_imported_models_preview_and_bulk_save_preserve_alias_price_status_and_old_keys(self):
+        station=self.station();one=self.key(station,'One');two=self.key(station,'Two')
+        self.model(station,[one],name='our-alias',upstream_model='existing',enabled=False)
+        old=self.stations()[0]['models'][0]
+        content=json.dumps({'models':[{'id':'existing','base_url':'https://new.example/v1'},{'id':'new-model'}]})
+        response=self.client.post(f'{BASE}/{station}/discover',json={'key_ids':[two],'content':content})
+        self.assertEqual(response.status_code,200,response.text);preview=response.json()
+        self.assertEqual(preview['items'][0]['state'],'changed')
+        models=[{key:r[key] for key in ('name','upstream_model','base_url','type','key_ids','source','existing_id')} for r in preview['items']]
+        models[0]['rule']={'mode':'request','request_price':'999'}
+        models[1]['rule']={'mode':'request','request_price':'0.2'}
+        payload={'request_id':secrets.token_hex(16),'revision':preview['revision'],'key_ids':[two],'models':models,'accept_prices':True}
+        saved=self.client.post(f'{BASE}/{station}/models/batch',json=payload)
+        self.assertEqual(saved.status_code,200,saved.text);self.assertEqual(saved.json()['added'],1)
+        rows={r['upstream_model']:r for r in self.stations()[0]['models']}
+        kept=rows['existing'];self.assertEqual((kept['name'],kept['base_url'],kept['enabled']),(old['name'],old['base_url'],0))
+        self.assertEqual(set(kept['key_ids']),{one,two});self.assertEqual(kept['price'],old['price'])
+        self.assertEqual(rows['new-model']['price']['rule']['request_price'],'0.2')
+        self.assertEqual(len(self.engine.channels),1)
+        with self.store._connect() as db:activations=db.execute('SELECT COUNT(*) FROM api_supplier_price_activations').fetchone()[0]
+        self.assertEqual(self.client.post(f'{BASE}/{station}/models/batch',json=payload).json(),saved.json())
+        with self.store._connect() as db:self.assertEqual(db.execute('SELECT COUNT(*) FROM api_supplier_price_activations').fetchone()[0],activations)
+        fresh=self.stations()[0];models=[{**models[0],'update_existing':True}]
+        payload.update(request_id=secrets.token_hex(16),revision=fresh['revision'],models=models)
+        self.assertEqual(self.client.post(f'{BASE}/{station}/models/batch',json=payload).status_code,200)
+        changed=next(m for m in self.stations()[0]['models'] if m['upstream_model']=='existing')
+        self.assertEqual(changed['base_url'],'https://new.example/v1');self.assertEqual(changed['price'],old['price'])
+
+    def test_bulk_models_rollback_invalid_rows_and_preserve_unknown_prices(self):
+        station=self.station();key=self.key(station);before=self.stations()[0]
+        row={'upstream_model':'good','name':'good','base_url':'https://relay.example/v1','type':1}
+        payload={'request_id':secrets.token_hex(16),'revision':before['revision'],'key_ids':[key],'models':[row,{**row,'upstream_model':'bad','base_url':'http://outside.example'}]}
+        self.assertEqual(self.client.post(f'{BASE}/{station}/models/batch',json=payload).status_code,400)
+        self.assertEqual(self.stations()[0],before);self.assertEqual(self.engine.channels,{})
+        payload.update(request_id=secrets.token_hex(16),models=[row,row],accept_prices=True)
+        response=self.client.post(f'{BASE}/{station}/models/batch',json=payload)
+        self.assertEqual(response.status_code,200,response.text);self.assertEqual(response.json()['added'],1)
+        self.assertIsNone(self.stations()[0]['models'][0]['price'])
+        self.assertEqual((len(self.stations()[0]['models']),len(self.engine.channels)),(1,1))
+
+    def test_autodl_public_directory_maps_protocols_without_claiming_key_access_or_unselected_prices(self):
+        station=self.client.post(BASE,json={'request_id':secrets.token_hex(16),'name':'AutoDL','base_url':'https://www.autodl.art'}).json()['id']
+        key=self.key(station)
+        self.engine.catalogs['fixture-secret-Key 1']=[]
+        class Sources:
+            async def fetch(self,account,**kwargs):
+                return [{'model':name,'raw':{'status':'enabled'},'rule':{'mode':'request','request_price':'1'}} for name in ['claude-fixture','gemini-fixture','gpt-fixture','sora-video']], 'public-'+account['billing_group']
+            async def close(self):pass
+        with patch('mailapi_shared.api_stations.PriceSources',Sources):
+            r=self.client.post(f'{BASE}/{station}/discover',json={'key_ids':[key]})
+            self.assertEqual(r.status_code,200,r.text);rows={m['upstream_model']:m for m in r.json()['items']}
+            self.assertEqual(len(rows),4);self.assertEqual(rows['claude-fixture']['type'],14)
+            self.assertEqual(rows['gemini-fixture']['base_url'],'https://www.autodl.art/api/v1/gemini')
+            self.assertFalse(rows['sora-video']['supported']);self.assertTrue(all(m['rule'] is None for m in rows.values()))
+            self.assertTrue(r.json()['warnings']);self.assertEqual(len(self.engine.directory_calls),1)
+            priced=self.client.post(f'{BASE}/{station}/discover',json={'key_ids':[key],'billing_group':'discount'})
+            self.assertEqual(priced.json()['items'][0]['rule']['request_price'],'1')
+            self.engine.catalogs['fixture-secret-Key 1']=['claude-fixture','gemini-fixture','gpt-private']
+            scoped=self.client.post(f'{BASE}/{station}/discover',json={'key_ids':[key]})
+            self.assertEqual({m['upstream_model'] for m in scoped.json()['items']},{'claude-fixture','gemini-fixture','gpt-private'})
+            self.assertEqual({m['type'] for m in scoped.json()['items']},{1,14,24})
+
+    def test_new_batch_and_discovery_permissions_revisions_and_station_boundaries(self):
+        station=self.station();key=self.key(station);other=self.station();foreign=self.key(other)
+        for user in ('alice-id','finance'):
+            for suffix in ('discover','keys/batch','models/batch'):
+                self.assertEqual(self.client.post(f'{BASE}/{station}/{suffix}',json={},headers={'x-test-user':user}).status_code,403)
+        self.assertEqual(self.client.post(f'{BASE}/{station}/discover',json={'key_ids':[foreign]}).status_code,400)
+        self.assertEqual(self.client.post(f'{BASE}/{station}/keys/batch',json={'request_id':secrets.token_hex(16),'revision':0,'keys':[{'api_key':'stale'}]}).status_code,409)
+        preview=self.client.post(f'{BASE}/{station}/discover',json={'key_ids':[key],'content':'one\ntwo'}).json()
+        payload={'request_id':secrets.token_hex(16),'revision':preview['revision'],'key_ids':[foreign],
+                 'models':[{'upstream_model':'one','base_url':'https://relay.example/v1'}]}
+        self.assertEqual(self.client.post(f'{BASE}/{station}/models/batch',json=payload).status_code,400)
+
+    def test_protocol_routes_enable_conversion_while_plain_openai_preserves_passthrough(self):
+        station=self.station();key=self.key(station)
+        for adapter,name in [(1,'openai'),(14,'claude'),(24,'gemini')]:
+            self.model(station,[key],name=name,base=f'https://relay.example/{name}/v1',type=adapter)
+        channels={row['type']:row for row in self.engine.channels.values()}
+        self.assertTrue(json.loads(channels[1]['setting'])['pass_through_body_enabled'])
+        for adapter in (14,24):self.assertFalse(json.loads(channels[adapter]['setting'])['pass_through_body_enabled'])
+        broken=channels[24];broken['setting']=json.dumps({'pass_through_body_enabled':True,'preserve_this':True})
+        self.engine.channels[broken['id']]=broken
+        self.client.post(f'{BASE}/{station}/apply')
+        fixed=json.loads(self.engine.channels[broken['id']]['setting'])
+        self.assertEqual(fixed,{'pass_through_body_enabled':False,'preserve_this':True})
+
+    def test_batch_quotes_remain_pending_until_explicitly_confirmed_and_are_deduplicated(self):
+        station=self.station();key=self.key(station)
+        payload={'request_id':secrets.token_hex(16),'revision':self.stations()[0]['revision'],'key_ids':[key],
+            'models':[{'upstream_model':'quoted','base_url':'https://relay.example/v1','rule':{'mode':'request','request_price':'0.1'},'source':'public source'}]}
+        result=self.client.post(f'{BASE}/{station}/models/batch',json=payload)
+        self.assertEqual(result.status_code,200,result.text);self.assertIsNone(self.stations()[0]['models'][0]['price'])
+        self.client.post(f'{BASE}/{station}/models/batch',json=payload)
+        with self.store._connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM api_supplier_prices').fetchone()[0],1)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM api_supplier_price_activations').fetchone()[0],0)

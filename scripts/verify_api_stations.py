@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import sys
 import threading
+from urllib.parse import urlsplit
 
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -23,12 +24,26 @@ from scripts.verify_api_admission import free_port
 class Upstream(BaseHTTPRequestHandler):
     seen={};stop=threading.Event()
     def log_message(self,*args):pass
+    def do_GET(self):
+        raw=json.dumps({'object':'list','data':[{'id':'metered-model'},{'id':'bulk-model'}]}).encode()
+        self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        tag=body['messages'][0]['content']
-        self.seen[tag]={'model':body['model'],'path':self.path,'key':self.headers.get('Authorization')}
+        if '/gemini/' in self.path:
+            tag=body['contents'][0]['parts'][0]['text'];model=urlsplit(self.path).path.rsplit('/',1)[-1].split(':')[0]
+        elif 'input' in body:tag=body['input'];model=body['model']
+        else:
+            tag=body['messages'][0]['content'];model=body['model']
+            if isinstance(tag,list):tag=tag[0]['text']
+        self.seen[tag]={'model':model,'path':self.path,'key':self.headers.get('Authorization') or self.headers.get('x-api-key') or self.headers.get('x-goog-api-key')}
         usage={'prompt_tokens':3,'completion_tokens':5,'total_tokens':8}
-        result={'id':'synthetic','object':'chat.completion','model':body['model'],'choices':[{'index':0,'message':{'role':'assistant','content':'OK'},'finish_reason':'stop'}],'usage':usage}
+        result={'id':'synthetic','object':'chat.completion','model':model,'choices':[{'index':0,'message':{'role':'assistant','content':'OK'},'finish_reason':'stop'}],'usage':usage}
+        if '/anthropic/' in self.path:
+            result={'id':'synthetic','type':'message','role':'assistant','model':model,'content':[{'type':'text','text':'OK'}],'stop_reason':'end_turn','usage':{'input_tokens':3,'output_tokens':5}}
+        elif '/gemini/' in self.path:
+            result={'candidates':[{'content':{'role':'model','parts':[{'text':'OK'}]},'finishReason':'STOP'}],'usageMetadata':{'promptTokenCount':3,'candidatesTokenCount':5,'totalTokenCount':8},'modelVersion':model}
+        elif 'input' in body:
+            result={'id':'resp_synthetic','object':'response','status':'completed','model':model,'output':[{'id':'msg_synthetic','type':'message','role':'assistant','content':[{'type':'output_text','text':'OK','annotations':[]}]}],'usage':{'input_tokens':3,'output_tokens':5,'total_tokens':8}}
         stream=body.get('stream',False)
         raw=('data: '+json.dumps(result)+'\n\ndata: [DONE]\n\n').encode() if stream else json.dumps(result).encode()
         self.send_response(200);self.send_header('Content-Type','text/event-stream' if stream else 'application/json');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
@@ -76,11 +91,13 @@ async def verify(root,port,upstream,report):
                 return r.json()['items'][0]
             await write('PUT','/api/admin/api2api/operations/metering',{'enabled':True,'revision':0})
             station=(await write('POST',base,{'request_id':secrets.token_hex(16),'name':'Synthetic station','base_url':f'http://127.0.0.1:{upstream}/v1'}))['id']
-            keys=[]
-            for index in (1,2):
-                row=await current()
-                result=await write('POST',base+'/'+station+'/keys',{'request_id':secrets.token_hex(16),'revision':row['revision'],'name':'Key '+str(index),'api_key':'fixture-station-'+str(index),'model_ids':[],'enabled':True})
-                keys.append(result['id'])
+            row=await current()
+            batch=await write('POST',base+'/'+station+'/keys/batch',{'request_id':secrets.token_hex(16),'revision':row['revision'],
+                'keys':[{'name':'Key '+str(index),'api_key':'fixture-station-'+str(index)} for index in (1,2)],'model_ids':[]})
+            keys=batch['ids']
+            preview=await write('POST',base+'/'+station+'/discover',{'key_ids':keys})
+            assert len(preview['items'])==2 and preview['inference_tested'] is False
+            assert all(set(row['key_ids'])==set(keys) for row in preview['items']),preview
             rule={'mode':'token','tiers':[{'max_input_tokens':None,'rates':{'input':'2','output':'8'}}]}
             model_ids=[]
             for name,address,selected in [('metered-model',f'http://127.0.0.1:{upstream}/v1',[keys[0]]),('mapped-model',f'http://127.0.0.1:{upstream}/alternate/v1',[keys[1]])]:
@@ -88,6 +105,14 @@ async def verify(root,port,upstream,report):
                 result=await write('POST',base+'/'+station+'/models',{'request_id':secrets.token_hex(16),'revision':row['revision'],'name':name,'upstream_model':'metered-model','base_url':address,'type':1,'key_ids':selected,'rule':rule,'source':'synthetic-only','enabled':True})
                 model_ids.append(result['id'])
             row=await current();assert len(row['keys'])==2 and len(row['models'])==2
+            imported=await write('POST',base+'/'+station+'/discover',{'key_ids':[keys[0]],'content':json.dumps({'models':[
+                {'id':'bulk-model','base_url':f'http://127.0.0.1:{upstream}/v1','type':1},
+                {'id':'claude-bulk','base_url':f'http://127.0.0.1:{upstream}/anthropic','type':14},
+                {'id':'gemini-bulk','base_url':f'http://127.0.0.1:{upstream}/gemini','type':24}]})})
+            fields=('name','upstream_model','base_url','type','key_ids','source','existing_id')
+            await write('POST',base+'/'+station+'/models/batch',{'request_id':secrets.token_hex(16),'revision':imported['revision'],'key_ids':[keys[0]],
+                'models':[{**{k:r[k] for k in fields},'rule':rule} for r in imported['items']],'accept_prices':True})
+            row=await current();assert len(row['models'])==5
             assert 'fixture-station-' not in json.dumps(row),'station read leaked a key'
             headers={'Authorization':'Bearer '+native_key['api_key']}
             async def call(tag,model,stream=False):
@@ -97,6 +122,13 @@ async def verify(root,port,upstream,report):
             response=await call('station-second','mapped-model',True);assert '[DONE]' in response.text
             assert Upstream.seen['station-first']['key']=='Bearer fixture-station-1'
             assert Upstream.seen['station-second']=={'model':'metered-model','path':'/alternate/v1/chat/completions','key':'Bearer fixture-station-2'},Upstream.seen['station-second']
+            await call('station-anthropic','claude-bulk')
+            await call('station-gemini','gemini-bulk')
+            response=await client.post('/api/v1/responses',headers=headers,json={'model':'bulk-model','input':'station-responses'})
+            assert response.status_code==200,response.text
+            assert Upstream.seen['station-anthropic']['path']=='/anthropic/v1/messages'
+            assert Upstream.seen['station-gemini']['path'].startswith('/gemini/v1beta/models/gemini-bulk:generateContent')
+            assert Upstream.seen['station-responses']['path']=='/v1/responses'
             row=await current()
             await write('PUT',base+'/'+station+'/keys/'+keys[0],{'request_id':secrets.token_hex(16),'revision':row['revision'],'name':'Key 1','api_key':'','model_ids':[model_ids[0]],'enabled':False})
             denied=await client.post('/api/v1/chat/completions',headers=headers,json={'model':'metered-model','messages':[{'role':'user','content':'must-not-arrive'}]})
@@ -104,11 +136,11 @@ async def verify(root,port,upstream,report):
             await call('station-third','mapped-model')
             for _ in range(100):
                 costs=(await client.get('/api/api2api/costs')).json()['records']
-                if costs['total']==3:break
+                if costs['total']==6:break
                 await asyncio.sleep(.1)
-            assert costs['total']==3 and all(r['amount']=='0.000046' for r in costs['items']),costs
+            assert costs['total']==6 and all(r['amount']=='0.000046' for r in costs['items']),costs
             assert (await client.get(base)).status_code==403
-            report.update(station_keys_models_and_automatic_binding='passed',native_endpoint_mapping_and_streaming='passed',key_stop_and_remaining_key_routing='passed',supplier_cost_and_secret_boundaries='passed',calls=3,total_tokens=24,amount='0.000138')
+            report.update(station_keys_models_and_automatic_binding='passed',batch_and_model_directory='passed',native_endpoint_mapping_and_streaming='passed',anthropic_gemini_responses_routes='passed',key_stop_and_remaining_key_routing='passed',supplier_cost_and_secret_boundaries='passed',calls=6,total_tokens=48,amount='0.000276')
     finally:
         server.should_exit=True;thread.join(8)
 

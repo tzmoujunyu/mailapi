@@ -442,6 +442,21 @@ class NewAPIGateway:
         fields=('id','name','base_url','models','status','type','group','priority','weight','model_mapping')
         return [{**{k:row.get(k) for k in fields},'managed_ref':str(row.get('remark') or '').removeprefix('mailapi-station:') if str(row.get('remark') or '').startswith('mailapi-station:') else None} for row in rows]
 
+    async def station_models(self, *, base_url='', adapter=1, secret='', channel_id=None):
+        """Only fetch a directory; legacy keys stay inside the native gateway."""
+        credential=self.management(self.config())
+        try:
+            if channel_id is not None:
+                data=await asyncio.wait_for(self.request(credential,'GET',f'/api/channel/fetch_models/{channel_id}'),30)
+            else:
+                data=await asyncio.wait_for(self.request(credential,'POST','/api/channel/fetch_models',json={
+                    'base_url':base_url.rstrip('/').removesuffix('/v1'),'type':adapter,'key':secret}),30)
+        except (NewAPIError,TimeoutError):
+            raise NewAPIError('模型目录获取失败；请检查地址、协议和 Key，或导入官网配置',502) from None
+        if not isinstance(data,list) or len(data)>5000 or any(not isinstance(name,str) for name in data):
+            raise NewAPIError('模型目录格式无法识别，请使用配置导入',502)
+        return list(dict.fromkeys(data))
+
     async def station_route(self, marker, payload, secret, channel_id=None):
         """Idempotently configure an upstream; new channels start disabled."""
         credential=self.management(self.config())
@@ -450,21 +465,24 @@ class NewAPIGateway:
         if previous:
             fields=('name','base_url','type','models','model_mapping','priority','weight','group')
             unchanged=all((previous.get(k) or (0 if k in {'priority','weight'} else ''))==(payload.get(k) or (0 if k in {'priority','weight'} else '')) for k in fields)
-            if not unchanged or secret:
+            convert=payload.get('type') in {14,24} or bool(json.loads(payload.get('model_mapping') or '{}'))
+            managed=str(previous.get('remark') or '').startswith('mailapi-station:')
+            setting_changed=managed and convert and json.loads(previous.get('setting') or '{}').get('pass_through_body_enabled') is True
+            if not unchanged or secret or setting_changed:
                 # Start from the gateway record so protocol-specific settings survive.
                 current=await self.request(credential,'GET',f"/api/channel/{previous['id']}")
                 channel={**current,**payload,'key':secret,'id':previous['id']}
                 # Status has a separate endpoint; native channel edits reject it.
                 channel.pop('status',None)
-                if json.loads(payload.get('model_mapping') or '{}'):
+                if convert:
                     setting=json.loads(current.get('setting') or '{}')
-                    # Native body passthrough skips model-name translation.
+                    # Passthrough skips both protocol conversion and model-name translation.
                     channel['setting']=json.dumps({**setting,'pass_through_body_enabled':False})
                 await self.request(credential,'PUT','/api/channel/',json=channel)
                 self.channel_cache=None
             return previous['id']
         if not secret:raise NewAPIError('新增连接需要补填上游 Key',409)
-        passthrough=not bool(json.loads(payload.get('model_mapping') or '{}'))
+        passthrough=payload.get('type')==1 and not bool(json.loads(payload.get('model_mapping') or '{}'))
         await self.request(credential,'POST','/api/channel/',json={'mode':'single','channel':{
             **payload,'key':secret,'status':2,'remark':'mailapi-station:'+marker,
             'setting':json.dumps({'pass_through_body_enabled':passthrough})}})
