@@ -10,6 +10,9 @@
     try { language = localStorage.getItem('milvlg.signin.language') === 'en' ? 'en' : language; } catch {}
   }
   const templates = [
+    [/^(\d+) 把 API Key · (\d+) 个模型$/, (keys, models) => `${keys} API keys · ${models} models`],
+    [/^(启用|停用) · (\d+) 个模型$/, (state, models) => `${t(state)} · ${models} models`],
+    [/^输入 ¥(.+) · 输出 ¥(.+) \/ 百万 Token$/, (input, output) => `Input ¥${input} · Output ¥${output} / million tokens`],
     [/^查看全部 (\d+) 位成员$/, n => `View all ${n} members`],
     [/^确认删除 Coding Plan“(.+)”吗？$/, name => `Delete Coding Plan “${name}”?`],
     [/^确认删除中转站账号“(.+)”吗？$/, name => `Delete relay account “${name}”?`],

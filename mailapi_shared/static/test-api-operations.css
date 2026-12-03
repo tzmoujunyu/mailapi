@@ -74,3 +74,50 @@
 @media(prefers-reduced-motion:reduce) {
  #view-api2api .api-ops-dialog,#view-api2api .api-ops-dialog * { scroll-behavior:auto;transition:none; }
 }
+/* Station-first administration. */
+#view-api2api .api-station-grid { display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-top:20px; }
+#view-api2api .api-station-card { position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-height:164px;padding:20px 38px 20px 20px;border:1px solid var(--api-line);border-radius:16px;background:var(--api-panel);text-align:left;color:var(--api-text);cursor:pointer;min-width:0; }
+#view-api2api .api-station-card:hover { border-color:var(--api-accent);background:var(--api-tint); }
+#view-api2api .api-station-card:focus-visible { outline:2px solid var(--api-accent);outline-offset:3px; }
+#view-api2api .api-station-symbol { display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:var(--api-tint);color:var(--api-accent);font-size:19px;font-weight:650; }
+#view-api2api .api-station-card strong { font-size:17px;overflow-wrap:anywhere; }
+#view-api2api .api-station-card :is(small,.api-station-card-url) { color:var(--api-muted);font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+#view-api2api .api-station-arrow { position:absolute;right:18px;top:26px;color:var(--api-accent);font-size:22px; }
+#view-api2api .api-station-search { max-width:400px; }
+#view-api2api .api-station-empty { grid-column:1/-1;padding:36px;text-align:center;border:1px dashed var(--api-line);border-radius:14px;color:var(--api-muted); }
+#view-api2api .api-station-empty p { font-size:13px; }
+#view-api2api .api-station-detail-bar { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:16px 0 24px; }
+#view-api2api .api-station-section { padding-top:18px;margin-top:18px;border-top:1px solid var(--api-line); }
+#view-api2api .api-station-section h4 { margin:0;font-size:16px; }
+#view-api2api .api-station-key-list { display:grid;gap:10px;margin-top:16px; }
+#view-api2api .api-station-key-row { display:flex;align-items:center;gap:14px;padding:14px;border:1px solid var(--api-line);border-radius:12px;min-width:0; }
+#view-api2api .api-station-key-index { display:grid;place-items:center;flex:0 0 28px;height:28px;border-radius:8px;background:var(--api-tint);color:var(--api-accent);font-size:12px; }
+#view-api2api .api-station-key-name { display:grid;gap:5px;min-width:0;flex:1; }
+#view-api2api .api-station-key-name strong { overflow-wrap:anywhere; }
+#view-api2api .api-station-secret { color:var(--api-muted);font:13px monospace;letter-spacing:1px;overflow:hidden; }
+#view-api2api .api-station-key-name small { color:var(--api-muted);font-size:12px; }
+#view-api2api .api-station-model-grid { display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin-top:16px; }
+#view-api2api .api-station-model-card { padding:18px;border:1px solid var(--api-line);border-radius:14px;min-width:0; }
+#view-api2api .api-station-model-card header { display:flex;align-items:flex-start;justify-content:space-between;gap:12px; }
+#view-api2api .api-station-model-card header strong { overflow-wrap:anywhere;font-size:15px; }
+#view-api2api .api-station-model-card dl { display:grid;gap:10px;font-size:12px;margin:18px 0; }
+#view-api2api .api-station-model-card dl>div { display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px; }
+#view-api2api .api-station-model-card dt { color:var(--api-muted); }
+#view-api2api .api-station-model-card dd { margin:0;overflow-wrap:anywhere; }
+#view-api2api .api-station-price { padding-top:12px;border-top:1px solid var(--api-line);color:var(--api-muted);font-size:12px;line-height:1.7; }
+#view-api2api .api-station-model-card>button { margin-top:8px; }
+#view-api2api .api-station-choices,#view-api2api .api-station-pricing { border:1px solid var(--api-line);border-radius:12px;padding:16px;margin:0;min-width:0;display:grid;gap:12px; }
+#view-api2api .api-station-choices legend,#view-api2api .api-station-pricing legend { padding:0 6px;font-size:13px;font-weight:600; }
+#view-api2api .api-station-choices .api-checkbox { display:flex;align-items:center;gap:8px;overflow-wrap:anywhere; }
+#view-api2api .api-station-advanced>summary,#view-api2api .api-gateway-advanced>summary { cursor:pointer;color:var(--api-muted);font-size:13px;padding:14px 0; }
+#view-api2api .api-station-advanced[open] { display:grid;gap:14px; }
+#view-api2api .api-station-feedback { color:var(--api-accent);font-size:13px; }
+#view-api2api .api-station-warning { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;border-radius:10px;background:var(--api-tint);font-size:13px;flex-wrap:wrap; }
+@media(max-width:680px) {
+ #view-api2api .api-station-grid,#view-api2api .api-station-model-grid { grid-template-columns:minmax(0,1fr); }
+ #view-api2api .api-station-key-row { flex-wrap:wrap;gap:10px; }
+ #view-api2api .api-station-key-row .api-actions { width:100%;justify-content:flex-end; }
+ #view-api2api .api-station-browser>.api-card-heading { gap:12px;flex-wrap:wrap; }
+ #view-api2api .api-station-section>.api-card-heading { flex-wrap:wrap;gap:12px; }
+ #view-api2api .api-station-detail-bar button,#view-api2api .api-station-section button { min-height:40px; }
+}

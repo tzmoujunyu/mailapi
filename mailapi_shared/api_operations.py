@@ -354,6 +354,12 @@ class ApiOperations:
                 AND v.activated_at<=? ORDER BY v.id DESC LIMIT 1''',(origin,channel_id,model,at or now())).fetchone()
             return {**dict(row),'rule':json.loads(row['rule_json'])} if row else None
 
+    def price_for_account(self, account_id, model):
+        with self.store._lock, closing(self.store._connect()) as db:
+            row=db.execute('''SELECT p.* FROM api_supplier_price_heads h JOIN api_supplier_prices p ON p.id=h.price_id
+                WHERE h.account_id=? AND h.model=?''',(account_id,model)).fetchone()
+            return {**dict(row),'rule':json.loads(row['rule_json'])} if row else None
+
     def limits(self, user_id):
         with self.store._lock, closing(self.store._connect()) as db:
             row=db.execute('SELECT * FROM api_account_usage_limits WHERE user_id=?',(user_id,)).fetchone()

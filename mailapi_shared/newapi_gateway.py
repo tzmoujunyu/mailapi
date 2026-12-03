@@ -416,7 +416,7 @@ class NewAPIGateway:
         return {'items':items,'total':data['total'],'page':page,'page_size':page_size,
                 'groups':list(groups) if isinstance(groups,dict) else [],'stats':stats,'display':display}
 
-    async def channels(self):
+    async def _channel_rows(self):
         config = self.config()
         rows = []
         for page in range(1,101):
@@ -430,8 +430,68 @@ class NewAPIGateway:
                 raise NewAPIError('网关渠道列表不完整，请重试')
         else:
             raise NewAPIError('网关渠道过多，请在网关中管理')
+        return rows
+
+    async def channels(self):
+        rows=await self._channel_rows()
         safe=[{key:row.get(key) for key in ('id','name','base_url','models','status','response_time','type','group','priority','weight','model_mapping')} for row in rows]
         return [{**row,'revision':self.channel_revision(row)} for row in safe]
+
+    async def station_channels(self):
+        rows=await self._channel_rows()
+        fields=('id','name','base_url','models','status','type','group','priority','weight','model_mapping')
+        return [{**{k:row.get(k) for k in fields},'managed_ref':str(row.get('remark') or '').removeprefix('mailapi-station:') if str(row.get('remark') or '').startswith('mailapi-station:') else None} for row in rows]
+
+    async def station_route(self, marker, payload, secret, channel_id=None):
+        """Idempotently configure an upstream; new channels start disabled."""
+        credential=self.management(self.config())
+        rows=await self._channel_rows()
+        previous=next((r for r in rows if r.get('id')==channel_id),None) if channel_id else next((r for r in rows if r.get('remark')=='mailapi-station:'+marker),None)
+        if previous:
+            fields=('name','base_url','type','models','model_mapping','priority','weight','group')
+            unchanged=all((previous.get(k) or (0 if k in {'priority','weight'} else ''))==(payload.get(k) or (0 if k in {'priority','weight'} else '')) for k in fields)
+            if not unchanged or secret:
+                # Start from the gateway record so protocol-specific settings survive.
+                current=await self.request(credential,'GET',f"/api/channel/{previous['id']}")
+                channel={**current,**payload,'key':secret,'id':previous['id']}
+                # Status has a separate endpoint; native channel edits reject it.
+                channel.pop('status',None)
+                if json.loads(payload.get('model_mapping') or '{}'):
+                    setting=json.loads(current.get('setting') or '{}')
+                    # Native body passthrough skips model-name translation.
+                    channel['setting']=json.dumps({**setting,'pass_through_body_enabled':False})
+                await self.request(credential,'PUT','/api/channel/',json=channel)
+                self.channel_cache=None
+            return previous['id']
+        if not secret:raise NewAPIError('新增连接需要补填上游 Key',409)
+        passthrough=not bool(json.loads(payload.get('model_mapping') or '{}'))
+        await self.request(credential,'POST','/api/channel/',json={'mode':'single','channel':{
+            **payload,'key':secret,'status':2,'remark':'mailapi-station:'+marker,
+            'setting':json.dumps({'pass_through_body_enabled':passthrough})}})
+        self.channel_cache=None
+        matches=[r for r in await self._channel_rows() if r.get('remark')=='mailapi-station:'+marker]
+        if len(matches)!=1:raise NewAPIError('连接保存结果待确认，请重新应用',502)
+        return matches[0]['id']
+
+    async def station_status(self, identifier, enabled):
+        credential=self.management(self.config())
+        current=await self.request(credential,'GET',f'/api/channel/{identifier}')
+        desired=1 if enabled else 2
+        if current.get('status')!=desired:
+            await self.request(credential,'POST',f'/api/channel/{identifier}/status',json={'status':desired})
+            self.channel_cache=None
+
+    async def station_capacity(self, channels, previous):
+        document=await self.admission()
+        config=document['config']
+        if not config['enabled']:return
+        assigned={identifier:pool for pool in config['pools'] for identifier in pool['channels']}
+        missing=[identifier for identifier in channels if identifier not in assigned]
+        if not missing:return
+        pools={assigned[identifier]['id']:assigned[identifier] for identifier in previous if identifier in assigned}
+        if len(pools)!=1:raise NewAPIError('请先确认此中转站的共享并发上限',409)
+        pool=next(iter(pools.values()));pool['channels']=list(dict.fromkeys(pool['channels']+missing))
+        await self.admission({'expected_revision':document['revision'],'config':config})
 
     @staticmethod
     def channel_revision(row):

@@ -12,18 +12,20 @@ function fixture(t,admin=true){
  const limit={token_limit:null,amount_limit:null,revision:0};
  const usage={month:'2026-12',monthly:{tokens:40,amount:'0.00023',unpriced:1},lifetime:{tokens:40,amount:'0.00023',unpriced:1},active:0,pending:0,limits:limit};
  const overview={suppliers:[{id:'supplier',name:'测试服务商',kind:'manual',enabled:true,revision:1}],accounts:[{id:'account',supplier_id:'supplier',name:'实验采购',billing_group:'standard',sync_enabled:false,revision:1}],bindings:[],channels:[{id:1,name:'上游渠道',base_url:'https://example.com',models:'test-model',type:1,status:1,revision:'channel-v1'}],metering:{enabled:true,revision:1},presets:{manual:{name:'其他服务商',website:''},qiqi:{name:'七七 AI',website:'https://api.key77qiqi.xyz'}}};
+ const station={id:'supplier',name:'测试服务商',kind:'manual',base_url:'https://example.com/v1',revision:1,keys:[{id:'up-key',name:'Key 1',enabled:true,has_saved_key:true}],models:[{id:'model',name:'test-model',upstream_model:'test-model',base_url:'https://example.com/v1',type:1,key_ids:['up-key'],enabled:true,price:{rule:{mode:'token',tiers:[{max_input_tokens:null,rates:{input:'1',output:'2'}}]},source:'manual'}}],errors:[],quote_account:{id:'account'}};
  w.fetch=async(url,options={})=>{
   calls.push([url,options]);let body;
   if(options.method&&options.method!=='GET')body={ok:true};
   else if(url==='/api/admin/api2api/operations')body=overview;
+  else if(url.endsWith('/operations/stations'))body={items:[station]};
   else if(url.endsWith('/operations/users'))body={items:[{id:'alice',username:'Alice',note:'实验组',usage}]};
   else if(url.includes('/prices'))body={items:[{id:'price',model:'test-model',approved:false,current:false,rule:{mode:'token',tiers:[{max_input_tokens:null,rates:{input:'1',output:'2'}}]},source:'official-page',observed_at:'2026-12-02T00:00:00Z'}],quotes:[{model:'test-model',raw:{script:'<script>doNotRun()</script>'}}]};
   else body={settings:{enabled:true,revision:1},summary:usage,records:{items:[],page:1,page_size:20,total:0}};
   return {ok:true,json:async()=>body};
  };
- w.eval(read('test-api-operations.js'));w.ApiOperationsView.start(admin);
+ w.eval(read('test-api-stations.js')+'\n'+read('test-api-operations.js'));w.ApiOperationsView.start(admin);
  const submit=()=>el('api-ops-form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
- return {w,el,calls,submit,overview};
+ return {w,el,calls,submit,overview,station};
 }
 
 test('personal costs show supplier CNY and keep admin data private',async t=>{
@@ -47,7 +49,7 @@ test('account limits preserve blank as unlimited and zero as a real limit',async
 
 test('quote review escapes raw data and manual simple prices do not require JSON editing',async t=>{
  const {w,el,calls,submit}=fixture(t);await w.ApiOperationsView.refresh();
- w.document.querySelector('[data-ops-prices="account"]').click();await tick();
+ w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-quotes]').click();await tick();
  assert.match(el('api-ops-body').textContent,/待确认/);assert.equal(el('api-ops-body').querySelector('script'),null);
  w.document.querySelector('[data-ops-manual="price"]').click();const f=el('api-ops-form');
  assert.equal(f.elements.input.value,'1');assert.equal(f.elements.output.value,'2');
@@ -58,7 +60,7 @@ test('quote review escapes raw data and manual simple prices do not require JSON
 
 test('unsaved edits require an explicit discard and channel editing never exposes old keys',async t=>{
  const {w,el}=fixture(t);await w.ApiOperationsView.refresh();
- w.document.querySelector('[data-ops-channel="1"]').click();
+ w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-key="up-key"]').click();
  assert.equal(el('api-ops-form').elements.api_key.value,'');
  el('api-ops-form').elements.name.value='edited';el('api-ops-form').dispatchEvent(new w.Event('input',{bubbles:true}));
  el('api-ops-close').click();assert.equal(el('api-ops-dialog').open,true);assert.equal(el('api-ops-discard').hidden,false);
@@ -92,7 +94,7 @@ test('save freezes fields and a failed refresh reports that the write already su
 
 test('quote state and keyword remain after confirmation',async t=>{
  const {w,el}=fixture(t);await w.ApiOperationsView.refresh();
- w.document.querySelector('[data-ops-prices="account"]').click();await tick();
+ w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-quotes]').click();await tick();
  el('api-ops-price-state').value='current';el('api-ops-price-state').dispatchEvent(new w.Event('change'));
  assert.match(el('api-ops-price-list').textContent,/暂无匹配报价/);
  el('api-ops-price-state').value='pending';el('api-ops-price-state').dispatchEvent(new w.Event('change'));
@@ -110,4 +112,40 @@ test('model quotes merge identical channel prices and show complete scheduled ti
  assert.match(host.textContent,/输入 > 32,000/);assert.match(host.textContent,/09:00–12:00/);
  assert.match(host.textContent,/其余时段/);assert.match(host.textContent,/¥0.2 \/ 次/);
  assert.match(host.textContent,/缓存读取/);assert.ok(host.querySelector('table'));
+});
+
+test('station cards lead directly to keys and models without purchase account controls',async t=>{
+ const {w,el}=fixture(t);await w.ApiOperationsView.refresh();
+ assert.ok(w.document.querySelector('[data-station-open="supplier"]'));
+ assert.equal(w.document.querySelector('[data-ops-account]'),null);assert.equal(w.document.querySelector('[data-ops-binding]'),null);
+ w.document.querySelector('[data-station-open="supplier"]').click();
+ assert.equal(el('api-station-list').hidden,true);assert.equal(el('api-station-detail').hidden,false);
+ assert.equal(el('api-station-heading').textContent,'测试服务商');
+ assert.match(el('api-station-detail').textContent,/Key 1/);assert.match(el('api-station-detail').textContent,/test-model/);
+ w.document.querySelector('[data-station-back]').click();assert.equal(el('api-station-list').hidden,false);
+});
+
+test('a station form needs only a name and optional default URL',async t=>{
+ const {w,el,calls,submit}=fixture(t);await w.ApiOperationsView.refresh();el('api-station-add').click();
+ const form=el('api-ops-form');assert.equal(form.elements.kind,undefined);assert.equal(form.elements.supplier_id,undefined);
+ form.elements.name.value='新中转站';form.elements.base_url.value='https://relay.example/v1';submit();await tick();await tick();
+ const call=calls.find(([url,o])=>url.endsWith('/operations/stations')&&o.method==='POST');
+ const body=JSON.parse(call[1].body);assert.equal(body.name,'新中转站');assert.equal(body.base_url,'https://relay.example/v1');assert.match(body.request_id,/^[a-f0-9]{32}$/);
+});
+
+test('adding an upstream key selects models and never asks for manual binding',async t=>{
+ const {w,el,calls,submit}=fixture(t);await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-new-key]').click();
+ const form=el('api-ops-form');form.elements.name.value='Agent Key';form.elements.api_key.value='synthetic-upstream-secret';
+ assert.equal(form.querySelector('[name="station-model"]').checked,true);submit();await tick();await tick();
+ const call=calls.find(([url,o])=>url.endsWith('/supplier/keys')&&o.method==='POST');const body=JSON.parse(call[1].body);
+ assert.equal(body.api_key,'synthetic-upstream-secret');assert.deepEqual(body.model_ids,['model']);assert.equal(body.revision,1);
+ assert.ok(calls.every(([url])=>!url.endsWith('/binding')));assert.ok(!w.document.body.textContent.includes('synthetic-upstream-secret'));
+});
+
+test('a model form combines endpoint name key selection and human-readable prices',async t=>{
+ const {w,el,calls,submit}=fixture(t);await w.ApiOperationsView.refresh();w.document.querySelector('[data-station-open="supplier"]').click();w.document.querySelector('[data-station-model="model"]').click();
+ const form=el('api-ops-form');form.elements.upstream_model.value='upstream-model';form.elements.base_url.value='https://other.example/api/v1';form.elements.input.value='0.5';form.elements.output.value='2.5';
+ submit();await tick();await tick();const call=calls.find(([url,o])=>url.endsWith('/supplier/models/model')&&o.method==='PUT');const body=JSON.parse(call[1].body);
+ assert.equal(body.upstream_model,'upstream-model');assert.equal(body.base_url,'https://other.example/api/v1');assert.deepEqual(body.key_ids,['up-key']);
+ assert.deepEqual(body.rule.tiers[0].rates,{input:'0.5',output:'2.5'});assert.equal(body.type,1);
 });

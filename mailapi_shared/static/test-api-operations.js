@@ -61,15 +61,8 @@ window.ApiOperationsView=(()=>{
   }
   function render(){
     if(!data)return;
-    const suppliers=new Map(data.suppliers.map(row=>[row.id,row]));
-    const accountQuery=$('api-ops-account-search').value.trim().toLowerCase();
-    const accounts=data.accounts.filter(row=>[row.name,row.billing_group,suppliers.get(row.supplier_id)?.name].join(' ').toLowerCase().includes(accountQuery));
-    $('api-ops-account-count').textContent=`${accounts.length} / ${data.accounts.length} 个采购账号`;
     $('api-ops-metering').textContent=data.metering.enabled?'暂停内部计量':'启用内部计量';
-    $('api-ops-mode').textContent=data.metering.enabled?'已启用 · 不使用钱包余额':'尚未启用 · 配置报价后可启用';
-    $('api-ops-suppliers').innerHTML=data.suppliers.map(row=>`<button type="button" class="api-tag" data-ops-supplier="${row.id}" title="${esc("编辑服务商 "+row.name)}" aria-label="${esc("编辑服务商 "+row.name)}"><span>${esc(row.name)}${row.enabled?'':' · 报价停用'}</span><svg aria-hidden="true" viewBox="0 0 24 24"><use href="/static/test-api-icons.svg#edit"></use></svg></button>`).join(' ')||'<p class="api-hint">先添加服务商，再登记采购账号和渠道归属。</p>';
-    $('api-ops-accounts').innerHTML=accounts.map(row=>`<article class="api-ops-item"><header><strong>${esc(row.name)} <small class="api-hint">${esc(suppliers.get(row.supplier_id)?.name)} · ${esc(row.billing_group||'标准档位')}</small></strong><div class="api-actions"><button type="button" data-ops-account="${row.id}">编辑</button><button type="button" data-ops-sync="${row.id}" ${['autodl','qianwen'].includes(suppliers.get(row.supplier_id)?.kind)?'':'disabled title="此来源暂无可用的公开报价接口，请导入或手动确认"'}>同步报价</button><button type="button" data-ops-prices="${row.id}">查看报价</button></div></header><p>同步：${esc(stamp(row.last_sync))} · ${row.sync_enabled?'每小时自动同步':['autodl','qianwen'].includes(suppliers.get(row.supplier_id)?.kind)?'手动同步':'通过导入或手动确认报价'}</p>${row.sync_error?`<p class="api-bad">${esc(row.sync_error)}</p>`:''}</article>`).join('')||`<p class="api-hint">${accountQuery?'没有匹配的采购账号。':'暂无采购账号。账号别名用于区分实际共享账单与容量；这里不填写登录密码。'}</p>`;
-    renderChannels();
+    $('api-ops-mode').textContent=data.metering.enabled?'内部计量已启用':'内部计量尚未启用';
     const query=$('api-ops-user-search').value.toLowerCase();
     $('api-ops-users').innerHTML=users.filter(row=>`${row.username} ${row.note}`.toLowerCase().includes(query)).map(row=>{
       const s=row.usage,l=s.limits,paused=data.metering.enabled&&((l.token_limit!==null&&s.monthly.tokens>=l.token_limit)||(l.amount_limit!==null&&Number(s.monthly.amount)>=Number(l.amount_limit)));
@@ -77,48 +70,14 @@ window.ApiOperationsView=(()=>{
       return `<tr><td><span class="api-ops-user-name" title="${esc(row.username)}">${esc(row.username)}</span><small class="api-ops-user-note" title="${esc(row.note)}">${esc(row.note)}</small><span class="api-ops-user-state ${paused?'api-bad':'api-dim'}">${paused?'已暂停新调用':data.metering.enabled?'按上限核验':'计量未启用'}</span></td><td>${num(s.monthly.tokens)}${meter(s.monthly.tokens,l.token_limit,'Token')}</td><td>${yuan(s.monthly.amount)}${meter(s.monthly.amount,l.amount_limit,'人民币')}${s.monthly.unpriced?`<small>${s.monthly.unpriced} 条费用待核对</small>`:''}</td><td>${l.token_limit===null?'不限':num(l.token_limit)} Token<br>${l.amount_limit===null?'不限':yuan(l.amount_limit)}</td><td><div class="api-actions"><button type="button" class="api-link" data-ops-limits="${esc(row.id)}">使用上限</button><button type="button" class="api-link" data-ops-user-costs="${esc(row.id)}">计价记录</button></div></td></tr>`;
     }).join('')||'<tr><td colspan="5" class="api-empty">没有符合条件的用户</td></tr>';
   }
-  function renderChannels(){
-    if(!data)return;
-    $('api-channels').innerHTML=data.channels.map(row=>{const binding=data.bindings.find(item=>item.channel_id===row.id),account=data.accounts.find(item=>item.id===binding?.account_id);return `<article class="api-ops-item"><header><strong>${esc(row.name)}</strong><span class="${row.status===1?'api-good':'api-dim'}">${row.status===1?'启用':'停用'}</span></header><p>${esc(row.base_url)}</p><p>${esc(row.models)}</p><p>采购账号：${esc(account?.name||'尚未绑定')} · 优先级 ${row.priority||0} · 权重 ${row.weight||0}</p><div class="api-actions"><button type="button" data-ops-binding="${row.id}">绑定账号</button>${[1,14,24].includes(row.type)?`<button type="button" data-ops-channel="${row.id}">编辑</button>`:'<span class="api-hint">特殊适配渠道保留原配置</span>'}<button type="button" data-ops-toggle="${row.id}">${row.status===1?'停用':'启用'}</button></div></article>`;}).join('')||'<p class="api-empty">暂无渠道，请添加上游连接。</p>';
-  }
+  function renderChannels() {}
   async function refreshAdmin(){
     if(!admin)return;
-    [data,{items:users}]=await Promise.all([request(base),request(base+'/users')]);
+    [data,{items:users}]=await Promise.all([request(base),request(base+'/users'),window.ApiStationsView?.refresh()]);
     render();
   }
   async function refresh(){
     await Promise.all([refreshPersonal(),admin?refreshAdmin():null]);
-  }
-  function supplierEditor(id){
-    const row=data.suppliers.find(row=>row.id===id),presets=data.presets;
-    open(row?'编辑服务商':'添加服务商',field('名称','name',row?.name||presets.qiqi.name, 'text','required maxlength="80"')+select('平台类型','kind',Object.entries(presets).map(([id,p])=>[id,p.name]),row?.kind||'qiqi')+field('官网（HTTPS）','website',row?.website??presets.qiqi.website,'url')+check('启用报价来源（不改变渠道开关）','enabled',row?row.enabled:true),async()=>{
-      const v=values();await request(base+'/suppliers'+(row?'/'+row.id:''),row?'PUT':'POST',{...v,enabled:checked('enabled'),...(row?{revision:row.revision}:{})});
-    });
-    $('api-ops-form').elements.kind.addEventListener('change',event=>{if(!row){const p=presets[event.target.value];$('api-ops-form').elements.name.value=p.name;$('api-ops-form').elements.website.value=p.website;}});
-  }
-  function accountEditor(id){
-    const row=data.accounts.find(row=>row.id===id);
-    if(!data.suppliers.length){notice('请先添加服务商');return;}
-    open(row?'编辑采购账号':'添加采购账号',select('服务商','supplier_id',data.suppliers.map(row=>[row.id,row.name]),row?.supplier_id)+field('账号别名','name',row?.name||'','text','required maxlength="80"')+field('实际计费档位','billing_group',row?.billing_group||'','text','placeholder="AutoDL 填 discount 或 enterprise；其他平台按实际档位登记"')+check('每小时同步公开报价','sync_enabled',row?.sync_enabled)+`<p class="api-hint">此处登记采购来源，不保存服务商登录密码。自动同步只跟踪已由管理员确认的模型和价格来源。</p>`,async()=>{
-      const v=values();await request(base+'/accounts'+(row?'/'+row.id:''),row?'PUT':'POST',{...v,sync_enabled:checked('sync_enabled'),...(row?{revision:row.revision}:{})});
-    });
-    if(row)$('api-ops-form').elements.supplier_id.disabled=true;
-    const updateSync=()=>{
-      const form=$('api-ops-form'),supplier=data.suppliers.find(s=>s.id===form.elements.supplier_id.value);
-      form.elements.sync_enabled.disabled=!['autodl','qianwen'].includes(supplier?.kind);
-      if(form.elements.sync_enabled.disabled)form.elements.sync_enabled.checked=false;
-    };
-    $('api-ops-form').elements.supplier_id.addEventListener('change',updateSync);updateSync();
-    if(row){const original=submitAction;submitAction=async()=>{ $('api-ops-form').elements.supplier_id.disabled=false;try{await original();}finally{$('api-ops-form').elements.supplier_id.disabled=true;} };}
-  }
-  function bindingEditor(identifier){
-    if(!data.accounts.length){notice('请先登记采购账号');return;}
-    const row=data.bindings.find(row=>row.channel_id===identifier);
-    open('绑定采购账号',select('采购账号','account_id',data.accounts.map(row=>[row.id,row.name]),row?.account_id)+`<p class="api-hint">一把上游 Key 对应一个渠道；共享容量请在“并发与排队”中归入同一容量池。</p>`,async()=>{await request(base+`/channels/${identifier}/binding`,'PUT',{account_id:values().account_id,revision:row?.revision||0});});
-  }
-  function channelEditor(identifier){
-    const row=data.channels.find(row=>row.id===identifier);
-    open('编辑上游渠道',field('渠道名称','name',row.name,'text','required')+field('上游 Base URL','base_url',row.base_url,'url','required')+select('协议适配','type',[[1,'OpenAI 兼容'],[14,'Anthropic'],[24,'Gemini']],row.type)+field('替换上游 Key（留空保留）','api_key','','password','autocomplete="new-password"')+textarea('可调用模型（英文逗号分隔）','models',row.models,'required')+textarea('模型映射 JSON','model_mapping',row.model_mapping||'{}','required')+`<div class="api-ops-grid">${field('优先级','priority',row.priority||0,'number','min="0" max="10000" required')}${field('权重','weight',row.weight||0,'number','min="0" max="10000" required')}</div>`,async()=>{const v=values();await request(base+`/channels/${identifier}`,'PUT',{...v,type:Number(v.type),priority:Number(v.priority),weight:Number(v.weight),models:v.models.split(',').map(v=>v.trim()).filter(Boolean),model_mapping:JSON.parse(v.model_mapping),revision:row.revision});});
   }
   function limitsEditor(identifier){
     const row=users.find(row=>row.id===identifier),limit=row.usage.limits;
@@ -129,7 +88,9 @@ window.ApiOperationsView=(()=>{
     const version=++sequence;notice('正在读取报价…');
     const result=await request(base+`/accounts/${identifier}/prices`);if(version!==sequence)return;
     priceAccount=identifier;priceData=result;pricePage=previous?.page||1;
-    open('模型报价 · '+data.accounts.find(row=>row.id===identifier).name,`<div class="api-ops-toolbar"><input id="api-ops-price-search" type="search" placeholder="搜索模型 ID…" aria-label="搜索采购报价" /><select id="api-ops-price-state" aria-label="报价版本状态"><option value="all">全部版本</option><option value="current">当前生效</option><option value="pending">待确认</option><option value="history">历史版本</option></select><button type="button" data-ops-manual="">手动确认报价</button><button type="button" data-ops-import="">导入报价 JSON</button></div><p class="api-hint">公开报价须先核对账号计费档位再确认；未知规则保留原文，不记作零费用。</p><div id="api-ops-price-list"></div><div id="api-ops-price-pager"></div>`);
+    open('模型报价 · '+(data.suppliers.find(s=>s.id===data.accounts.find(a=>a.id===identifier)?.supplier_id)?.name||'中转站'),`<div class="api-ops-toolbar"><input id="api-ops-price-search" type="search" placeholder="搜索模型 ID…" aria-label="搜索采购报价" /><select id="api-ops-price-state" aria-label="报价版本状态"><option value="all">全部版本</option><option value="current">当前生效</option><option value="pending">待确认</option><option value="history">历史版本</option></select><button type="button" data-ops-manual="">手动确认报价</button><button type="button" data-ops-import="">导入报价 JSON</button></div><p class="api-hint">公开报价须先核对账号计费档位再确认；未知规则保留原文，不记作零费用。</p><div id="api-ops-price-list"></div><div id="api-ops-price-pager"></div>`);
+    const account=data.accounts.find(a=>a.id===identifier),supplier=data.suppliers.find(s=>s.id===account.supplier_id);
+    $('api-ops-body').querySelector('.api-ops-toolbar').insertAdjacentHTML('beforeend',`<button type="button" data-ops-price-settings="${identifier}">同步设置</button>${['autodl','qianwen'].includes(supplier.kind)?`<button type="button" data-ops-sync="${identifier}">同步报价</button>`:''}`);
     $('api-ops-price-search').value=previous?.query||'';$('api-ops-price-state').value=previous?.state||'all';
     $('api-ops-price-search').addEventListener('input',()=>{pricePage=1;renderPrices();});
     $('api-ops-price-state').addEventListener('change',()=>{pricePage=1;renderPrices();});renderPrices();notice('');
@@ -185,6 +146,12 @@ window.ApiOperationsView=(()=>{
     const update=()=>{$('api-ops-token-rates').hidden=checked('advanced')||values().mode!=='token';$('api-ops-request-rate').hidden=checked('advanced')||values().mode!=='request';};
     $('api-ops-form').elements.mode.addEventListener('change',update);$('api-ops-form').elements.advanced.addEventListener('change',update);update();
   }
+  function priceSettings(identifier){
+    const account=data.accounts.find(a=>a.id===identifier),supplier=data.suppliers.find(s=>s.id===account.supplier_id),supported=['autodl','qianwen'].includes(supplier.kind);
+    open('报价同步设置',field('实际计费档位（可选）','billing_group',account.billing_group||'','text','maxlength="120"')+(supported?check('每小时同步已确认模型的公开报价','sync_enabled',account.sync_enabled):'<p class="api-hint">此来源暂用报价导入或手动填写；未知价格保留待确认。</p>'),async()=>{
+      await request(base+'/accounts/'+identifier,'PUT',{supplier_id:account.supplier_id,name:account.name,billing_group:values().billing_group,sync_enabled:supported&&checked('sync_enabled'),revision:account.revision});
+    });
+  }
   function importPrices(){
     open('导入官方导出报价',textarea('标准报价 JSON（最多 64 KB）','json',JSON.stringify({source:'官方导出文件或价格链接',items:[{model:'model-id',rule:{mode:'token',tiers:[{max_input_tokens:null,rates:{input:'1',output:'2'}}]}}]},null,2),'required'),async()=>{const raw=values().json;if(new TextEncoder().encode(raw).length>64000)throw new Error('请拆分为小于 64 KB 的报价文件');await request(base+`/accounts/${priceAccount}/import`,'POST',JSON.parse(raw));});
   }
@@ -196,17 +163,13 @@ window.ApiOperationsView=(()=>{
   async function handle(event){
     const button=event.target.closest('button');if(!button)return;const d=button.dataset;
     try{
-      if(d.opsSupplier!==undefined)supplierEditor(d.opsSupplier);
-      if(d.opsAccount!==undefined)accountEditor(d.opsAccount);
-      if(d.opsBinding)bindingEditor(Number(d.opsBinding));
-      if(d.opsChannel)channelEditor(Number(d.opsChannel));
       if(d.opsLimits)limitsEditor(d.opsLimits);
       if(d.opsUserCosts)await costs(d.opsUserCosts);
       if(d.opsPrices){button.disabled=true;button.textContent='读取中…';await prices(d.opsPrices);}
       if(d.opsManual!==undefined)manualPrice(d.opsManual);
       if(d.opsImport!==undefined)importPrices();
-      if(d.opsSync){button.disabled=true;await request(base+`/accounts/${d.opsSync}/sync`,'POST',{});notice('同步完成；新价格须核对确认。');await refreshAdmin();}
-      if(d.opsToggle){const row=data.channels.find(row=>row.id===Number(d.opsToggle));button.disabled=true;await request(base+`/channels/${row.id}/enabled`,'PUT',{enabled:row.status!==1,revision:row.revision});await refreshAdmin();}
+      if(d.opsPriceSettings)priceSettings(d.opsPriceSettings);
+      if(d.opsSync){button.disabled=true;await request(base+`/accounts/${d.opsSync}/sync`,'POST',{});notice('同步完成；新价格须核对确认。');await refreshAdmin();if(dialog.open)await prices(d.opsSync,true);}
       if(d.opsConfirm){button.disabled=true;await request(base+`/prices/${d.opsConfirm}/confirm`,'POST',{track:true});await prices(priceAccount,true);}
       if(d.opsReconcile){const id=d.opsReconcile,origin=d.origin;open('登记费用核对结果',field('服务商计价（元）','amount','','number','required min="0" step="any"')+field('总 Token（未知则留空）','total_tokens','','number','min="0" step="1"')+textarea('核对依据','note','','required maxlength="500"'),async()=>{const v=values();await request(base+`/costs/${id}/reconcile`,'POST',{origin,amount:v.amount,total_tokens:v.total_tokens===''?null:Number(v.total_tokens),note:v.note});});}
       if(d.opsPage==='prices'){pricePage=Number(d.page);renderPrices();}
@@ -243,12 +206,12 @@ window.ApiOperationsView=(()=>{
   $('view-api2api').addEventListener('click',handle);
   $('api-ops-refresh').addEventListener('click',()=>refresh().catch(error=>notice(error.message)));
   $('api-ops-user-search').addEventListener('input',render);
-  $('api-ops-account-search').addEventListener('input',render);
   $('api-ops-my-costs').addEventListener('click',()=>costs().catch(error=>notice(error.message)));
   $('api-ops-metering').addEventListener('click',()=>{
     const enabled=!data.metering.enabled;
     open(enabled?'启用内部计量':'暂停内部计量',`<p>${enabled?'本站按服务商价格记录费用，不使用用户钱包；支持对话、Responses 和 Embeddings，流式调用结束后后台核对网关用量。':'暂停后，新的请求恢复网关原有计量方式。已有费用记录保留，账户人民币／Token 上限暂停执行。'}</p><p class="api-hint">当前限额依据已入账用量；已开始及等待结算的调用可能使最终用量超过上限。</p>`,async()=>{await request(base+'/metering','PUT',{enabled,revision:data.metering.revision});});
   });
+  window.ApiStationsView?.init({open,field,textarea,select,check,values,checked,request,notice,refresh,prices});
   return {start(isAdmin){admin=isAdmin;$('api-ops-admin').hidden=!admin;$('api-ops-users-card').hidden=!admin;},refresh,refreshPersonal,refreshAdmin,renderChannels,modelPrices,internalMode,canLeave,
     activate(name){if(name==='settings'&&admin)refreshAdmin().catch(error=>notice(error.message));},get enabled(){return personal?.settings.enabled===true;}};
 })();

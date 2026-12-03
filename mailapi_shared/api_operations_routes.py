@@ -137,6 +137,8 @@ def install_api_operations(app, store, gateway, current_user, require_admin, rea
         if request.method=='PUT':return result(await run(operations.set_limits,actor['id'],identifier,await read_payload(request)))
         return result(await run(operations.limits,identifier))
 
+    from .api_stations import install_api_stations
+    app.state.api_stations=install_api_stations(router,operations,gateway,require_admin,read_payload,origin,run,result)
     app.include_router(router)
     task=None
 
