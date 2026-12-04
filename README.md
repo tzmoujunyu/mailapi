@@ -115,6 +115,14 @@ Outlook 没有需要为本项目打开的“接码 API”邮箱开关，也无�
 
 Graph 的时间排序查询遵循 [Microsoft 官方的 filter/orderby 约束](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0#using-filter-and-orderby-in-the-same-query)。
 
+## 小组私有控制台
+
+每个小组拥有独立的[小组控制台](/group-console)，提供私有 GPT 账号池和 Gmail／Outlook 邮箱池。
+组内成员可添加、编辑、移除账号，维护密码、2FA、订阅到期日和 Codex 授权，以及授权、启停、配置本组邮箱。
+账号与凭据只向当前小组成员开放；同一登录名或邮箱出现在不同小组时分别保存，不互相覆盖。
+加入多个小组时可在控制台切换小组。`admin` 可查看、配置所有小组，并继续通过 `/admin` 管理全站公共池。
+移出小组后立即失去该组接口的访问权限；删除小组会停止该组邮箱监听。邮箱 OAuth 应用配置沿用站点配置。
+
 ## 统一账号主页与控制台
 
 主页的“GPT账号”和 `/admin` 的“GPT账号池”均使用 `/api/accounts`。GPT 账号独立保存，登录名可以是任意用户名或邮箱；创建时不需要授权邮箱，密码、2FA 和监听邮箱均可选。登录名去除首尾空格后不区分大小写，修改登录名不会改变账号标识或分组授权。同一账号的多个 Codex 工作区仍分别保留。

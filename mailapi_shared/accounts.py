@@ -68,6 +68,7 @@ def themed_page(page, request):
                 '<a href="/test-features#view-overview" aria-label="主页" title="主页"><span aria-hidden="true">▦</span><span class="test-ui-nav-label">主页</span></a>'
                 '<a href="/" aria-label="资源" title="资源"><span aria-hidden="true">◈</span><span class="test-ui-nav-label">资源</span></a>'
                 + management_link + resource_link +
+                '<a href="/group-console" aria-label="小组控制台" title="小组控制台"><span aria-hidden="true">⚙</span><span class="test-ui-nav-label">小组控制台</span></a>'
                 '<a href="/test-features#view-api2api" aria-label="API" title="API"><span aria-hidden="true">⌁</span><span class="test-ui-nav-label">API</span></a>'
                 '<a href="/test-features#view-finance" aria-label="财务" title="财务"><span aria-hidden="true">¥</span><span class="test-ui-nav-label">财务</span></a>'
                 '</nav><div class="test-ui-sidebar-footer"><a href="/login" aria-label="重新登录" title="登录">↻</a></div></aside>'
@@ -108,7 +109,7 @@ async def read_payload(request, fields):
     return payload
 
 
-def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None):
+def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None, on_group_deleted=None):
     router = APIRouter()
     throttle = LoginThrottle()
 
@@ -282,6 +283,8 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
     @router.delete("/api/admin/groups/{group_id}")
     def delete_group(group_id: str, request: Request):
         store(request).delete_group(user_id(request), group_id)
+        if on_group_deleted:
+            on_group_deleted(group_id)
         return {"ok": True}
 
     return router

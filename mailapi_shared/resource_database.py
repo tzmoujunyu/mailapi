@@ -19,7 +19,7 @@ FIELDS = {
                                  "codex_email", "subscription_started_on", "subscription_expires_on"},
     "coding_plans.json": {"id", "name", "note", "provider"},
     "relay_accounts.json": {"id", "name", "note", "account", "url", "mailbox_key", "mail_rule_id"},
-    "gmail_accounts.json": {"name", "email", "enabled", "listed", "note", "provider", "resource_id",
+    "gmail_accounts.json": {"name", "email", "enabled", "listed", "note", "provider", "resource_id", "owner_group_id",
                             "token_file", "credential_file"},
     "codex_accounts.json": {"id", "label", "email", "subject", "chatgpt_account_id", "workspace_id",
                             "chatgpt_plan_type", "account_id_hint", "auth_revision", "access_token_expires_at",

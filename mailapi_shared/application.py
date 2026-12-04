@@ -101,6 +101,9 @@ from .resource_accounts import ResourceStore, ResourceStoreError
 from .site_accounts import ADMIN_ROLES, SiteAccountError
 from .site_database import DATABASE_NAME, LEGACY_NAME, open_site_accounts
 from .accounts import SESSION_COOKIE, create_account_router, read_payload, themed_page
+from .group_gpt_pools import GroupGPTPools, copy_group_pools
+from .group_gpt_routes import create_group_gpt_router
+from .group_mail_pools import GroupMailService, group_member_allowed
 from .codex_tip_content import MAX_IMAGE_BYTES, image_directory, image_file, legacy_blocks, validate_blocks
 from .content_uploads import save_content_upload
 from .web_security import BodyLimitMiddleware, ProxyIngress, SecurityHeadersMiddleware, UICompressionMiddleware, same_origin
@@ -187,6 +190,7 @@ def _snapshot_ignore(directory: str, names: List[str]) -> set[str]:
                         "test_features.sqlite3", "test_features.sqlite3-journal",
                         "test_features.sqlite3-wal", "test_features.sqlite3-shm", "finance_files",
                         "account_credentials.restore.key",
+                        "group_gpt_pools",
                         RESOURCE_DATABASE_NAME, RESOURCE_DATABASE_NAME + "-journal",
                         RESOURCE_DATABASE_NAME + "-wal", RESOURCE_DATABASE_NAME + "-shm",
                         RESOURCE_SECRET_DIRECTORY})
@@ -242,6 +246,10 @@ def _copy_production_snapshot(destination: Path) -> None:
 
     shutil.copytree(_production_data, destination, dirs_exist_ok=True, ignore=ignore)
     _copy_site_accounts_snapshot(_production_data, destination, source_config)
+    if (_production_data / 'group_gpt_pools').is_dir():
+        source_key = os.getenv('MAILAPI_CREDENTIAL_KEY_FILE', source_config.get('MAILAPI_CREDENTIAL_KEY_FILE', ''))
+        reader = CredentialKeyring(source_key, data_dirs=(_production_data, destination), production=True) if source_key else None
+        copy_group_pools(_production_data, destination, reader_keyring=reader)
     if use_database:
         ResourceDatabase(_production_data).export_json(destination, include_restore_points=False)
     os.chmod(destination, 0o700)
@@ -390,7 +398,7 @@ CODEX_QUOTA_SCHEDULE = CodexQuotaSchedule()
 CODEX_AUTH_SESSION_LOCK = threading.Lock()
 CODEX_LOGIN_SERVER_LOCK = threading.Lock()
 CODEX_LOGIN_SERVER: Optional[http.server.ThreadingHTTPServer] = None
-MAIL_ACCOUNTS_LOCK = threading.Lock()
+MAIL_ACCOUNTS_LOCK = threading.RLock()
 MAIL_WATCHERS_LOCK = threading.Lock()
 ERROR_LOGGER = logging.getLogger(f"mailapi.{APP_MODE}.errors")
 OPENAI_CODE_SENDERS = {
@@ -1408,9 +1416,10 @@ def scoped_codex_identity(access_token, id_token):
     email = AccountCredentialStore.email_key(identity.get("email"))
     account = extract_chatgpt_account_id_from_token(id_token)
     workspace = extract_workspace_id_from_token(id_token)
+    access_workspace = access.get("workspace_id") or extract_auth_claims(access).get("workspace_id")
     if ("@" not in email or not identity.get("sub") or identity["sub"] != access.get("sub")
             or not account or extract_chatgpt_account_id_from_token(access_token) != account
-            or not workspace):
+            or not workspace or (access_workspace and normalize_workspace_id(str(access_workspace)) != workspace)):
         raise ValueError("Codex 授权文件的账号或工作区不一致")
     return email, identity["sub"], account, workspace
 
@@ -1792,6 +1801,7 @@ def refresh_codex_access_token(record: Dict[str, Any]) -> bool:
 def refresh_codex_account_record(
     record: Dict[str, Any],
     force_token_refresh: bool = False,
+    *, record_security_events: bool = True,
 ) -> Dict[str, Any]:
     updated = dict(record)
     updated["token"] = dict(record.get("token") or {})
@@ -1881,7 +1891,7 @@ def refresh_codex_account_record(
             and any(should_refresh_codex_token(error) for error in usage_errors)
         )
     )
-    security_account = CREDENTIAL_STORE.account_for_codex_email(updated.get("email"))
+    security_account = CREDENTIAL_STORE.account_for_codex_email(updated.get("email")) if record_security_events else None
     if security_account:
         if updated["reauth_required"]:
             CREDENTIAL_STORE.record_security_event(
@@ -2009,7 +2019,7 @@ def sanitize_login_account(cfg: AccountConfig) -> Dict[str, Any]:
     return {"name": cfg["name"], "email": cfg["email"], **login_credentials(cfg["email"])}
 
 
-def sanitize_codex_account(record: Dict[str, Any]) -> Dict[str, Any]:
+def sanitize_codex_account(record: Dict[str, Any], *, include_login: bool = True) -> Dict[str, Any]:
     token = record.get("token") if isinstance(record.get("token"), dict) else {}
     raw_usage = record.get("usage") if isinstance(record.get("usage"), dict) else None
     usage = normalize_weekly_usage_snapshot(raw_usage) if raw_usage else None
@@ -2024,7 +2034,7 @@ def sanitize_codex_account(record: Dict[str, Any]) -> Dict[str, Any]:
     subscription = public_subscription(id_token_subscription(record))
     checked_at = subscription["checked_at"]
     return {
-        **login_credentials(str(record.get("email") or "")),
+        **(login_credentials(str(record.get("email") or "")) if include_login else {}),
         "id": record.get("id"),
         "label": record.get("label"),
         "email": record.get("email"),
@@ -2346,6 +2356,11 @@ def load_accounts() -> List[AccountConfig]:
             "listed": item.get("listed") is True,
             "note": str(item.get("note") or "").strip()[:500],
         }
+        if item.get("owner_group_id"):
+            owner = str(item["owner_group_id"])
+            if not re.fullmatch(r"[0-9a-f]{32}", owner):
+                raise ValueError("邮箱所属小组标识无效")
+            cfg["owner_group_id"] = owner
         if not re.fullmatch(r"[0-9a-f]{32}", cfg["resource_id"]) or cfg["resource_id"] in used_resources:
             cfg["resource_id"] = secrets.token_hex(16)
         used_resources.add(cfg["resource_id"])
@@ -2382,6 +2397,12 @@ def save_mail_accounts() -> None:
 def find_mail_account(name: str) -> Optional[AccountConfig]:
     with MAIL_ACCOUNTS_LOCK:
         return next((item for item in ACCOUNTS if item["name"] == name), None)
+
+
+def require_public_mailbox_management(name: str) -> None:
+    cfg = find_mail_account(name)
+    if cfg and cfg.get("owner_group_id"):
+        raise SiteAccountError("请通过小组控制台管理该邮箱", 403)
 
 
 def find_gmail_account(name: str) -> Optional[AccountConfig]:
@@ -2433,6 +2454,7 @@ app.state.auth_artifact_versions = AuthArtifactVersionStore(
     AUTH_ARTIFACT_VERSIONS_FILE, AUTH_ARTIFACT_ARCHIVE_DIR, oauth_files=OAUTH_FILES
 )
 AUTH_ARTIFACT_VERSIONS = app.state.auth_artifact_versions
+app.state.group_gpt_pools = GroupGPTPools(DATA_DIR, CREDENTIAL_KEYRING)
 
 if RESOURCE_BACKEND not in {"json", "sqlite"}:
     raise ValueError("资源存储须为 json 或 sqlite")
@@ -2609,6 +2631,9 @@ def can_access_account(request: FastAPIRequest, email: str) -> bool:
 
 
 def can_access_mailbox(request: FastAPIRequest, mailbox_id: str) -> bool:
+    cfg = find_mail_account(mailbox_id)
+    if cfg and cfg.get("owner_group_id"):
+        return can_access_group_mailbox(request, cfg)
     if request_access_role(request) == "admin" and not is_user_preview(request):
         return True
     cfg = find_mail_account(mailbox_id)
@@ -2620,9 +2645,36 @@ def can_access_mailbox(request: FastAPIRequest, mailbox_id: str) -> bool:
 
 
 def can_access_mailbox_resource(request: FastAPIRequest, cfg: AccountConfig) -> bool:
+    if cfg.get("owner_group_id"):
+        return can_access_group_mailbox(request, cfg)
     if request_access_role(request) == "admin" and not is_user_preview(request):
         return True
     return cfg.get("listed") is True and can_access_resource(request, mailbox_resource_key(cfg))
+
+
+def can_access_group_mailbox(request: FastAPIRequest, cfg: AccountConfig) -> bool:
+    user = getattr(request.state, "site_user", None)
+    if is_user_preview(request):
+        if not user or user["role"] != "admin":
+            return False
+        subject = request.query_params.get("user_id", (user or {}).get("id"))
+        return any(item["id"] == cfg["owner_group_id"]
+                   for item in request.app.state.site_accounts.user_groups(subject))
+    return group_member_allowed(request.app.state.site_accounts, user, cfg["owner_group_id"])
+
+
+def validate_group_mail_session(session):
+    group_id = session.get("cfg", {}).get("owner_group_id")
+    if not group_id:
+        return
+    user = app.state.site_accounts.get_user(session.get("group_actor_id"), include_status=True)
+    if (not group_member_allowed(app.state.site_accounts, user, group_id)
+            or time.monotonic() - session.get("group_started_at", 0) > 900):
+        raise RuntimeError("小组授权会话已失效或成员权限已撤销，请重新发起授权")
+    if session.get("managed_action") == "reauth":
+        current = find_mail_account(session["cfg"]["name"])
+        if not current or current.get("owner_group_id") != group_id:
+            raise RuntimeError("本组邮箱已移除，无法覆盖原授权")
 
 
 def is_gpt_mail_result(record: Dict[str, Any]) -> bool:
@@ -3285,6 +3337,9 @@ def watch_outlook_account(
 
 
 def start_mail_watcher(cfg: AccountConfig) -> bool:
+    if cfg.get("owner_group_id") and not app.state.site_accounts.group_exists(cfg["owner_group_id"]):
+        save_state(cfg["name"], {"status": "所属小组已移除，监听已停止"})
+        return False
     if not cfg.get("enabled", True):
         save_state(cfg["name"], {"status": "已停用"})
         return False
@@ -3360,6 +3415,7 @@ def complete_managed_gmail_auth(
     if not isinstance(raw_cfg, dict):
         raise RuntimeError("Gmail 授权会话缺少账号配置")
     cfg = dict(raw_cfg)
+    validate_group_mail_session(session)
     service = build("gmail", "v1", http=AuthorizedHttp(credentials, http=httplib2.Http(timeout=15)))
     profile = service.users().getProfile(userId="me").execute()
     if session.get("cancelled"):
@@ -3380,6 +3436,7 @@ def complete_managed_gmail_auth(
                     for item in ACCOUNTS
                     if item.get("provider", "gmail") == "gmail"
                     and item["email"].lower() == email.lower()
+                    and item.get("owner_group_id") == cfg.get("owner_group_id")
                 ),
                 None,
             )
@@ -3389,6 +3446,7 @@ def complete_managed_gmail_auth(
     cfg["email"] = email
     cfg["provider"] = "gmail"
     cfg["enabled"] = True
+    validate_group_mail_session(session)
     stop_mail_watcher(str(cfg["name"]), cancel_auth=False)
     AUTH_ARTIFACT_VERSIONS.write_json(
         str(cfg["token_file"]),
@@ -3428,6 +3486,7 @@ def complete_managed_outlook_auth(
     if not isinstance(flow, dict) or not isinstance(raw_cfg, dict):
         raise RuntimeError("Outlook 授权会话缺少账号配置")
 
+    validate_group_mail_session(session)
     access_token = authorization.complete(flow, response)
     profile = fetch_outlook_profile(access_token)
     email = profile["email"]
@@ -3450,6 +3509,7 @@ def complete_managed_outlook_auth(
                     for item in ACCOUNTS
                     if item.get("provider") == "outlook"
                     and item["email"].lower() == email.lower()
+                    and item.get("owner_group_id") == cfg.get("owner_group_id")
                 ),
                 None,
             )
@@ -3459,6 +3519,7 @@ def complete_managed_outlook_auth(
     cfg["email"] = email
     cfg["provider"] = "outlook"
     cfg["enabled"] = True
+    validate_group_mail_session(session)
     stop_mail_watcher(str(cfg["name"]), cancel_auth=False)
     AUTH_ARTIFACT_VERSIONS.write_json(
         str(cfg["token_file"]),
@@ -3550,7 +3611,7 @@ def start_watchers():
             f"加密恢复点 {cleanup['recovery_point']}"
         )
     CREDENTIAL_STORE.migrate(
-        list(ACCOUNTS) + [{"name": f"codex:{item['id']}", "email": item.get("email") or ""} for item in CODEX_ACCOUNTS.values()],
+        [cfg for cfg in ACCOUNTS if not cfg.get('owner_group_id')] + [{"name": f"codex:{item['id']}", "email": item.get("email") or ""} for item in CODEX_ACCOUNTS.values()],
         GPT_PASSWORD_STORE, TOTP_SECRET_STORE, {} if IS_TEST else os.environ,
     )
     ensure_gpt_pool()
@@ -3642,10 +3703,11 @@ def get_codes(request: FastAPIRequest):
     with MAIL_ACCOUNTS_LOCK:
         accounts = {item["name"]: item for item in ACCOUNTS}
     data = [public_mailbox(cfg, gpt_only=True) for name, cfg in accounts.items()
-            if administrator or name in allowed_mailboxes or can_access_mailbox_resource(request, cfg)]
+            if (can_access_group_mailbox(request, cfg) if cfg.get("owner_group_id") else
+                administrator or name in allowed_mailboxes or can_access_mailbox_resource(request, cfg))]
     for item in data:
         cfg = accounts[item["name"]]
-        via_gpt = administrator or item["name"] in allowed_mailboxes
+        via_gpt = not cfg.get("owner_group_id") and (administrator or item["name"] in allowed_mailboxes)
         item["has_gpt_password"] = via_gpt and gpt_password_for_account(cfg) is not None
         item["has_totp_secret"] = via_gpt and totp_secret_for_account(cfg) is not None
     return JSONResponse(
@@ -3792,7 +3854,8 @@ def delete_totp_secret(account_name: str, request: FastAPIRequest):
 @app.get("/api/admin/gmail/accounts")
 def get_mail_accounts():
     with MAIL_ACCOUNTS_LOCK:
-        items = [{**sanitize_mail_account(item), "note": item.get("note", "")} for item in ACCOUNTS]
+        items = [{**sanitize_mail_account(item), "note": item.get("note", "")} for item in ACCOUNTS
+                 if not item.get("owner_group_id")]
     return JSONResponse(content={"items": items, "updated_at": now_iso()})
 
 
@@ -3877,6 +3940,8 @@ def start_gmail_admin_auth(account_name: Optional[str] = None):
         if not existing:
             return JSONResponse(content={"detail": f"未找到 Gmail 账号：{account_name}"}, status_code=404)
         cfg = dict(existing)
+        if cfg.get("owner_group_id"):
+            raise SiteAccountError("请通过小组控制台管理该邮箱", 403)
     else:
         cfg = next_gmail_account_config()
 
@@ -3950,6 +4015,8 @@ def start_outlook_admin_auth(account_name: Optional[str] = None):
                 False, f"未找到 Outlook 账号：{account_name}", 404,
             )
         cfg = dict(existing)
+        if cfg.get("owner_group_id"):
+            raise SiteAccountError("请通过小组控制台管理该邮箱", 403)
         action = "reauth"
     else:
         cfg = next_outlook_account_config()
@@ -4106,6 +4173,7 @@ async def complete_outlook_admin_auth(request: FastAPIRequest):
 
 @app.put("/api/admin/mail/accounts/{account_name}/note")
 async def set_mailbox_note(account_name: str, request: FastAPIRequest):
+    require_public_mailbox_management(account_name)
     payload = await read_payload(request, {"note"})
     note = payload.get("note")
     if not isinstance(note, str) or len(note.strip()) > 500:
@@ -4121,6 +4189,7 @@ async def set_mailbox_note(account_name: str, request: FastAPIRequest):
 
 @app.put("/api/admin/mail/accounts/{account_name}/listing")
 async def set_mailbox_listing(account_name: str, request: FastAPIRequest):
+    require_public_mailbox_management(account_name)
     payload = await read_payload(request, {"listed"})
     if not isinstance(payload.get("listed"), bool):
         return JSONResponse({"detail": "上架状态必须为布尔值"}, status_code=400)
@@ -4137,6 +4206,7 @@ async def set_mailbox_listing(account_name: str, request: FastAPIRequest):
 @app.post("/api/admin/mail/accounts/{account_name}/enable")
 @app.post("/api/admin/gmail/accounts/{account_name}/enable")
 def enable_mail_account(account_name: str):
+    require_public_mailbox_management(account_name)
     cfg = find_mail_account(account_name)
     if not cfg:
         return JSONResponse(content={"detail": f"未找到邮箱账号：{account_name}"}, status_code=404)
@@ -4149,6 +4219,7 @@ def enable_mail_account(account_name: str):
 @app.post("/api/admin/mail/accounts/{account_name}/disable")
 @app.post("/api/admin/gmail/accounts/{account_name}/disable")
 def disable_mail_account(account_name: str):
+    require_public_mailbox_management(account_name)
     cfg = find_mail_account(account_name)
     if not cfg:
         return JSONResponse(content={"detail": f"未找到邮箱账号：{account_name}"}, status_code=404)
@@ -4162,6 +4233,7 @@ def disable_mail_account(account_name: str):
 @app.delete("/api/admin/mail/accounts/{account_name}")
 @app.delete("/api/admin/gmail/accounts/{account_name}")
 def delete_mail_account(account_name: str):
+    require_public_mailbox_management(account_name)
     cfg = find_mail_account(account_name)
     if not cfg:
         return JSONResponse(content={"detail": f"未找到邮箱账号：{account_name}"}, status_code=404)
@@ -4382,7 +4454,7 @@ def ensure_gpt_pool() -> None:
     if CREDENTIAL_STORE.pool_ready:
         return
     with MAIL_ACCOUNTS_LOCK:
-        mail_accounts = list(ACCOUNTS)
+        mail_accounts = [cfg for cfg in ACCOUNTS if not cfg.get('owner_group_id')]
     with CODEX_ACCOUNTS_LOCK:
         codex_accounts = [dict(item) for item in CODEX_ACCOUNTS.values()]
     CREDENTIAL_STORE.migrate_pool(mail_accounts, codex_accounts)
@@ -4391,7 +4463,7 @@ def ensure_gpt_pool() -> None:
 def account_groups() -> List[Dict[str, Any]]:
     ensure_gpt_pool()
     with MAIL_ACCOUNTS_LOCK:
-        mail_accounts = list(ACCOUNTS)
+        mail_accounts = [cfg for cfg in ACCOUNTS if not cfg.get('owner_group_id')]
     with CODEX_ACCOUNTS_LOCK:
         codex_accounts = [dict(item) for item in CODEX_ACCOUNTS.values()]
     result = []
@@ -4552,7 +4624,7 @@ async def save_gpt_account(request: FastAPIRequest, account_key: Optional[str] =
     if password_reason == "external_backfill" and request_access_role(request) != "admin":
         return JSONResponse({"detail": "只有 admin 可以标记外部密码回填"}, status_code=403)
     with MAIL_ACCOUNTS_LOCK:
-        valid_mailboxes = {cfg["name"]: cfg["email"] for cfg in ACCOUNTS}
+        valid_mailboxes = {cfg["name"]: cfg["email"] for cfg in ACCOUNTS if not cfg.get("owner_group_id")}
     try:
         with CREDENTIAL_STORE.edit_lock():
             if account_key and "revision" in payload:
@@ -4734,7 +4806,7 @@ def gpt_mailbox_choices(account_key: str):
     if account is None:
         return JSONResponse({"detail": "未找到 GPT 账号"}, status_code=404)
     with MAIL_ACCOUNTS_LOCK:
-        mailboxes = list(ACCOUNTS)
+        mailboxes = [cfg for cfg in ACCOUNTS if not cfg.get('owner_group_id')]
     owners = {}
     for candidate in CREDENTIAL_STORE.list_accounts():
         linked = CREDENTIAL_STORE.linked_mailbox_ids(candidate["login"], mailboxes)
@@ -5072,6 +5144,7 @@ def get_history(account_name: str, request: FastAPIRequest, scope: str = "gpt"):
 
 @app.delete("/api/history/{account_name}")
 def clear_history(account_name: str):
+    require_public_mailbox_management(account_name)
     if account_name not in CODE_HISTORY:
         return JSONResponse(
             content={"detail": f"未找到账号：{account_name}"},
@@ -5106,7 +5179,7 @@ def resource_catalog() -> List[Dict[str, Any]]:
                       "subscription_expires_on": item["subscription_expires_on"] or item["subscription_ends_on"]})
     with MAIL_ACCOUNTS_LOCK:
         items.extend({"key": mailbox_resource_key(cfg), "kind": "mailbox", "name": cfg["email"],
-                      "listed": cfg.get("listed") is True} for cfg in ACCOUNTS)
+                      "listed": cfg.get("listed") is True} for cfg in ACCOUNTS if not cfg.get("owner_group_id"))
     for kind, store in (("coding-plan", CODING_PLAN_STORE), ("relay-account", RELAY_ACCOUNT_STORE)):
         items.extend({"key": kind + ":" + item["id"], "kind": kind, "name": item["name"]} for item in store.list_public())
     return items
@@ -5144,7 +5217,22 @@ if WORKSPACE_ENABLED:
     configure_backup_status(app)
 
 
-app.include_router(create_account_router(STATIC_DIR, resource_catalog, on_admin_failure=log_admin_login_failure))
+def stop_group_mailboxes(group_id):
+    with MAIL_ACCOUNTS_LOCK:
+        names = [cfg["name"] for cfg in ACCOUNTS if cfg.get("owner_group_id") == group_id]
+    for name in names:
+        stop_mail_watcher(name)
+
+
+app.include_router(create_account_router(STATIC_DIR, resource_catalog, on_admin_failure=log_admin_login_failure,
+                                        on_group_deleted=stop_group_mailboxes))
+app.include_router(create_group_gpt_router(
+    STATIC_DIR, verify_auth=verify_scoped_codex_auth, build_codex=build_codex_account_record,
+    public_codex=lambda record: sanitize_codex_account(record, include_login=False),
+    refresh_codex=lambda record: refresh_codex_account_record(record, record_security_events=False),
+    external_watchers=lambda: EXTERNAL_WATCHERS, is_preview=is_user_preview,
+    mail_service=GroupMailService(globals()),
+))
 app.add_middleware(UICompressionMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 

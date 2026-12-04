@@ -19,9 +19,10 @@
     const managementLink = document.body.classList.contains('test-ui-page')
       ? ''
       : '<a href="/admin/access" data-management hidden>网站账户与分组</a>';
+    const groupLink = '<a href="/group-console">小组控制台</a>';
     bar.innerHTML = testSidebar
       ? '<button class="test-ui-avatar-button" type="button" aria-expanded="false" aria-controls="test-account-panel"><span class="test-ui-avatar" aria-hidden="true"></span><span class="test-ui-nav-label" data-username></span></button><div id="test-account-panel" class="test-ui-account-panel" role="group" aria-label="账户操作" hidden><strong data-identity></strong><p data-groups></p><button type="button" data-password>修改密码</button><button type="button" data-logout>退出登录</button></div>'
-      : `<strong>账户中心</strong><span data-identity></span><span data-groups></span>${managementLink}<div class="site-session-actions"><span data-theme-control></span><button type="button" data-password>修改密码</button><button type="button" data-logout>退出登录</button></div>`;
+      : `<strong>账户中心</strong><span data-identity></span><span data-groups></span>${managementLink}${groupLink}<div class="site-session-actions"><span data-theme-control></span><button type="button" data-password>修改密码</button><button type="button" data-logout>退出登录</button></div>`;
     function renderIdentity() {
       const translate = value => window.SiteLanguage?.t(value) || value;
       bar.querySelector('[data-identity]').textContent = `${user.username} · ${translate(roleNames[user.role])}`;

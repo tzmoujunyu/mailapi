@@ -140,6 +140,7 @@ NewAPI 的数据库、配置和管理凭据需要独立备份。测试预览使�
 | `runtime/gmail_tokens/` | Gmail OAuth token | 目录 700，文件 600 |
 | `runtime/outlook_tokens/` | Outlook OAuth token | 目录 700，文件 600 |
 | `runtime/codex_auth/` | Codex 授权文件 | 目录 700，文件 600 |
+| `runtime/group_gpt_pools/` | 按组隔离的 GPT 资料、登录凭据、Codex 授权及组内修改记录；须与对应密钥配套迁移 | 目录 700，文件 600 |
 | `runtime/codex_tips.json`、`runtime/codex_tip_images/` | Codex 图文提示及其 WebP 图片，必须配套备份 | 目录 700，文件 600 |
 
 正式运行数据包括两个 SQLite 库、`resource_secrets/` 及配套的 OAuth、接码历史和图文目录。完整归档还需备份运行配置与目录外的客户端配置。正式凭据密钥单独保管。

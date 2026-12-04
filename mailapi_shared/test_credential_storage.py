@@ -22,6 +22,7 @@ from .resource_database import ResourceDatabase, create_resource_database
 from .site_database import DATABASE_NAME as SITE_NAME
 from .site_database import read_site_snapshot, write_site_database
 from .site_accounts import SiteAccountStore
+from .group_gpt_pools import copy_group_pools
 
 
 REMAINING_DATA = {
@@ -198,6 +199,7 @@ def rewrite(source, destination, key_file, *, old_key_file=None, production=Fals
         _check_integrity(db)
     with _stage(destination) as stage:
         _copy_remaining(source, stage, skip_oauth=oauth)
+        copy_group_pools(source, stage, reader_keyring=old, writer_keyring=keyring)
         write_site_database(stage / SITE_NAME, site, keyring=keyring)
         output = create_resource_database(stage, keyring=keyring, oauth_encrypted=oauth)
         for pool in FIELDS:
@@ -224,6 +226,7 @@ def copy_backup(source, destination, key_file, *, production=False, oauth=False)
     ring = CredentialKeyring(key_file, data_dirs=(source, destination), production=production)
     with _stage(destination) as stage:
         _copy_remaining(source, stage, skip_oauth=oauth)
+        copy_group_pools(source, stage, reader_keyring=ring, writer_keyring=ring)
         _copy_entry(source / SECRET_DIRECTORY, stage / SECRET_DIRECTORY)
         if (source / LEGACY_RESTORE_KEY).is_file():
             _copy_entry(source / LEGACY_RESTORE_KEY, stage / LEGACY_RESTORE_KEY)
@@ -251,6 +254,7 @@ def rollback_oauth(source, destination, key_file, *, runtime_root, production=Fa
     resources = ResourceDatabase(source, keyring=ring, read_only=True, oauth_encrypted=True)
     with _stage(destination) as stage:
         _copy_remaining(source, stage, skip_oauth=True)
+        copy_group_pools(source, stage, reader_keyring=ring, writer_keyring=ring)
         output = create_resource_database(stage, keyring=ring)
         for pool in FIELDS:
             data = resources.load(pool)

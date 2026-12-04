@@ -609,6 +609,10 @@ class SiteAccountStore:
         with self._lock:
             return [{"id": group["id"], "name": group["name"]} for group in self._data["groups"].values() if user_id in group["member_ids"]]
 
+    def group_exists(self, group_id):
+        with self._lock:
+            return group_id in self._data["groups"]
+
     def resource_allowed(self, user_id, resource_key):
         with self._lock:
             return any(user_id in group["member_ids"] and resource_key in group["resource_keys"] for group in self._data["groups"].values())

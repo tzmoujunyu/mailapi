@@ -17,6 +17,7 @@ import pyotp
 
 from mailapi_shared.account_credentials import AccountCredentialStore
 from mailapi_shared.credential_crypto import CredentialCryptoError, CredentialKeyring
+from mailapi_shared.group_gpt_pools import GroupGPTPools
 from mailapi_shared.resource_accounts import ResourceStore
 from mailapi_shared.resource_database import DATABASE_NAME as RESOURCE_NAME, GPT, ResourceDatabase, migrate_resources
 from mailapi_shared.site_database import DATABASE_NAME as SITE_NAME, migrate_site_accounts, open_site_accounts
@@ -239,6 +240,23 @@ with patch("mailapi_shared.site_accounts.time.time", return_value=timestamp), \
         self.assertFalse(self.restored.exists())
         copy_backup(self.backup, self.restored, backup_key)
         self._run_http(self.restored, backup_key, "verify", self.timestamp + 90)
+
+    def test_group_private_pool_survives_encryption_rotation_and_backup_restore(self):
+        group = 'a' * 32
+        store = GroupGPTPools(self.source).get(group)
+        account = store.save_account(None, {'login':'private@example.test','password':'private-pool-password'}, {},
+                                     actor={'source':'user','id':'fixture','name':'fixture'})
+        rewrite(self.source, self.before, self.key1)
+        copy_backup(self.before, self.backup, self.key1)
+        rewrite(self.before, self.after, self.key2, old_key_file=self.key1)
+        copy_backup(self.backup, self.restored, self.key1)
+        for directory, key in ((self.before,self.key1),(self.after,self.key2),(self.restored,self.key1)):
+            opened = GroupGPTPools(directory, self._ring(key)).get(group)
+            self.assertEqual(opened.account_by_key(account['key'])['login'], 'private@example.test')
+            self.assertEqual(opened.get('private@example.test','password'), 'private-pool-password')
+            raw = (directory/'group_gpt_pools'/group/'accounts.encrypted.json').read_text()
+            self.assertNotIn('private-pool-password', raw)
+            self.assertEqual(json.loads(raw)['value'][1], self._ring(key).active)
 
     def test_missing_key_bad_permissions_wrong_scope_and_ciphertext_fail_closed(self):
         rewrite(self.source, self.before, self.key1)
