@@ -84,6 +84,7 @@ from .oauth_files import OAuthFiles, codex_token_version
 from .oauth_clients import gmail_token_info, load_clients
 from .mail_retention import retain_mail_records
 from .log_privacy import error_diagnostic, redact_log_text, safe_traceback
+from .login_audit import LoginAuditMiddleware, configure_login_audit
 from .configuration import dotenv_entries
 from .workspace_config import workspace_enabled
 from .auth_artifact_versions import AuthArtifactVersionStore
@@ -5235,6 +5236,9 @@ app.include_router(create_group_gpt_router(
 ))
 app.add_middleware(UICompressionMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(LoginAuditMiddleware, logger=configure_login_audit(
+    ERROR_LOG_DIR, f"mailapi.{APP_MODE}.login", ERROR_LOG_MAX_BYTES, ERROR_LOG_BACKUP_COUNT,
+))
 
 
 def run() -> None:

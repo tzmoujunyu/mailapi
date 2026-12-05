@@ -44,7 +44,7 @@ class LoginThrottle:
         self._lock = threading.Lock()
         self._buckets = {}
 
-    def check(self, address, username):
+    def begin(self, address, username):
         name = username.strip().lower()[:64] if isinstance(username, str) else ""
         limits = (("ip", address, LOGIN_ATTEMPTS_PER_IP), ("user", name, LOGIN_ATTEMPTS_PER_ACCOUNT))
         now = time.monotonic()
@@ -52,18 +52,33 @@ class LoginThrottle:
             pending = {}
             for kind, value, limit in limits:
                 key = (kind, value)
-                expires, count = self._buckets.get(key, (now, 0))
+                expires, failures, active = self._buckets.get(key, (now, 0, 0))
                 if expires <= now:
-                    expires, count = now + LOGIN_WINDOW, 0
-                if count >= limit:
-                    return max(1, math.ceil(expires - now))
-                pending[key] = (expires, count + 1)
+                    expires, failures, active = now + LOGIN_WINDOW, 0, 0
+                if failures >= limit:
+                    return None, max(1, math.ceil(expires - now))
+                if failures + active >= limit:
+                    return None, 1
+                pending[key] = (expires, failures, active + 1)
             if len(self._buckets) + len(pending) > MAX_LOGIN_BUCKETS:
                 self._buckets = {key: bucket for key, bucket in self._buckets.items() if bucket[0] > now}
                 if len(self._buckets.keys() | pending.keys()) > MAX_LOGIN_BUCKETS:
-                    return LOGIN_WINDOW
+                    return None, LOGIN_WINDOW
             self._buckets.update(pending)
-        return 0
+        return {key: bucket[0] for key, bucket in pending.items()}, 0
+
+    def finish(self, reservation, *, failed):
+        with self._lock:
+            for key, window in reservation.items():
+                expires, failures, active = self._buckets.get(key, (0, 0, 0))
+                if expires != window:
+                    continue
+                active -= 1
+                failures += int(failed)
+                if failures or active:
+                    self._buckets[key] = (expires, failures, active)
+                else:
+                    del self._buckets[key]
 
 
 def same_origin(origin, scheme, host):

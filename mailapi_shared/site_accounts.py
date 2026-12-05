@@ -520,13 +520,15 @@ class SiteAccountStore:
             for group in data["groups"].values():
                 group["member_ids"] = [member for member in group["member_ids"] if member != user_id]
 
-    def login(self, username, password, totp_code=None, *, on_admin_failure=None):
+    def login(self, username, password, totp_code=None, *, on_admin_failure=None, on_failure=None):
         username = username.strip().lower() if isinstance(username, str) else ""
         with self._lock:
             user = next((user for user in self._data["users"].values() if user["username"] == username), None)
 
         def fail(reason):
             self._record_login_failure(user.get("id") if user else None)
+            if on_failure:
+                on_failure(reason)
             if on_admin_failure and user and user["role"] in ADMIN_ROLES:
                 on_admin_failure(reason)
 

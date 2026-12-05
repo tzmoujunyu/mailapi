@@ -54,6 +54,7 @@ class WorkspaceProductionTests(unittest.TestCase):
         if enabled:environment['MAILAPI_WORKSPACE_ENABLED']='1'
         script=textwrap.dedent('''
             import os
+            import json
             from pathlib import Path
             import pyotp
             from fastapi.testclient import TestClient
@@ -69,6 +70,10 @@ class WorkspaceProductionTests(unittest.TestCase):
             with TestClient(main.app,base_url='https://workspace.example',follow_redirects=False) as client:
                 login=client.get('/login')
                 assert login.status_code==200
+                assert '<!-- LOGIN_' not in login.text
+                blocked=client.post('/login',data={'username':'admin'},headers={'Origin':'https://other.example'})
+                assert blocked.status_code==403
+                assert blocked.headers.get('x-login-request-id')
                 assert ('/static/test-header.js' in login.text) is enabled
                 assert '/static/performance-monitor.js' not in login.text
                 bad=client.post('/api/auth/login',json={'username':'admin','password':'fixture-entry-8642'})
@@ -76,6 +81,15 @@ class WorkspaceProductionTests(unittest.TestCase):
                 response=client.post('/api/auth/login',json={'username':'admin','password':'fixture-entry-8642',
                     'totp_code':pyotp.TOTP('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ').now()})
                 assert response.status_code==200,response.text
+                assert response.headers.get('x-login-request-id')
+                audit_file=Path(main.DATA_DIR)/'logs/login.jsonl'
+                audit_text=audit_file.read_text()
+                events=[json.loads(line) for line in audit_text.splitlines()]
+                assert [entry['reason'] for entry in events]==['request_forbidden','totp_missing','authenticated']
+                assert all(entry['response_complete'] for entry in events)
+                assert audit_file.stat().st_mode & 0o777==0o600
+                assert 'fixture-entry-8642' not in audit_text
+                assert 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ' not in audit_text
                 assert len(main.app.state.site_accounts._data['users'])==2
                 page=client.get('/test-features')
                 if enabled:

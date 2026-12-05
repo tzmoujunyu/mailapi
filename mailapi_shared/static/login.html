@@ -19,6 +19,8 @@
     button:disabled { opacity: .7; cursor: wait; }
     .mode-link { display: block; margin-top: 12px; padding: 9px; text-align: center; color: var(--theme-link, #1d4ed8); border: 1px solid var(--theme-border-strong, #c7ced6); border-radius: 6px; text-decoration: none; }
     .error { min-height: 20px; color: var(--theme-danger-text, #b91c1c); }
+    .login-reference { font-size: 11px; overflow-wrap: anywhere; }
+    .login-reference:empty { display: none; }
   </style>
   <link rel="stylesheet" href="/static/theme.css">
   <script src="/static/theme.js" defer></script>
@@ -30,10 +32,11 @@
     <span class="badge">账户中心</span>
     <h1 id="login-title">用户登录</h1>
     <p id="login-description">使用管理员创建的网站账户登录，查看分配给你的资源。</p>
-    <label>用户名<input name="username" autocomplete="username" maxlength="64" required autofocus></label>
+    <label>用户名<input name="username" autocomplete="username" maxlength="64" value="<!-- LOGIN_USERNAME -->" required autofocus></label>
     <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
     <label id="totp-field" hidden>动态验证码<input name="totp_code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" disabled></label>
-    <p class="error" role="alert"><!-- LOGIN_ERROR --></p>
+    <p class="error" role="alert" data-requires-totp="<!-- LOGIN_MFA -->"><!-- LOGIN_ERROR --></p>
+    <p class="login-reference"><!-- LOGIN_REFERENCE --></p>
     <button type="submit">登录</button>
     <a class="mode-link" id="login-mode" href="/login?mode=admin">管理员登录</a>
   </form>
@@ -58,7 +61,8 @@
       loginButton.disabled = false;
       loginButton.textContent = '登录';
     });
-    if (new URLSearchParams(location.search).get('mode') === 'admin') {
+    const loginError = loginForm.querySelector('.error');
+    if (new URLSearchParams(location.search).get('mode') === 'admin' || loginError.dataset.requiresTotp === 'true') {
       document.title = '管理员登录';
       document.getElementById('login-title').textContent = document.title;
       document.getElementById('login-description').textContent = '登录后可进入账号控制台。';
@@ -67,6 +71,7 @@
       const codeField = document.getElementById('totp-field');
       codeField.hidden = false;
       codeField.querySelector('input').disabled = false;
+      if (loginError.textContent.trim()) codeField.querySelector('input').focus();
 
       const modeLink = document.getElementById('login-mode');
       modeLink.href = '/login';

@@ -15,6 +15,14 @@ from .workspace_config import workspace_enabled
 
 
 SESSION_COOKIE = "mailapi_session"
+LOGIN_FAILURE_MESSAGES = {
+    "totp_missing": "请输入验证器中的 6 位动态验证码。",
+    "totp_bad_format": "动态验证码需为 6 位数字。",
+    "totp_mismatch": "动态验证码无效或已过期，请使用最新验证码，并检查验证器设备的时间。",
+    "totp_replayed": "该动态验证码已使用，请等待验证码更新后再试。若刚才已登录，可直接打开网站首页。",
+    "totp_not_configured": "账户的动态验证尚未配置，请联系管理员。",
+    "credentials_changed": "账户登录信息已变更，请重新登录。",
+}
 
 
 def themed_page(page, request):
@@ -123,19 +131,45 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
         return user["id"]
 
     def login_error(request, browser, message, status, headers=None):
+        reason = getattr(request.state, "login_reason", "credentials_invalid")
+        request_id = getattr(request.state, "login_request_id", "")
         if browser:
             page = (static_dir / "login.html").read_text(encoding="utf-8")
-            return HTMLResponse(themed_page(page.replace("<!-- LOGIN_ERROR -->", message), request), status_code=status, headers=headers)
-        return JSONResponse({"detail": message}, status_code=status, headers=headers)
+            page = page.replace("<!-- LOGIN_ERROR -->", escape(message))
+            page = page.replace("<!-- LOGIN_REFERENCE -->", "排查编号：" + request_id if request_id else "")
+            page = page.replace("<!-- LOGIN_USERNAME -->", escape(getattr(request.state, "login_username", ""), quote=True))
+            page = page.replace("<!-- LOGIN_MFA -->", "true" if reason.startswith("totp_") else "false")
+            return HTMLResponse(themed_page(page, request), status_code=status, headers=headers)
+        code = "credentials_invalid" if reason == "password_mismatch" else reason
+        return JSONResponse({"detail": message, "code": code, "request_id": request_id}, status_code=status, headers=headers)
+
+    def login_username(request, username):
+        name = username.strip().lower()[:64] if isinstance(username, str) else ""
+        request.state.login_username = "".join(character for character in name if character.isprintable())
 
     def login_response(request, username, password, totp_code, *, browser=False):
-        retry_after = throttle.check(request.client.host if request.client else "", username)
+        login_username(request, username)
+        reservation, retry_after = throttle.begin(request.client.host if request.client else "", username)
         if retry_after:
-            return login_error(request, browser, "登录尝试过多，请稍后再试", 429, {"Retry-After": str(retry_after)})
-        result = store(request).login(username, password, totp_code, on_admin_failure=on_admin_failure)
+            request.state.login_reason = "rate_limited"
+            return login_error(request, browser, f"登录请求暂时受限，请在 {retry_after} 秒后重试。", 429, {"Retry-After": str(retry_after)})
+
+        def failure(reason):
+            request.state.login_reason = reason
+
+        failed = False
+        try:
+            result = store(request).login(username, password, totp_code, on_admin_failure=on_admin_failure, on_failure=failure)
+            failed = result is None
+        finally:
+            throttle.finish(reservation, failed=failed)
         if result is None:
-            return login_error(request, browser, "用户名、密码或动态验证码错误", 401)
+            reason = getattr(request.state, "login_reason", "credentials_invalid")
+            request.state.login_reason = reason
+            return login_error(request, browser, LOGIN_FAILURE_MESSAGES.get(reason, "用户名或密码错误，请核对后重试。"), 401)
         token, user = result
+        request.state.login_reason = "authenticated"
+        request.state.login_user_id = user["id"]
         landing = "/test-features#view-overview" if workspace_enabled() else "/"
         response = RedirectResponse(landing, status_code=303) if browser else JSONResponse({"user": user})
         response.set_cookie(SESSION_COOKIE, token, httponly=True, max_age=SESSION_SECONDS,
@@ -147,7 +181,9 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
         if request.state.site_user:
             return RedirectResponse("/", status_code=303)
         page = (static_dir / "login.html").read_text(encoding="utf-8")
-        return HTMLResponse(themed_page(page.replace("<!-- LOGIN_ERROR -->", ""), request))
+        for marker in ("LOGIN_ERROR", "LOGIN_REFERENCE", "LOGIN_USERNAME", "LOGIN_MFA"):
+            page = page.replace("<!-- " + marker + " -->", "")
+        return HTMLResponse(themed_page(page, request))
 
     @router.post("/login")
     def login_form(
@@ -158,6 +194,9 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
     ):
         current_user = getattr(request.state, "site_user", None)
         if current_user and isinstance(username, str) and username.strip().lower() == current_user["username"]:
+            login_username(request, username)
+            request.state.login_reason = "session_reused"
+            request.state.login_user_id = current_user["id"]
             landing = "/test-features#view-overview" if workspace_enabled() else "/"
             return RedirectResponse(landing, status_code=303)
         return login_response(request, username, password, totp_code, browser=True)
