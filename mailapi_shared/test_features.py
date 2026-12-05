@@ -1196,7 +1196,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         user = current_user(request)
         if name not in {*PAGES, "editor"}:
             raise HTTPException(404, "页面不存在")
-        if (name in {"admin", "editor"} and user["role"] != "admin") or (
+        if (name == "editor" and user["role"] != "admin") or (
             name == "access" and user["role"] not in ADMIN_ROLES
         ):
             raise HTTPException(403, "需要管理员权限")

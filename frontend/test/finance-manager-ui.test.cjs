@@ -141,7 +141,7 @@ test('finance managers retain the ordinary permission-filtered resource workspac
   const w = page(t, read('test-features.html'));
   const calls = [], fixtures = {
     '/api/auth/me': {user:{role:'finance_manager'}},
-    '/api/accounts': {items:[]},
+    '/api/accounts?include_groups=1': {items:[]},
     '/api/coding-plans': {items:[{id:'allowed', name:'Assigned plan', provider:'coding'}]},
     '/api/relay-accounts': {items:[]},
   };

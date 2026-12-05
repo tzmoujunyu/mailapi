@@ -1,6 +1,6 @@
 (() => {
   document.querySelectorAll('.management-tabs[data-viewport]').forEach(tablist => {
-    const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+    const tabs = [...tablist.querySelectorAll('[role="tab"]')].filter(tab => !tab.hidden);
     const panels = tabs.map(tab => document.getElementById(tab.getAttribute('aria-controls')));
     const viewport = document.getElementById(tablist.dataset.viewport);
     const track = viewport.querySelector('.management-panels');

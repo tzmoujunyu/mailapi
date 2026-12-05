@@ -93,6 +93,56 @@ class GroupGPTPoolsTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["item"]
 
+    def test_shared_console_limits_scope_options_and_keeps_private_data(self):
+        item = self.create(password="fixture-private-password")
+        before = self.pools.get(self.a["id"]).require_account(item["key"])
+        response = self.client.get('/admin')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('<h1>控制台</h1>', response.text)
+        self.assertIn('data-mode="private"', response.text)
+        self.assertIn('data-group-id="' + self.a['id'] + '"', response.text)
+        self.assertNotIn('<option value="">全站公共资源</option>', response.text)
+        self.assertNotIn('>' + self.b['name'] + '</option>', response.text)
+        self.assertNotIn('href="/group-console"', response.text)
+        self.assertNotIn('fixture-private-password', response.text)
+        self.assertEqual(self.client.get('/admin?group_id=' + self.b['id']).status_code, 404)
+        old = self.client.get('/group-console', follow_redirects=False)
+        self.assertEqual((old.status_code, old.headers['location']), (303, '/admin'))
+        self.assertEqual(self.pools.get(self.a['id']).require_account(item['key']), before)
+        self.login(self.manager_token)
+        empty = self.client.get('/admin')
+        self.assertEqual(empty.status_code, 200)
+        self.assertIn('暂未加入小组', empty.text)
+        self.assertNotIn('<option value="">全站公共资源</option>', empty.text)
+        self.login(self.admin_token)
+        public = self.client.get('/admin')
+        self.assertIn('data-mode="public"', public.text)
+        self.assertIn('>' + self.a['name'] + '</option>', public.text)
+        self.assertIn('>' + self.b['name'] + '</option>', public.text)
+        self.assertEqual(self.client.get('/admin?group_id=' + self.b['id']).status_code, 200)
+
+    def test_resource_view_combines_only_permitted_pools_without_secret_values(self):
+        first = self.create(password="fixture-group-password", secret=TOTP)
+        self.login(self.other_token)
+        second = self.create(self.b, login="other-private@example.com", password="fixture-other-password")
+        self.login(self.reader_token)
+        self.assertEqual(self.client.get('/api/accounts').json()['items'], [])
+        response = self.client.get('/api/accounts?include_groups=1')
+        items = response.json()['items']
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['private_group_id'], self.a['id'])
+        self.assertEqual(items[0]['private_account_key'], first['key'])
+        self.assertNotIn('fixture-group-password', response.text)
+        self.assertNotIn(TOTP, response.text)
+        self.assertNotIn(second['key'], response.text)
+        self.login(self.admin_token)
+        self.assertEqual(len(self.client.get('/api/accounts?include_groups=1').json()['items']), 2)
+        preview = self.client.get('/api/accounts?include_groups=1&preview=1&user_id=' + self.other['id']).json()['items']
+        self.assertEqual([item['private_group_id'] for item in preview], [self.b['id']])
+        self.site.save_group(self.admin['id'], self.a['id'], {'name':self.a['name'], 'member_ids':[]}, set())
+        self.login(self.reader_token)
+        self.assertEqual(self.client.get('/api/accounts?include_groups=1').json()['items'], [])
+
     def auth(self, *, workspace="workspace-a", access_workspace=None, expired=False):
         module = self.module
         base = {"sub": "fixture-subject", "iss": module.CODEX_ISSUER,

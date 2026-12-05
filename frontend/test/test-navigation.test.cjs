@@ -333,7 +333,7 @@ test('actual resources, accounts, console, API and finance controllers work toge
   }
   assert.equal(mounts.size, 4);
   assert.ok(calls.includes('/api/admin/users'));
-  assert.ok(calls.includes('/api/accounts'));
+  assert.ok(calls.includes('/api/accounts?include_groups=1'));
   assert.ok(calls.includes('/api/finance/applications'));
   assert.ok(calls.includes('/api/api2api/costs'));
   assert.ok(!calls.some(url => url.includes('gpt-password') || url.includes('totp-code')));
@@ -422,7 +422,7 @@ test('the account preview link uses the new shell and isolates each selected use
   assert.equal(alice.querySelectorAll('.home-directory .resource-count').length, 5);
   assert.ok(alice.querySelector('.resource-search-tools'));
   assert.equal(contexts.get('home').window.__USER_PREVIEW__, true);
-  assert.ok(calls.includes('/api/accounts?preview=1&user_id=alice'));
+  assert.ok(calls.includes('/api/accounts?include_groups=1&preview=1&user_id=alice'));
   assert.ok(calls.includes('/api/mailboxes?preview=1&user_id=alice'));
   assert.ok(calls.includes('/api/coding-plans?preview=1&user_id=alice'));
   assert.ok(calls.includes('/api/relay-accounts?preview=1&user_id=alice'));
@@ -430,7 +430,7 @@ test('the account preview link uses the new shell and isolates each selected use
   await settle();
   assert.notEqual(w.document.querySelector('[data-test-view]'), alice);
   assert.equal(contexts.get('home').window.__PREVIEW_USER_ID__, 'bob');
-  assert.ok(calls.includes('/api/accounts?preview=1&user_id=bob'));
+  assert.ok(calls.includes('/api/accounts?include_groups=1&preview=1&user_id=bob'));
   // A legacy global must never leak a preview scope into the ordinary page.
   w.__USER_PREVIEW__ = true;
   w.__PREVIEW_USER_ID__ = 'bob';
@@ -438,11 +438,29 @@ test('the account preview link uses the new shell and isolates each selected use
   await settle();
   assert.equal(contexts.get('home').window.__USER_PREVIEW__, false);
   assert.equal(contexts.get('home').window.__PREVIEW_USER_ID__, '');
-  assert.ok(calls.includes('/api/accounts'));
+  assert.ok(calls.includes('/api/accounts?include_groups=1'));
   await router.navigate('/preview?user_id=alice');
   await settle();
   assert.equal(w.document.querySelector('[data-test-view]'), alice);
   assert.equal(w.document.querySelector('.test-ui-header'), header);
+});
+
+test('console group scopes mount separate views and returning never reuses another group DOM', async t => {
+  const {w,router,mounts} = fixture(t);
+  await router.ready;
+  await router.navigate('/admin?group_id=a');
+  const a = w.document.querySelector('[data-test-view]');
+  a.querySelector('#draft').value = 'scope-a';
+  await router.navigate('/admin?group_id=b');
+  const b = w.document.querySelector('[data-test-view]');
+  assert.notEqual(a,b);
+  assert.notEqual(b.querySelector('#draft').value,'scope-a');
+  await router.navigate('/admin?group_id=a');
+  assert.equal(w.document.querySelector('[data-test-view]'),a);
+  assert.equal(a.querySelector('#draft').value,'scope-a');
+  await router.navigate('/admin');
+  assert.notEqual(w.document.querySelector('[data-test-view]'),a);
+  assert.equal(mounts.get('admin'),3);
 });
 
 test('direct preview entry mounts the new resource controller with the selected user scope', async t => {
@@ -450,7 +468,7 @@ test('direct preview entry mounts the new resource controller with the selected 
   await router.ready;
   await settle();
   assert.equal(contexts.get('home').window.__PREVIEW_USER_ID__, 'alice');
-  assert.ok(calls.includes('/api/accounts?preview=1&user_id=alice'));
+  assert.ok(calls.includes('/api/accounts?include_groups=1&preview=1&user_id=alice'));
   assert.ok(!calls.includes('/api/accounts'));
   const preview = w.document.querySelector('[data-test-view]');
   await router.navigate('/');

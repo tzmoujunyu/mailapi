@@ -85,6 +85,7 @@ from .oauth_clients import gmail_token_info, load_clients
 from .mail_retention import retain_mail_records
 from .log_privacy import error_diagnostic, redact_log_text, safe_traceback
 from .login_audit import LoginAuditMiddleware, configure_login_audit
+from .console_page import prepare_console
 from .configuration import dotenv_entries
 from .workspace_config import workspace_enabled
 from .auth_artifact_versions import AuthArtifactVersionStore
@@ -103,7 +104,7 @@ from .site_accounts import ADMIN_ROLES, SiteAccountError
 from .site_database import DATABASE_NAME, LEGACY_NAME, open_site_accounts
 from .accounts import SESSION_COOKIE, create_account_router, read_payload, themed_page
 from .group_gpt_pools import GroupGPTPools, copy_group_pools
-from .group_gpt_routes import create_group_gpt_router
+from .group_gpt_routes import create_group_gpt_router, visible_groups
 from .group_mail_pools import GroupMailService, group_member_allowed
 from .codex_tip_content import MAX_IMAGE_BYTES, image_directory, image_file, legacy_blocks, validate_blocks
 from .content_uploads import save_content_upload
@@ -2403,7 +2404,7 @@ def find_mail_account(name: str) -> Optional[AccountConfig]:
 def require_public_mailbox_management(name: str) -> None:
     cfg = find_mail_account(name)
     if cfg and cfg.get("owner_group_id"):
-        raise SiteAccountError("请通过小组控制台管理该邮箱", 403)
+        raise SiteAccountError("请在控制台选择所属小组后管理该邮箱", 403)
 
 
 def find_gmail_account(name: str) -> Optional[AccountConfig]:
@@ -2730,8 +2731,7 @@ def is_user_preview(request: FastAPIRequest) -> bool:
 def requires_admin_access(request: FastAPIRequest) -> bool:
     path = request.url.path
     return (
-        path == "/admin"
-        or path.startswith("/admin/")
+        path.startswith("/admin/")
         or path == "/preview"
         or path in {"/static/admin.html", "/static/access.html"}
         or path == "/api/admin"
@@ -2861,10 +2861,11 @@ def complete_oauth_callback(request: FastAPIRequest) -> HTMLResponse:
     try:
         cfg = finish_google_auth_session(session, callback)
         if cfg:
+            destination = "/admin" + ("?" + urllib.parse.urlencode({"group_id": cfg["owner_group_id"]}) if cfg.get("owner_group_id") else "")
             return HTMLResponse(
                 "Google 授权完成，账号已开始监听。"
-                f'<script>setTimeout(() => window.location.href = "/admin", 800);</script>'
-                f'<p><a href="/admin">返回账号控制台：{html.escape(cfg["email"])}</a></p>'
+                f'<script>setTimeout(() => window.location.href = {json.dumps(destination)}, 800);</script>'
+                f'<p><a href="{html.escape(destination, quote=True)}">返回控制台：{html.escape(cfg["email"])}</a></p>'
             )
         return HTMLResponse("Google 授权完成，token 已返回服务器。可以关闭此页面并回到终端。")
     except Exception as e:  # noqa: BLE001
@@ -3678,7 +3679,7 @@ def render_index_page(request: FastAPIRequest, preview: bool = False):
 
 @app.get("/admin")
 def admin_page(request: FastAPIRequest):
-    page = (STATIC_DIR / "admin.html").read_text(encoding="utf-8")
+    page = prepare_console((STATIC_DIR / "admin.html").read_text(encoding="utf-8"), request)
     performance_mode = "test" if IS_TEST else "disabled"
     performance_script = '<script src="/static/performance-monitor.js"></script>' if IS_TEST else ""
     test_features_link = ""
@@ -3691,6 +3692,11 @@ def admin_page(request: FastAPIRequest):
         .replace("<!-- RETURN_RESOURCE_LINK -->", return_resource_link, 1),
         headers={"Cache-Control": "no-store, private", "Pragma": "no-cache"},
     )
+
+
+@app.get("/group-console")
+def old_group_console():
+    return RedirectResponse("/admin", status_code=303)
 
 
 @app.get("/api/codes")
@@ -3721,8 +3727,19 @@ def get_codes(request: FastAPIRequest):
 def get_mailbox_resources(request: FastAPIRequest):
     with MAIL_ACCOUNTS_LOCK:
         accounts = list(ACCOUNTS)
+    groups = visible_groups(request, is_user_preview) if not (
+        is_user_preview(request) and request.state.site_user["role"] != "admin"
+    ) else []
+    names = {group["id"]: group["name"] for group in groups}
+    items = []
+    for cfg in accounts:
+        if can_access_mailbox_resource(request, cfg):
+            item = public_mailbox(cfg)
+            if cfg.get("owner_group_id"):
+                item.update(private_group_id=cfg["owner_group_id"], private_group_name=names.get(cfg["owner_group_id"], "小组私有"))
+            items.append(item)
     return JSONResponse(
-        content={"items": [public_mailbox(cfg) for cfg in accounts if can_access_mailbox_resource(request, cfg)],
+        content={"items": items,
                  "updated_at": now_iso()},
         headers={"Cache-Control": "no-store, private"},
     )
@@ -3942,7 +3959,7 @@ def start_gmail_admin_auth(account_name: Optional[str] = None):
             return JSONResponse(content={"detail": f"未找到 Gmail 账号：{account_name}"}, status_code=404)
         cfg = dict(existing)
         if cfg.get("owner_group_id"):
-            raise SiteAccountError("请通过小组控制台管理该邮箱", 403)
+            raise SiteAccountError("请在控制台选择所属小组后管理该邮箱", 403)
     else:
         cfg = next_gmail_account_config()
 
@@ -4017,7 +4034,7 @@ def start_outlook_admin_auth(account_name: Optional[str] = None):
             )
         cfg = dict(existing)
         if cfg.get("owner_group_id"):
-            raise SiteAccountError("请通过小组控制台管理该邮箱", 403)
+            raise SiteAccountError("请在控制台选择所属小组后管理该邮箱", 403)
         action = "reauth"
     else:
         cfg = next_outlook_account_config()
@@ -4055,6 +4072,7 @@ def start_outlook_admin_auth(account_name: Optional[str] = None):
 
 def outlook_callback_page(
     ok: bool, message: str, status_code: int, setup_required: bool = False,
+    redirect_url: str = "/admin",
 ) -> HTMLResponse:
     title = "Outlook 配置未完成" if setup_required else ("Outlook 授权完成" if ok else "Outlook 授权失败")
     setup_help = ""
@@ -4078,7 +4096,7 @@ OUTLOOK_OAUTH_REDIRECT_URI=https://你的公网域名/api/admin/outlook/auth/cal
         """
     color = "#15803d" if ok else "#b91c1c"
     redirect_script = (
-        '<script>setTimeout(() => { window.location.href = "/admin"; }, 1200);</script>'
+        f'<script>setTimeout(() => {{ window.location.href = {json.dumps(redirect_url)}; }}, 1200);</script>'
         if ok
         else ""
     )
@@ -4106,7 +4124,7 @@ OUTLOOK_OAUTH_REDIRECT_URI=https://你的公网域名/api/admin/outlook/auth/cal
             <h1>{title}</h1>
             <p>{html.escape(message)}</p>
             {setup_help}
-            <p><a href="/admin">返回账号控制台</a></p>
+            <p><a href="{html.escape(redirect_url, quote=True)}">返回控制台</a></p>
           </main>
           {redirect_script}
         </body>
@@ -4169,6 +4187,7 @@ async def complete_outlook_admin_auth(request: FastAPIRequest):
         True,
         f"{cfg['email']} 已授权并开始监听验证码。",
         200,
+        redirect_url="/admin" + ("?" + urllib.parse.urlencode({"group_id": cfg["owner_group_id"]}) if cfg.get("owner_group_id") else ""),
     )
 
 
@@ -4489,6 +4508,23 @@ def account_groups() -> List[Dict[str, Any]]:
 def get_accounts(request: FastAPIRequest):
     items = account_groups()
     items = [item for item in items if can_access_account(request, item["email"])]
+    if request.query_params.get("include_groups") == "1" and not (
+        is_user_preview(request) and request.state.site_user["role"] != "admin"
+    ):
+        with MAIL_ACCOUNTS_LOCK:
+            mailboxes = [dict(cfg) for cfg in ACCOUNTS if cfg.get("owner_group_id")]
+        for group in visible_groups(request, is_user_preview):
+            pool = request.app.state.group_gpt_pools.get(group["id"])
+            with pool.edit_lock():
+                for account in pool.list_accounts():
+                    key = f'group:{group["id"]}:{account["key"]}'
+                    items.append({**account, "key": key, "email": account["login"],
+                                  "private_group_id": group["id"], "private_group_name": group["name"],
+                                  "private_account_key": account["key"],
+                                  "gpt_password_account": key, "totp_secret_account": key,
+                                  "codex": [sanitize_codex_account(record, include_login=False) for record in pool.codex_records(account["key"]).values()],
+                                  "mail": [public_mailbox(cfg, gpt_only=True) for cfg in mailboxes
+                                           if cfg["owner_group_id"] == group["id"] and cfg["name"] in account["mailbox_ids"]]})
     return JSONResponse(content={"items": items, "server_time": time.time()}, headers={"Cache-Control": "no-store, private"})
 
 
@@ -5228,7 +5264,7 @@ def stop_group_mailboxes(group_id):
 app.include_router(create_account_router(STATIC_DIR, resource_catalog, on_admin_failure=log_admin_login_failure,
                                         on_group_deleted=stop_group_mailboxes))
 app.include_router(create_group_gpt_router(
-    STATIC_DIR, verify_auth=verify_scoped_codex_auth, build_codex=build_codex_account_record,
+    verify_auth=verify_scoped_codex_auth, build_codex=build_codex_account_record,
     public_codex=lambda record: sanitize_codex_account(record, include_login=False),
     refresh_codex=lambda record: refresh_codex_account_record(record, record_security_events=False),
     external_watchers=lambda: EXTERNAL_WATCHERS, is_preview=is_user_preview,

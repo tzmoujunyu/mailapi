@@ -310,7 +310,7 @@
         if (row.codex && row.codex.reauth_required) detail = 'Codex 需重新授权';
         else if (row.codex && (plan === 'free' || plan === '-')) detail = '无订阅';
         else if (row.codex) detail = 'Codex 已关联';
-        const reset = item.reset_credits; const resetText = reset && Number.isFinite(reset.available) ? `${reset.available}张重置卡${reset.earliest_expires_at ? `（最早${formatTsSeconds(reset.earliest_expires_at)}到期）` : ''}` : ''; return `<div class="account-main"><span class="account-email">${escapeHtml(email)}</span>${planBadge(item, !row.codex)}</div><div class="muted">${escapeHtml(detail)}</div>${renderAccountSubscription(row.credentials, escapeHtml)}${resetText ? `<div class="muted">${escapeHtml(resetText)}</div>` : ''}`;
+        const reset = item.reset_credits; const resetText = reset && Number.isFinite(reset.available) ? `${reset.available}张重置卡${reset.earliest_expires_at ? `（最早${formatTsSeconds(reset.earliest_expires_at)}到期）` : ''}` : ''; return `<div class="account-main"><span class="account-email">${escapeHtml(email)}</span>${planBadge(item, !row.codex)}</div><div class="muted">${escapeHtml(detail)} · ${escapeHtml(row.credentials.private_group_name || '网站分配')}</div>${renderAccountSubscription(row.credentials, escapeHtml)}${resetText ? `<div class="muted">${escapeHtml(resetText)}</div>` : ''}`;
       }
       function quotaCell(usage) {
         if (usage?.used_percent == null) return '<span class="muted">未提供</span>';
@@ -399,14 +399,16 @@
         const automatic = row.codexItems.map(item => item.subscription).find(item => item?.source === 'id_token' && item.available === true && Number.isFinite(item.expires_at));
         const expiry = subscriptionExpiry(automatic?.expires_at, row.credentials.subscription_expires_on || row.credentials.subscription_ends_on);
         const flags = [usable.length ? 'available' : '', row.codexItems.some(item => item.reauth_required) ? 'reauth' : '', row.codexItems.some(item => item.status_reason === 'usage_limit_exhausted') ? 'exhausted' : ''].filter(Boolean).join(' ');
-        const search = [row.credentials.login, row.credentials.email, ...row.mails.flatMap(item => [item.email, item.name, item.provider]), ...row.codexItems.flatMap(item => [item.email, item.label, item.workspace_id])].filter(Boolean).join(' ');
+        const search = [row.credentials.private_group_name, row.credentials.login, row.credentials.email, ...row.mails.flatMap(item => [item.email, item.name, item.provider]), ...row.codexItems.flatMap(item => [item.email, item.label, item.workspace_id])].filter(Boolean).join(' ');
         return `data-resource-order="${index}" data-resource-remaining="${remaining.length ? Math.min(...remaining) : ''}" data-resource-expiry="${expiry ? expiry.end.getTime() : ''}" data-resource-flags="${flags}" data-resource-search="${escapeAttr(search)}"`;
       }
       function rowHtml(row, index) {
         const emailStatuses = row.mails.map(mail => ({ text: mail.enabled === false ? '已停用' : (mail.status || '未知'), cls: mail.enabled === false ? 'status-warn' : (/失败|异常|错误|重新授权/.test(mail.status || '') ? 'status-bad' : (/监测中|监听中/.test(mail.status || '') ? 'status-good' : 'status-warn')), detail: row.mails.length > 1 ? mail.email : '' }));
         const expanded = expandedKey === row.key;
         const hasDetails = row.credentials.has_gpt_password || row.credentials.has_totp_secret || row.mails.length;
-        const edit = previewMode ? '' : `<button class="small-btn" type="button" data-edit-gpt-key="${escapeAttr(row.key)}" aria-haspopup="dialog">编辑账号</button>`;
+        const edit = previewMode ? '' : row.credentials.private_group_id
+          ? `<a class="small-btn" href="/admin?group_id=${encodeURIComponent(row.credentials.private_group_id)}">配置本组账号</a>`
+          : `<button class="small-btn" type="button" data-edit-gpt-key="${escapeAttr(row.key)}" aria-haspopup="dialog">编辑账号</button>`;
         const details = hasDetails ? `<button class="small-btn" aria-expanded="${expanded}" data-expand-key="${escapeAttr(row.key)}">${expanded ? '收起' : '登陆'}</button>` : '<span class="muted" data-ui-text>仅账号名</span>';
         const loginActions = `<div class="resource-secret">${details}${edit}</div>`;
         const statuses = row.codexItems.map(item => statusLine(codexStatus(item), 'Codex')).join('') + emailStatuses.map(status => statusLine(status, '邮箱')).join('');
@@ -506,7 +508,21 @@
       }
       async function copySecret(button) {
         button.disabled = true; const original = button.textContent; const startedAt = performance.now();
-        try { if (button.dataset.copyType === 'mail') { await writeClipboard(button.dataset.value); button.textContent = '已复制'; return; } const path = button.dataset.copyType === 'totp' ? 'totp-code' : 'gpt-password'; const field = button.dataset.copyType === 'totp' ? 'code' : 'password'; const response = await fetch(previewUrl(`/api/accounts/${encodeURIComponent(button.dataset.name)}/${path}`), { method: 'POST', cache: 'no-store' }); const data = await response.json(); if (!response.ok || !data[field]) throw new Error(data.detail || '读取失败'); syncServerClock(data, startedAt); await writeClipboard(data[field]); if (button.dataset.copyType === 'totp' && Number.isFinite(data.expires_at)) { copiedTotpExpiry.set(button.dataset.name, data.expires_at); updateTotpCountdown(); } button.textContent = button.dataset.copyType === 'totp' ? '验证码已复制' : '已复制'; } catch (error) { button.textContent = '复制失败'; button.title = error.message; }
+        try {
+          if (button.dataset.copyType === 'mail') { await writeClipboard(button.dataset.value); button.textContent = '已复制'; return; }
+          const credential = accountRows.find(row => row.key === button.dataset.name)?.credentials;
+          const totp = button.dataset.copyType === 'totp';
+          const url = credential?.private_group_id
+            ? `/api/group-gpt/${encodeURIComponent(credential.private_group_id)}/accounts/${encodeURIComponent(credential.private_account_key)}/credentials/${totp ? 'totp-code' : 'password'}`
+            : `/api/accounts/${encodeURIComponent(button.dataset.name)}/${totp ? 'totp-code' : 'gpt-password'}`;
+          const response = await fetch(previewUrl(url), {method:credential?.private_group_id ? 'GET' : 'POST', cache:'no-store'});
+          const data = await response.json();
+          const value = credential?.private_group_id ? data.value : data[totp ? 'code' : 'password'];
+          if (!response.ok || !value) throw new Error(data.detail || '读取失败');
+          syncServerClock(data, startedAt); await writeClipboard(value);
+          if (totp && Number.isFinite(data.expires_at)) { copiedTotpExpiry.set(button.dataset.name, data.expires_at); updateTotpCountdown(); }
+          button.textContent = totp ? '验证码已复制' : '已复制';
+        } catch (error) { button.textContent = '复制失败'; button.title = error.message; }
         finally { setTimeout(() => { button.textContent = original; button.disabled = false; }, 1500); }
       }
       function render() {
@@ -521,7 +537,7 @@
         refreshing = true;
         try {
           const startedAt = performance.now();
-          const response = await fetch(previewUrl('/api/accounts'), { cache: 'no-store' });
+          const response = await fetch(previewUrl('/api/accounts?include_groups=1'), { cache: 'no-store' });
           if (!response.ok) throw new Error('加载失败');
           const data = await response.json();
           syncServerClock(data, startedAt);
@@ -550,7 +566,10 @@
         button.textContent = '刷新中…';
         button.setAttribute('aria-busy', 'true');
         try {
-          const path = `/api/accounts/gpt/${encodeURIComponent(button.dataset.gptKey)}/codex/${encodeURIComponent(id)}/quota`;
+          const credential = accountRows.find(row => row.key === button.dataset.gptKey)?.credentials;
+          const path = credential?.private_group_id
+            ? `/api/group-gpt/${encodeURIComponent(credential.private_group_id)}/accounts/${encodeURIComponent(credential.private_account_key)}/codex/${encodeURIComponent(id)}/quota`
+            : `/api/accounts/gpt/${encodeURIComponent(button.dataset.gptKey)}/codex/${encodeURIComponent(id)}/quota`;
           const response = await fetch(previewUrl(path), { method: 'POST', cache: 'no-store' });
           const data = await response.json();
           if (!response.ok) throw new Error(data.detail || '额度刷新失败，请稍后重试');

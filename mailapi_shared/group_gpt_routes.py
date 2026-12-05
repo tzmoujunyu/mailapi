@@ -1,16 +1,16 @@
-"""Member console and APIs for group-private GPT pools."""
+"""Permission-checked APIs for group-private GPT pools."""
 import json
 import time
 
 import jwt
 import pyotp
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from .account_credentials import ACCOUNT_FIELDS
 from .account_passwords import AccountPasswordError
-from .accounts import read_payload, themed_page
+from .accounts import read_payload
 from .site_accounts import SiteAccountError
 from .group_mail_pools import install_group_mail_routes
 
@@ -18,22 +18,26 @@ from .group_mail_pools import install_group_mail_routes
 PRIVATE_HEADERS = {"Cache-Control": "no-store, private", "Pragma": "no-cache"}
 
 
-def create_group_gpt_router(static_dir, *, verify_auth, build_codex, public_codex,
+def visible_groups(request, is_preview):
+    site = request.app.state.site_accounts
+    user = site.get_user(request.state.site_user["id"], include_status=True)
+    if not user or user.get("status", "active") != "active":
+        raise SiteAccountError("账户权限已变化，请重新登录", 401)
+    request.state.site_user = user
+    if is_preview(request) and user["role"] != "admin":
+        raise SiteAccountError("只有 admin 可以预览小组私有资源", 403)
+    if user["role"] == "admin" and not is_preview(request):
+        return [{"id": item["id"], "name": item["name"]} for item in site.list_groups(user["id"])]
+    subject = request.query_params.get("user_id", user["id"]) if is_preview(request) else user["id"]
+    return site.user_groups(subject)
+
+
+def create_group_gpt_router(*, verify_auth, build_codex, public_codex,
                             refresh_codex, external_watchers, is_preview, mail_service):
     router = APIRouter()
 
     def groups(request):
-        user = request.app.state.site_accounts.get_user(request.state.site_user["id"], include_status=True)
-        if not user or user.get("status", "active") != "active":
-            raise SiteAccountError("账户权限已变化，请重新登录", 401)
-        request.state.site_user = user
-        if is_preview(request) and user["role"] != "admin":
-            raise SiteAccountError("只有 admin 可以预览小组私有资源", 403)
-        if user["role"] == "admin" and not is_preview(request):
-            return [{"id": item["id"], "name": item["name"]}
-                    for item in request.app.state.site_accounts.list_groups(user["id"])]
-        subject = request.query_params.get("user_id", user["id"]) if is_preview(request) else user["id"]
-        return request.app.state.site_accounts.user_groups(subject)
+        return visible_groups(request, is_preview)
 
     def authorize(request, group_id, *, write=False):
         if write and is_preview(request):
@@ -59,13 +63,6 @@ def create_group_gpt_router(static_dir, *, verify_auth, build_codex, public_code
         if not isinstance(value, str):
             raise SiteAccountError("请重新加载账号后再保存", 409)
         return value
-
-    @router.get("/group-console")
-    def console(request: Request):
-        page = (static_dir / "group-console.html").read_text(encoding="utf-8")
-        admin_links = '<a href="/admin">全站控制台</a><a href="/admin/access">账户与分组</a>' if request.state.site_user["role"] == "admin" else ''
-        return HTMLResponse(themed_page(page.replace('<!-- GROUP_ADMIN_LINK -->', admin_links), request),
-                            headers=PRIVATE_HEADERS)
 
     @router.get("/api/group-gpt/groups")
     def list_groups(request: Request):

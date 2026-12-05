@@ -65,7 +65,10 @@ function page(file, preview = false, previewUserId = '') {
   for (const name of ['coding-plan-config.js', 'account-subscription.js']) {
     vm.runInContext(fs.readFileSync(sourceFile.replace(/[^/]+$/, name), 'utf8'), context);
   }
-  vm.runInContext(fs.readFileSync(sourceFile, 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1], context);
+  let script = fs.readFileSync(sourceFile, 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+  // Legacy assertions inspect public functions directly; real DOM tests cover the scope guard.
+  if (file === 'static/admin.html') script = script.slice(script.indexOf('const accountRows')).replace(/\}\)\(\);\s*$/, '');
+  vm.runInContext(script, context);
   if (file === 'static/index.html') vm.runInContext(fs.readFileSync(sourceFile.replace(/[^/]+$/, 'mailbox-resources.js'), 'utf8'), context);
   async function click(id, selector, dataset) {
     const button = { ...element(), dataset, textContent: '复制', disabled: false };
@@ -360,7 +363,7 @@ test('homepage pauses hidden polling and separates live accounts from slower res
   app.calls.length = 0;
   const tick = delay => app.timers.get([...app.delays].find(([, value]) => value === delay)[0])();
   tick(3000); await flush();
-  assert.deepEqual(app.calls.map(([url]) => url), ['/api/accounts']);
+  assert.deepEqual(app.calls.map(([url]) => url), ['/api/accounts?include_groups=1']);
   app.calls.length = 0;
   app.context.document.hidden = true;
   tick(3000); tick(30000); await flush();
@@ -368,7 +371,7 @@ test('homepage pauses hidden polling and separates live accounts from slower res
   app.context.document.hidden = false;
   for (const handler of app.context.document.listeners.visibilitychange) handler();
   await flush();
-  for (const path of ['/api/accounts', '/api/coding-plans', '/api/relay-accounts']) {
+  for (const path of ['/api/accounts?include_groups=1', '/api/coding-plans', '/api/relay-accounts']) {
     assert.ok(app.calls.some(([url]) => url === path));
   }
 });
@@ -564,7 +567,7 @@ test('refresh failure preserves current account rows and displays an error', asy
 
 test('user preview uses the ordinary account API view for all interactions', async () => {
   const app = page('static/index.html', true); await flush();
-  assert.ok(app.calls.some(([url]) => url === '/api/accounts?preview=1'));
+  assert.ok(app.calls.some(([url]) => url === '/api/accounts?include_groups=1&preview=1'));
   await app.click('rows', '[data-expand-key]', { expandKey: 'email:user@example.com' });
   await app.click('rows', '[data-history-name]', { historyName: 'account-1' });
   for (const type of ['password', 'totp']) await app.click('rows', '[data-copy-type]', { copyType: type, name: 'email:user@example.com' });

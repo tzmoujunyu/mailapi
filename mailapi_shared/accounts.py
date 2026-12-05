@@ -65,10 +65,7 @@ def themed_page(page, request):
                 '<a href="/admin/access" aria-label="账户" title="账户"><span aria-hidden="true">▦</span><span class="test-ui-nav-label">账户</span></a>'
                 if user and user.get("role") in {"admin", "manager"} else ""
             )
-            resource_link = (
-                '<a href="/admin" aria-label="控制台" title="控制台"><span aria-hidden="true">⚙</span><span class="test-ui-nav-label">控制台</span></a>'
-                if user and user.get("role") == "admin" else ""
-            )
+            resource_link = '<a href="/admin" aria-label="控制台" title="控制台"><span aria-hidden="true">⚙</span><span class="test-ui-nav-label">控制台</span></a>'
             sidebar = (
                 '<aside class="test-ui-sidebar" aria-label="测试版导航">'
                 '<div class="test-ui-logo" aria-label="MailAPI 测试版">M</div>'
@@ -76,7 +73,6 @@ def themed_page(page, request):
                 '<a href="/test-features#view-overview" aria-label="主页" title="主页"><span aria-hidden="true">▦</span><span class="test-ui-nav-label">主页</span></a>'
                 '<a href="/" aria-label="资源" title="资源"><span aria-hidden="true">◈</span><span class="test-ui-nav-label">资源</span></a>'
                 + management_link + resource_link +
-                '<a href="/group-console" aria-label="小组控制台" title="小组控制台"><span aria-hidden="true">⚙</span><span class="test-ui-nav-label">小组控制台</span></a>'
                 '<a href="/test-features#view-api2api" aria-label="API" title="API"><span aria-hidden="true">⌁</span><span class="test-ui-nav-label">API</span></a>'
                 '<a href="/test-features#view-finance" aria-label="财务" title="财务"><span aria-hidden="true">¥</span><span class="test-ui-nav-label">财务</span></a>'
                 '</nav><div class="test-ui-sidebar-footer"><a href="/login" aria-label="重新登录" title="登录">↻</a></div></aside>'

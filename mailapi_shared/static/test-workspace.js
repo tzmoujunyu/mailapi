@@ -13,8 +13,9 @@
     if (!response.ok) throw new Error(data.detail || '读取失败，请重试');
     return data;
   }
-  function action(kind, key, label) {
-    return `<button type="button" class="btn-mini-action" data-workspace-action="${kind}" data-key="${escape(key)}">${label}</button>`;
+  function action(kind, key, label, account = {}) {
+    const scope = account.private_group_id ? ` data-private-group="${escape(account.private_group_id)}" data-private-account="${escape(account.private_account_key)}"` : '';
+    return `<button type="button" class="btn-mini-action" data-workspace-action="${kind}" data-key="${escape(key)}"${scope}>${label}</button>`;
   }
   function item(name, badges, detail, actions, primary = false) {
     return `<div class="tree-item" ${primary?'data-item-action="a[href]" title="查看资源详情"':''} data-workspace-search><div class="tree-item-info"><div class="tree-item-title"><span class="tree-account-name">${escape(name)}</span>${badges}</div><div class="tree-item-sub">${detail}</div></div><div class="tree-item-action">${actions}</div></div>`;
@@ -23,6 +24,7 @@
     const codex = account.codex || [];
     const plan = codex[0]?.chatgpt_plan_type || codex[0]?.subscription?.account_plan_type || codex[0]?.subscription?.plan_type;
     let badges = plan ? `<span class="workspace-plan">${escape(plan.toUpperCase())}</span>` : '';
+    if (account.private_group_name) badges += `<span class="workspace-plan">${escape(account.private_group_name)}</span>`;
     if (account.listed === false) badges += '<span class="workspace-plan" data-ui-text>已下架</span>';
     const automatic = codex.map(value => value.subscription).find(value => value?.available && Number.isFinite(value.expires_at));
     const expiry = subscriptionExpiry(automatic?.expires_at, account.subscription_expires_on || account.subscription_ends_on);
@@ -30,8 +32,8 @@
       ? `<span class="${expiry.due ? 'workspace-expiry-due' : ''}" title="${escape(expiry.date)}">${expiry.remaining}</span>`
       : '订阅到期待补充';
     let buttons = action('login', account.login || account.email, '账号');
-    if (account.has_gpt_password) buttons += action('password', account.gpt_password_account, '密码');
-    if (account.has_totp_secret) buttons += action('totp', account.totp_secret_account, '2FA');
+    if (account.has_gpt_password) buttons += action('password', account.gpt_password_account, '密码', account);
+    if (account.has_totp_secret) buttons += action('totp', account.totp_secret_account, '2FA', account);
     buttons += '<a class="btn-mini-action" href="/#chatgpt-accounts">详情</a>';
     return item(account.login || account.email, badges, detail, buttons, true);
   }
@@ -85,7 +87,10 @@
     try {
       let value;
       if (kind === 'login') value = key;
-      else {
+      else if (button.dataset.privateGroup) {
+        const url = `/api/group-gpt/${encodeURIComponent(button.dataset.privateGroup)}/accounts/${encodeURIComponent(button.dataset.privateAccount)}/credentials/${kind === 'totp' ? 'totp-code' : 'password'}`;
+        value = (await request(url)).value;
+      } else {
         const endpoints = {
           password: [`/api/accounts/${encodeURIComponent(key)}/gpt-password`, 'password'],
           totp: [`/api/accounts/${encodeURIComponent(key)}/totp-code`, 'code'],
@@ -107,7 +112,7 @@
   });
 
   const groups = [
-    ['gpt', '/api/accounts', gptItem],
+    ['gpt', '/api/accounts?include_groups=1', gptItem],
     ['plans', '/api/coding-plans', planItem],
     ['relays', '/api/relay-accounts', relayItem],
   ];

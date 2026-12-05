@@ -10,6 +10,10 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
       if ([...url.searchParams.keys()].some(key => key !== 'user_id') || url.searchParams.getAll('user_id').length > 1) return null;
       return {page, key: 'preview:' + (url.searchParams.get('user_id') || '')};
     }
+    if (url.pathname === '/admin') {
+      if ([...url.searchParams.keys()].some(key => key !== 'group_id') || url.searchParams.getAll('group_id').length > 1) return null;
+      return {page, key: 'admin' + (url.searchParams.get('group_id') ? ':' + url.searchParams.get('group_id') : '')};
+    }
     return url.search ? null : {page, key: page};
   }
   const shellSearch = document.querySelector('.test-ui-header-search');
@@ -185,7 +189,7 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
 
   async function mayLeave(url, push) {
     const local = current.context.window;
-    if(url.href!==current.url) for (const editor of [window.SiteAnnouncementEditor,local.FinanceAnnouncementEditor,local.FinanceDrafts,local.CodexTipEditor,local.ApiOperationsView]) {
+    if(url.href!==current.url) for (const editor of [window.SiteAnnouncementEditor,local.FinanceAnnouncementEditor,local.FinanceDrafts,local.CodexTipEditor,local.ApiOperationsView,local.ConsolePrivate]) {
       if(editor?.canLeave && !await editor.canLeave()) {
         if(!push)history.replaceState(null,'',current.url);
         return false;
@@ -229,9 +233,13 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
         location.assign(url.href);
         return true;
       }
-      if (((page === 'admin' || url.pathname === '/preview') && identity.user.role !== 'admin') ||
+      if ((url.pathname === '/preview' && identity.user.role !== 'admin') ||
           (page === 'access' && !['admin', 'manager'].includes(identity.user.role))) {
         throw new Error('页面加载失败，请重试');
+      }
+      const group = url.searchParams.get('group_id') || view?.root.querySelector('#console-scope')?.dataset.groupId;
+      if (page === 'admin' && group && identity.user.role !== 'admin' && !identity.groups.some(item => item.id === group)) {
+        throw new Error('未找到可访问的小组');
       }
       window.dispatchEvent(new CustomEvent('test:session', {detail: identity}));
       if (current !== view) {

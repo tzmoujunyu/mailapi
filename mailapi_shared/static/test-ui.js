@@ -3,7 +3,7 @@
   if (sidebar) {
     const icons = {
       '/test-features#view-overview': 'home', '/': 'resources', '/admin/access': 'accounts',
-      '/admin': 'console', '/group-console': 'console', '/test-features#view-api2api': 'api', '/test-features#view-finance': 'finance',
+      '/admin': 'console', '/test-features#view-api2api': 'api', '/test-features#view-finance': 'finance',
     };
     const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><use href="/static/test-navigation.svg#${name}"></use></svg>`;
     const nav = sidebar.querySelector('.test-ui-nav');

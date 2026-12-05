@@ -107,7 +107,7 @@ async function application(t, file) {
   const requests = [], timers = [];
   const accounts = Array.from({ length: 100 }, (_, i) => ({ key: `account:${i}`, login: `preview${i}@example.test`,
     email: `preview${i}@example.test`, codex: [], mail: [], has_gpt_password: true, has_totp_secret: false, listed: true }));
-  w.fetch = async url => { requests.push(url); return { ok: true, json: async () => ({ items: url === '/api/accounts' ? accounts : [] }) }; };
+  w.fetch = async url => { requests.push(url); return { ok: true, json: async () => ({ items: ['/api/accounts','/api/accounts?include_groups=1'].includes(url) ? accounts : [] }) }; };
   w.setInterval = (callback, delay) => { timers.push({ callback, delay }); return timers.length; };
   w.clearInterval = () => {};
   w.scrollTo = () => {};
@@ -128,6 +128,31 @@ async function application(t, file) {
   await settle();
   return { w, accounts, requests, timers, settle };
 }
+
+test('resource page labels private GPT ownership and copies through its group API', async t => {
+  const {w,accounts,timers,settle} = await application(t,'index.html');
+  Object.assign(accounts[0], {key:'group:a:private-one',private_group_id:'a',private_group_name:'Agent A',private_account_key:'private-one',gpt_password_account:'group:a:private-one'});
+  const copied = [], calls = [];
+  Object.defineProperty(w,'isSecureContext',{value:true});
+  w.navigator.clipboard = {async writeText(text) {copied.push(text);}};
+  w.fetch = async (url,options={}) => {
+    calls.push([url,options]);
+    return {ok:true,json:async () => url.includes('/credentials/') ? {value:'fixture-group-password'} : {items:accounts}};
+  };
+  await timers.find(timer => timer.delay===3000).callback();
+  await settle();
+  const row = w.document.querySelector('#rows tr');
+  assert.ok(row.textContent.includes('Agent A'));
+  assert.equal(row.querySelector('a').getAttribute('href'),'/admin?group_id=a');
+  row.querySelector('[data-expand-key]').click();
+  w.document.querySelector('[data-copy-type="password"]').click();
+  await settle();
+  assert.deepEqual(copied,['fixture-group-password']);
+  const call = calls.find(([url]) => url.includes('/credentials/'));
+  assert.equal(call[0],'/api/group-gpt/a/accounts/private-one/credentials/password');
+  assert.equal(call[1].method,'GET');
+  assert.ok(!w.document.getElementById('rows').textContent.includes('fixture-group-password'));
+});
 
 test('real homepage with 100 accounts preserves expanded rows across polls and updates only the changed account', async t => {
   const { w, accounts, timers, settle } = await application(t, 'index.html');

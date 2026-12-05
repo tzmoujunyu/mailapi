@@ -1,4 +1,12 @@
 window.MILVLG_EN = {
+  "管理范围": "Management scope",
+  "全站公共资源": "Site-wide shared resources",
+  "网站公共资源": "Site-wide shared resources",
+  "仅本组成员共享": "Shared within this group",
+  "组内共享": "Shared within group",
+  "仅本组": "This group only",
+  "网站分配": "Assigned by site",
+  "配置本组账号": "Manage group account",
   "提交等待超时，请先刷新邮箱列表确认结果；未完成时请重新发起 Google 授权。": "Submission timed out. Refresh the mailbox list to check the result; restart Google authorization if it did not finish.",
   "连接 Google 授权服务超时，请检查服务器外网或代理后重试；授权已过期时请重新发起授权。": "The connection to Google authorization timed out. Check the server network or proxy, then retry. Restart authorization if it has expired.",
   "无法连接 Google 授权服务，请检查服务器外网或代理后重试。": "Cannot connect to Google authorization. Check the server network or proxy and retry.",

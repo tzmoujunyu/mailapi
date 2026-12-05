@@ -328,9 +328,9 @@ class SiteAccountHTTPTests(unittest.TestCase):
             self.assertEqual(response.headers["cache-control"], "private, no-cache")
             self.assertTrue(response.headers['etag'].startswith('W/'))
         self.assertEqual(self.alice.get("/api/test-ui/views/access.js").status_code, 403)
-        self.assertEqual(self.alice.get("/api/test-ui/views/admin.js").status_code, 403)
+        self.assertEqual(self.alice.get("/api/test-ui/views/admin.js").status_code, 200)
         self.assertEqual(self.manager.get("/api/test-ui/views/access.js").status_code, 200)
-        self.assertEqual(self.manager.get("/api/test-ui/views/admin.js").status_code, 403)
+        self.assertEqual(self.manager.get("/api/test-ui/views/admin.js").status_code, 200)
         self.assertEqual(self.manager.get("/api/test-ui/views/editor.js").status_code, 403)
         self.assertEqual(self.admin.get("/api/test-ui/views/unknown.js").status_code, 404)
         anonymous = TestClient(self.module.app, follow_redirects=False)
@@ -403,7 +403,9 @@ class SiteAccountHTTPTests(unittest.TestCase):
         for path in ("/test-features?tab=finance", "/api/admin/finance/applications", "/api/admin/finance/history", "/api/admin/finance/payers"):
             response = client.get(path)
             self.assertEqual(response.status_code, 200, (path, response.text))
-        for path in ("/api/admin/users", "/api/admin/groups", "/api/admin/resources", "/api/admin/api2api/overview", "/api/test-ui/views/access.js", "/api/test-ui/views/admin.js", "/api/codex/accounts"):
+        self.assertEqual(client.get('/admin').status_code, 200)
+        self.assertEqual(client.get('/api/test-ui/views/admin.js').status_code, 200)
+        for path in ("/api/admin/users", "/api/admin/groups", "/api/admin/resources", "/api/admin/api2api/overview", "/api/test-ui/views/access.js", "/api/codex/accounts"):
             self.assertEqual(client.get(path).status_code, 403, path)
         for method, path in (("post", "/api/admin/users"), ("post", "/api/admin/groups"), ("put", "/api/admin/users/" + user["id"]), ("delete", "/api/history/account-1")):
             self.assertEqual(client.request(method, path, json={}).status_code, 403, path)

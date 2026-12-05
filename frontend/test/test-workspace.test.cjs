@@ -119,18 +119,20 @@ test('workspace resources use permission-filtered endpoints and fetch secrets on
   Object.defineProperty(w.navigator, 'clipboard', {value: {writeText: async value => copied.push(value)}});
   const fixtures = {
     '/api/auth/me': {user: {role: 'admin'}},
-    '/api/accounts': {items: [{login: 'long+<example>@example.com', has_gpt_password: true, gpt_password_account: 'email:test', has_totp_secret: true, totp_secret_account: 'email:test', codex: []}]},
+    '/api/accounts?include_groups=1': {items: [{login: 'long+<example>@example.com', has_gpt_password: true, gpt_password_account: 'email:test', has_totp_secret: true, totp_secret_account: 'email:test', codex: []},
+      {login:'private@example.test',private_group_id:'a',private_group_name:'Agent A',private_account_key:'key',gpt_password_account:'group:a:key',has_gpt_password:true,codex:[]}]},
     '/api/coding-plans': {items: [{id: 'plan', name: 'GLM', provider: 'glm'}]},
     '/api/relay-accounts': {items: [{id: 'relay', name: 'Relay', has_password: true}]},
     '/api/accounts/email%3Atest/gpt-password': {password: 'secret-fixture'},
     '/api/accounts/email%3Atest/totp-code': {code: '123456'},
+    '/api/group-gpt/a/accounts/key/credentials/password': {value:'private-fixture'},
   };
   w.fetch = async (url, options = {}) => { calls.push([url, options]); return {ok: true, json: async () => fixtures[url]}; };
   w.eval(read('account-subscription.js'));
   w.eval(read('test-workspace.js'));
   await new Promise(resolve => setImmediate(resolve));
   const byId = id => w.document.getElementById(id);
-  assert.equal(byId('workspace-asset-count').textContent, '3');
+  assert.equal(byId('workspace-asset-count').textContent, '4');
   assert.equal(byId('workspace-resource-link').getAttribute('href'), '/admin');
   assert.ok(!calls.some(([, options]) => options.method === 'POST'));
   assert.equal(w.document.querySelector('.tree-account-name').textContent, 'long+<example>@example.com');
@@ -139,6 +141,11 @@ test('workspace resources use permission-filtered endpoints and fetch secrets on
   assert.deepEqual(copied, ['secret-fixture']);
   assert.equal(calls.at(-1)[0], '/api/accounts/email%3Atest/gpt-password');
   assert.ok(!w.document.body.textContent.includes('secret-fixture'));
+  w.document.querySelector('[data-key="group:a:key"]').click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(copied,['secret-fixture','private-fixture']);
+  assert.equal(calls.at(-1)[0],'/api/group-gpt/a/accounts/key/credentials/password');
+  assert.notEqual(calls.at(-1)[1].method,'POST');
   byId('overview-search').value = 'GLM';
   byId('overview-search').dispatchEvent(new w.Event('input'));
   assert.equal(byId('workspace-gpt-items').firstElementChild.hidden, true);
