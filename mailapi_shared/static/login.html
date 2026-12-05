@@ -16,6 +16,7 @@
     input { width: 100%; padding: 10px; margin-top: 7px; border: 1px solid var(--theme-border-strong, #c7ced6); border-radius: 6px; font: inherit; }
     input:focus { outline: 2px solid var(--theme-info-border, #bfdbfe); border-color: var(--theme-focus, #2563eb); }
     button { width: 100%; padding: 10px; color: white; background: #2563eb; border: 0; border-radius: 6px; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .7; cursor: wait; }
     .mode-link { display: block; margin-top: 12px; padding: 9px; text-align: center; color: var(--theme-link, #1d4ed8); border: 1px solid var(--theme-border-strong, #c7ced6); border-radius: 6px; text-decoration: none; }
     .error { min-height: 20px; color: var(--theme-danger-text, #b91c1c); }
   </style>
@@ -38,6 +39,25 @@
   </form>
   </main>
   <script>
+    const loginForm = document.getElementById('login-form');
+    const loginButton = loginForm.querySelector('button[type="submit"]');
+    let submitting = false;
+    loginForm.addEventListener('submit', (event) => {
+      if (submitting) {
+        event.preventDefault();
+        return;
+      }
+      submitting = true;
+      loginForm.setAttribute('aria-busy', 'true');
+      loginButton.disabled = true;
+      loginButton.textContent = '正在登录…';
+    });
+    window.addEventListener('pageshow', () => {
+      submitting = false;
+      loginForm.removeAttribute('aria-busy');
+      loginButton.disabled = false;
+      loginButton.textContent = '登录';
+    });
     if (new URLSearchParams(location.search).get('mode') === 'admin') {
       document.title = '管理员登录';
       document.getElementById('login-title').textContent = document.title;

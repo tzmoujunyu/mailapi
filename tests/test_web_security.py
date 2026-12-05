@@ -7,7 +7,7 @@ import pyotp
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from mailapi_shared.accounts import create_account_router
+from mailapi_shared.accounts import SESSION_COOKIE, create_account_router
 from mailapi_shared.site_accounts import SiteAccountError, SiteAccountStore
 from mailapi_shared.web_security import BodyLimitMiddleware, ProxyIngress, SecurityHeadersMiddleware
 
@@ -112,6 +112,40 @@ class WebSecurityTests(unittest.TestCase):
                 self.assertEqual(first.post("/api/auth/login", json={"username": str(number)}).status_code, 401)
             self.assertEqual(first.post("/api/auth/login", json={"username": "elsewhere"}).status_code, 429)
             self.assertEqual(check.call_count, 30)
+
+    def test_browser_repeat_after_login_reuses_only_a_valid_matching_session(self):
+        self.store.provision_admin("admin", self.password, self.totp.secret)
+
+        @self.app.middleware("http")
+        async def session_state(request, call_next):
+            request.state.site_user = self.store.session_user(request.cookies.get(SESSION_COOKIE, ""))
+            return await call_next(request)
+
+        now = 1111111109
+        payload = {"username": "admin", "password": self.password, "totp_code": self.totp.at(now)}
+        with TestClient(self.app, base_url="https://testserver") as client, \
+                patch("mailapi_shared.site_accounts.time.time", return_value=now):
+            first = client.post("/login?mode=admin", data=payload, follow_redirects=False)
+            self.assertEqual(first.status_code, 303)
+            token = client.cookies[SESSION_COOKIE]
+            for _ in range(10):
+                repeated = client.post("/login?mode=admin", data={**payload, "username": " ADMIN "}, follow_redirects=False)
+                self.assertEqual(repeated.status_code, 303)
+                self.assertEqual(repeated.headers["location"], first.headers["location"])
+                self.assertNotIn("set-cookie", repeated.headers)
+            self.login_failure.assert_not_called()
+            self.assertEqual(len(self.store._data["sessions"]), 1)
+            self.assertEqual(client.get("/api/auth/me").status_code, 200)
+            # Account switching and the JSON login still verify credentials.
+            self.assertEqual(client.post("/login", data={**payload, "username": "another"}).status_code, 401)
+            self.assertEqual(client.post("/api/auth/login", json=payload).status_code, 401)
+            self.assertEqual(self.login_failure.call_args_list, [call("totp_replayed")])
+            self.assertEqual(self.store.session_user(token)["username"], "admin")
+            client.cookies.clear()
+            self.assertEqual(client.post("/login?mode=admin", data=payload).status_code, 401)
+            client.cookies.set(SESSION_COOKIE, token)
+            self.store.logout(token)
+            self.assertEqual(client.post("/login?mode=admin", data=payload).status_code, 401)
 
     def test_body_limit_rejects_content_length_and_streamed_bodies_before_login(self):
         with TestClient(self.app) as client, patch.object(self.store, "login") as login:

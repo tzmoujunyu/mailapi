@@ -156,6 +156,10 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
         password: Optional[str] = Form(None),
         totp_code: Optional[str] = Form(None),
     ):
+        current_user = getattr(request.state, "site_user", None)
+        if current_user and isinstance(username, str) and username.strip().lower() == current_user["username"]:
+            landing = "/test-features#view-overview" if workspace_enabled() else "/"
+            return RedirectResponse(landing, status_code=303)
         return login_response(request, username, password, totp_code, browser=True)
 
     @router.post("/api/auth/login")
