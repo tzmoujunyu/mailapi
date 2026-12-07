@@ -10,8 +10,6 @@ def prepare_console(page, request):
     user = site.get_user(request.state.site_user["id"], include_status=True)
     if not user or user.get("status", "active") != "active":
         raise SiteAccountError("账户权限已变化，请重新登录", 401)
-    if request.query_params.get("preview") == "1":
-        raise SiteAccountError("预览模式不能配置资源", 403)
     administrator = user["role"] == "admin"
     groups = site.list_groups(user["id"]) if administrator else site.user_groups(user["id"])
     selected = request.query_params.get("group_id") or ("" if administrator else (groups[0]["id"] if groups else ""))

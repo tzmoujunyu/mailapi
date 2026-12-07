@@ -15,6 +15,10 @@
     return {...entry.settings};
   }
   function save(scope, settings) {
+    if (window.SitePreview?.readOnly) {
+      const cached = state(scope); cached.settings = {...cached.settings, ...settings};
+      return;
+    }
     const previous = pending.get(scope);
     if (previous) clearTimeout(previous.timer);
     const entry = {settings:{...previous?.settings,...settings}};

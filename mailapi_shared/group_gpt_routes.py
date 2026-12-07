@@ -24,12 +24,9 @@ def visible_groups(request, is_preview):
     if not user or user.get("status", "active") != "active":
         raise SiteAccountError("账户权限已变化，请重新登录", 401)
     request.state.site_user = user
-    if is_preview(request) and user["role"] != "admin":
-        raise SiteAccountError("只有 admin 可以预览小组私有资源", 403)
-    if user["role"] == "admin" and not is_preview(request):
+    if user["role"] == "admin":
         return [{"id": item["id"], "name": item["name"]} for item in site.list_groups(user["id"])]
-    subject = request.query_params.get("user_id", user["id"]) if is_preview(request) else user["id"]
-    return site.user_groups(subject)
+    return site.user_groups(user["id"])
 
 
 def create_group_gpt_router(*, verify_auth, build_codex, public_codex,

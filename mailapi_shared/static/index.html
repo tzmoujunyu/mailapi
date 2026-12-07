@@ -366,6 +366,7 @@
       }
       function mailResultHtml(type, value) {
         if (!value) return '<span class="muted" data-ui-text>暂无</span>';
+        if (previewMode) return '<span class="muted" data-ui-text>收件内容已隐藏</span>';
         if (type === 'link') {
           const link = String(value);
           if (!/^https?:\/\//i.test(link)) return `<span class="muted">链接格式无效</span>`;
@@ -415,7 +416,7 @@
         return `<tr ${hasDetails?'data-item-action="[data-expand-key]" title="查看登录信息"':''} ${resourceAccountAttributes(row, index)}><td>${accountCell(row)}</td><td>${row.codexItems.length ? row.codexItems.map(item => codexQuotaCell(item, row.key)).join('<hr>') : quotaCell(null)}</td><td>${loginActions}</td><td><div class="status-block">${statuses || '<span class="muted">—</span>'}</div></td></tr>`;
       }
       async function loadHistory(name) {
-        if (rowsNode.querySelector('[data-copy-type]:disabled')) return;
+        if (!previewMode && rowsNode.querySelector('[data-copy-type]:disabled')) return;
         const request = ++historyRequest;
         historyName = name; historyLoading = !historyItems.length; historyError = ''; render();
         try {
@@ -426,7 +427,7 @@
         } catch (error) {
           if (historyName === name && request === historyRequest) historyError = error.message;
         }
-        if (historyName === name && request === historyRequest) { historyLoading = false; if (!rowsNode.querySelector('[data-copy-type]:disabled')) render(); }
+        if (historyName === name && request === historyRequest) { historyLoading = false; if (previewMode || !rowsNode.querySelector('[data-copy-type]:disabled')) render(); }
       }
       function toggleHistory(name) {
         if (historyName === name) { historyName = ''; historyItems = []; historyError = ''; historyRequest++; if (historyTimer) clearInterval(historyTimer); historyTimer = null; render(); return; }
@@ -533,7 +534,7 @@
         updateTotpCountdown();
       }
       async function refreshAccounts() {
-        if (refreshing || rowsNode.querySelector('[data-copy-type]:disabled')) return;
+        if (refreshing || (!previewMode && rowsNode.querySelector('[data-copy-type]:disabled'))) return;
         refreshing = true;
         try {
           const startedAt = performance.now();
@@ -551,7 +552,7 @@
             clearInterval(historyTimer); historyTimer = null;
           }
           document.getElementById('load-error').textContent = '';
-          if (!rowsNode.querySelector('[data-copy-type]:disabled')) render();
+          if (previewMode || !rowsNode.querySelector('[data-copy-type]:disabled')) render();
         } catch (error) {
           document.getElementById('load-error').textContent = '账号刷新失败，请检查服务或重新登录。';
         } finally { refreshing = false; }

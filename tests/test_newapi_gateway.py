@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import httpx
+from mailapi_shared.user_preview import READ_ONLY
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
@@ -161,6 +162,49 @@ class NewAPIGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.client = httpx.AsyncClient(transport=httpx.MockTransport(self.engine), trust_env=False)
         self.addAsyncCleanup(self.client.aclose)
         self.gateway = NewAPIGateway(self.store, client=self.client)
+
+    async def test_read_only_catalog_never_provisions_or_borrows_an_engine_identity(self):
+        calls = []
+        async def public_catalog(request):
+            calls.append((request.method, request.url.path))
+            self.assertEqual(request.method, 'GET')
+            self.assertEqual(request.url.path, '/api/pricing')
+            self.assertFalse(request.headers.get('Authorization'))
+            self.assertFalse(request.headers.get('Cookie'))
+            return httpx.Response(200, json={'success': True, 'usable_group': {'default': 'Default'},
+                'data': [{'model_name': 'gpt-4o-mini', 'enable_groups': ['default'], 'quota_type': 0,
+                          'model_ratio': .1, 'completion_ratio': 2},
+                         {'model_name': 'private-only', 'enable_groups': ['private']} ]})
+        client = httpx.AsyncClient(transport=httpx.MockTransport(public_catalog), trust_env=False)
+        self.addAsyncCleanup(client.aclose)
+        self.gateway.client = client
+        marker = READ_ONLY.set(True)
+        try:
+            result = await self.gateway.models('unlinked')
+            self.assertEqual([item['id'] for item in result['items']], ['gpt-4o-mini'])
+            self.assertEqual(await self.gateway.list_keys('unlinked'), [])
+            with self.assertRaises(NewAPIError):
+                await self.gateway.identity('unlinked')
+            self.assertIsNone(self.store.gateway_user('http://127.0.0.1:3001', 'unlinked', create=False))
+            self.assertEqual(list(self.engine.users), ['manager'])
+            self.assertEqual(calls, [('GET', '/api/pricing')])
+        finally:
+            READ_ONLY.reset(marker)
+
+    async def test_read_only_linked_key_metadata_cannot_enable_secret_or_write_actions(self):
+        await self.gateway.create_key('alice', 'Preview key')
+        self.engine.calls.clear()
+        marker = READ_ONLY.set(True)
+        try:
+            items = await self.gateway.list_keys('alice')
+            self.assertFalse(items[0]['can_copy'])
+            self.assertFalse(items[0]['can_toggle'])
+            self.assertFalse(items[0]['can_edit'])
+            self.assertFalse(items[0]['revocable'])
+            self.assertEqual(len(self.engine.users), 2)
+            self.assertEqual(len(self.engine.tokens), 1)
+        finally:
+            READ_ONLY.reset(marker)
 
     async def test_native_keys_are_issued_by_newapi_and_secrets_are_not_returned_in_lists(self):
         item = await self.gateway.create_key('alice', 'Local development')

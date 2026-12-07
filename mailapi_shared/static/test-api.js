@@ -40,7 +40,7 @@ const apiController = (() => {
     const query = $('api-key-search').value.trim().toLowerCase();
     const state = $('api-key-filter').value;
     const filtered = keys.filter(row => {
-      const category = row.revoked ? 'revoked' : row.available_here===false || row.remote_status===3 || row.remote_status===4 || row.can_toggle===false ? 'unavailable' : row.enabled ? 'active' : 'paused';
+      const category = row.revoked ? 'revoked' : row.available_here===false || row.remote_status===3 || row.remote_status===4 || (!window.SitePreview?.readOnly && row.can_toggle===false) ? 'unavailable' : row.enabled ? 'active' : 'paused';
       return `${row.name} ${row.key_prefix}`.toLowerCase().includes(query) && (state==='all' || state===category);
     });
     $('api-key-count').textContent = `${num(filtered.length)} / ${num(keys.length)} ${t('条密钥')}`;
@@ -53,7 +53,7 @@ const apiController = (() => {
       return new Intl.RelativeTimeFormat(document.documentElement.lang==='en'?'en':'zh-CN',{numeric:'auto'}).format(Math.round(age/step),unit);
     };
     $('api-key-list').innerHTML = filtered.map(row => {
-      const status=row.available_here===false?'其他网关密钥':row.revoke_pending?'撤销待同步':row.revoked?'密钥已撤销':row.pause_pending?'停用待同步':row.enabled?'可用':row.remote_status===3?'已到期':row.remote_status===4?'额度不足':row.can_toggle===false?'已失效':'已停用';
+      const status=row.available_here===false?'其他网关密钥':row.revoke_pending?'撤销待同步':row.revoked?'密钥已撤销':row.pause_pending?'停用待同步':row.enabled?'可用':row.remote_status===3?'已到期':row.remote_status===4?'额度不足':row.can_toggle===false&&!window.SitePreview?.readOnly?'已失效':'已停用';
       const toggle=row.pause_pending?'重试停用':row.enabled?'停用':'启用';
       const actions=[
         row.can_toggle?`<button type="button" class="api-icon-button ${row.enabled?'api-bad':'api-good'}" data-toggle-key="${esc(row.id)}" data-key-enabled="${row.enabled || row.pause_pending?'false':'true'}" title="${esc(t(toggle))}" aria-label="${esc(t(toggle)+' '+row.name)}">${icon('power')}</button>`:'',

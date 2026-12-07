@@ -40,6 +40,19 @@ test('displayed Base URL, its copy button and copied request example use the pub
   el('api-copy-example').click();await tick();assert.equal(copied,el('api-example').textContent);
 });
 
+test('read-only preview key status filters show actual active and paused states',async t=>{
+  const {w,el}=setup(t,url=>url==='/api/api2api/keys'?{items:[
+    {id:'active',name:'Active key',key_prefix:'sk-a',enabled:true,can_toggle:false},
+    {id:'paused',name:'Paused key',key_prefix:'sk-p',enabled:false,remote_status:2,can_toggle:false},
+  ]}:null);
+  w.SitePreview={readOnly:true};await w.apiUnderTest.load();
+  el('api-key-filter').value='active';el('api-key-filter').dispatchEvent(new w.Event('change'));
+  assert.match(el('api-key-list').textContent,/Active key/);assert.doesNotMatch(el('api-key-list').textContent,/Paused key/);
+  el('api-key-filter').value='paused';el('api-key-filter').dispatchEvent(new w.Event('change'));
+  assert.match(el('api-key-list').textContent,/Paused key/);assert.match(el('api-key-list').textContent,/已停用/);
+  assert.doesNotMatch(el('api-key-list').textContent,/Active key|已失效/);
+});
+
 test('slow gateway settings stay hidden until ready and cannot replace a later tab choice',async t=>{
   let release;
   const response=new Promise(resolve=>{release=resolve;});

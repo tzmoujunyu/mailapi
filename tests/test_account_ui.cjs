@@ -206,14 +206,14 @@ test('console history escapes content, searches by tag and sends the selected re
 });
 
 test('standalone mailbox resources show full history independently of GPT details', async () => {
-  const app = page('static/index.html', true, 'reader'); await flush();
+  const app = page('static/index.html'); await flush();
   const rows = app.nodes.get('mailbox-resource-rows');
   assert.match(rows.innerHTML, /321321|SiliconFlow/);
   assert.match(rows.innerHTML, /claude\.ai\/login#mail-only/);
   assert.match(rows.innerHTML, /硅基流动登录码 &lt;img src=x onerror=alert\(1\)&gt;/);
   assert.doesNotMatch(rows.innerHTML, /<img src=x/);
   await app.click('mailbox-resource-rows', '[data-mailbox-history]', {mailboxHistory:'account-1'});
-  assert.ok(app.calls.some(([url]) => url === '/api/history/account-1?scope=mailbox&preview=1&user_id=reader'));
+  assert.ok(app.calls.some(([url]) => url === '/api/history/account-1?scope=mailbox'));
   assert.match(rows.innerHTML, /654321/);
   assert.doesNotMatch(app.nodes.get('rows').innerHTML, /654321/);
   await app.click('mailbox-resource-rows', '[data-copy-type]', {copyType:'mail',value:'321321'});
@@ -222,6 +222,17 @@ test('standalone mailbox resources show full history independently of GPT detail
   await [...app.timers.values()].at(-1)(); await flush();
   assert.doesNotMatch(rows.innerHTML, /654321|claude\.ai/);
   assert.match(rows.innerHTML, /暂无可用邮箱/);
+});
+
+test('preview GPT mail history still loads with disabled credential buttons and hides codes', async () => {
+  const app = page('static/index.html', true, 'reader'); await flush();
+  const rows = app.nodes.get('rows');
+  rows.querySelector = selector => selector === '[data-copy-type]:disabled' ? {} : null;
+  await app.click('rows', '[data-expand-key]', {expandKey:'email:user@example.com'});
+  await app.click('rows', '[data-history-name]', {historyName:'account-1'});
+  assert.ok(app.calls.some(([url]) => url === '/api/history/account-1?preview=1&user_id=reader'));
+  assert.match(rows.innerHTML, /历史收件记录|收件内容已隐藏/);
+  assert.doesNotMatch(rows.innerHTML, /123456|654321/);
 });
 
 test('mailbox list failures clear previous codes and ignore late history responses', async () => {
@@ -760,8 +771,8 @@ test('relay verification opens a preview-scoped mailbox and clears results after
   const dialog = app.nodes.get('relay-mail-dialog');
   const content = app.nodes.get('relay-mail-content');
   assert.equal(dialog.open, true);
-  assert.match(content.innerHTML, /321321/);
-  assert.match(content.innerHTML, /654321/);
+  assert.match(content.innerHTML, /收件内容已隐藏/);
+  assert.doesNotMatch(content.innerHTML, /321321|654321/);
   allowed = false;
   await [...app.timers.values()].at(-1)();
   assert.match(content.textContent, /分组权限已变更/);

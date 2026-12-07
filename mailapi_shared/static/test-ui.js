@@ -8,8 +8,9 @@
     const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><use href="/static/test-navigation.svg#${name}"></use></svg>`;
     const nav = sidebar.querySelector('.test-ui-nav');
     nav.id = 'workspace-navigation';
+    const navTarget = link => { const url = new URL(link.href, location.href); return url.pathname + (url.pathname === '/test-features' ? url.hash : ''); };
     for (const link of nav.querySelectorAll('a')) {
-      const name = icons[link.getAttribute('href')];
+      const name = icons[navTarget(link)];
       if (name) link.firstElementChild.innerHTML = icon(name);
     }
     sidebar.querySelector('.test-ui-logo')?.remove();
@@ -101,7 +102,7 @@
         target += ['#view-api2api', '#view-finance'].includes(location.hash) ? location.hash : '#view-overview';
       }
       for (const link of nav.querySelectorAll('a')) {
-        if (link.getAttribute('href') === target) link.setAttribute('aria-current', 'page');
+        if (navTarget(link) === target) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');
       }
     }

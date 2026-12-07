@@ -107,6 +107,7 @@
     });
     let initialPasswordPrompted = false;
     function promptInitialPassword() {
+      if (window.SitePreview?.readOnly) return;
       const passwordLanding = document.body.classList.contains('test-ui-page')
         ? location.pathname === '/test-features' && ['', '#view-overview'].includes(location.hash)
         : location.pathname === '/';

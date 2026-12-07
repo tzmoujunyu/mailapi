@@ -26,7 +26,7 @@
         const time=document.createElement('small');time.textContent=new Date(item.created_at).toLocaleString(document.documentElement.lang);button.append(time);
         button.addEventListener('click',async()=>{
           try{
-            await request('/api/operations/notifications/read',json({ids:[item.id]}));await load();
+            if(!window.SitePreview?.readOnly)await request('/api/operations/notifications/read',json({ids:[item.id]}));await load();
             if(item.kind==='backup')return;
             // An admin can see another user's alert without impersonating that user.
             const owner=document.querySelector('[data-test-account-id]')?.dataset.testAccountId;

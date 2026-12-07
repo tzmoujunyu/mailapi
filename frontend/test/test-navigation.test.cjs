@@ -27,7 +27,7 @@ function fixture(t, {initial = 'features', real = false, previewUser = '', befor
   const w = dom.window;
   t.after(() => w.close());
   w.document.body.classList.add('test-ui-page', 'test-ui-' + initial);
-  w.document.querySelector('[data-test-view]').dataset.testAccountId = 'admin';
+  w.document.querySelector('[data-test-view]').dataset.testAccountId = previewUser || 'admin';
   if (previewUser) w.document.querySelector('[data-test-view]').dataset.testPreviewUser = previewUser;
   const sidebar = w.document.createElement('aside');
   sidebar.className = 'test-ui-sidebar';
@@ -52,10 +52,10 @@ function fixture(t, {initial = 'features', real = false, previewUser = '', befor
   const intervals = [];
   w.setInterval = (callback, delay) => {intervals.push({callback, delay}); return intervals.length;};
   w.clearInterval = () => {};
-  const calls = [], mounts = new Map(), contexts = new Map();
+  const calls = [], mounts = new Map(), contexts = new Map(), navigations = [];
   let blocked = false, fail = false, slow;
   const apiData = url => {
-    if (url === '/api/auth/me') return {user: {id: 'admin', username: 'admin', role: blocked ? 'user' : 'admin'}, groups: []};
+    if (url.startsWith('/api/auth/me')) return {user: {id: previewUser || 'admin', username: previewUser || 'admin', role: blocked || previewUser ? 'user' : 'admin'}, groups: [], ...(previewUser ? {preview:{user_id:previewUser,read_only:true}} : {})};
     if (url === '/api/test-features/status') return {role: 'admin'};
     if (url === '/api/api2api/costs') return {settings:{enabled:false}};
     if (url === '/api/admin/api2api/operations') return {suppliers:[],accounts:[],bindings:[],channels:[],presets:{},metering:{enabled:false,revision:0}};
@@ -71,15 +71,16 @@ function fixture(t, {initial = 'features', real = false, previewUser = '', befor
       if (url === '/admin/access' && slow) await slow;
       const target = new URL(url, w.location);
       const name = {'/': 'home', '/preview': 'home', '/admin/access': 'access', '/admin': 'admin', '/test-features': 'features'}[target.pathname];
-      const preview = target.pathname === '/preview' ? ` data-test-preview-user="${target.searchParams.get('user_id') || 'admin'}"` : '';
-      return {ok: !fail, url: 'http://localhost' + url, text: async () => real ? pages[name].html.replace('data-test-view="' + name + '"', 'data-test-view="' + name + '" data-test-account-id="admin"' + preview)
-        : `<title>${name}</title><style data-test-page-style="${name}">.sample {color:red}</style><div class="test-page-view" data-test-view="${name}" data-test-account-id="admin"${preview}><input id="draft"><div class="management-search"><input id="search"></div></div>`};
+      const preview = target.pathname === '/preview' || target.searchParams.get('preview') === '1' ? ` data-test-preview-user="${target.searchParams.get('user_id')}"` : '';
+      const identity = previewUser || 'admin';
+      return {ok: !fail, url: 'http://localhost' + url, text: async () => real ? pages[name].html.replace('data-test-view="' + name + '"', 'data-test-view="' + name + '" data-test-account-id="' + identity + '"' + preview)
+        : `<title>${name}</title><style data-test-page-style="${name}">.sample {color:red}</style><div class="test-page-view" data-test-view="${name}" data-test-account-id="${identity}"${preview}><input id="draft"><div class="management-search"><input id="search"></div></div>`};
     }
     return {ok: true, json: async () => apiData(url)};
   };
   w.eval(read('test-ui.js'));
   w.eval(read('test-router.js').replace('export function ', 'function ').replace(/createWorkspaceRouter\(\);\s*$/, ''));
-  const router = w.createWorkspaceRouter({loadController: async name => ({mount(context) {
+  const router = w.createWorkspaceRouter({navigateDocument: url => navigations.push(url), loadController: async name => ({mount(context) {
     contexts.set(name, context);
     mounts.set(name, (mounts.get(name) || 0) + 1);
     beforeMount?.(name,context);
@@ -91,7 +92,7 @@ function fixture(t, {initial = 'features', real = false, previewUser = '', befor
       context.document.querySelector('#draft').dataset.page = name;
     }
   }})});
-  return {w, router, calls, mounts, contexts, intervals, block: value => {blocked = value;}, fail: value => {fail = value;}, delay: value => {slow = value;}};
+  return {w, router, calls, mounts, contexts, intervals, navigations, block: value => {blocked = value;}, fail: value => {fail = value;}, delay: value => {slow = value;}};
 }
 
 test('a cold page is not shown before its first data is ready, and repeated clicks share its controller', async t => {
@@ -404,45 +405,38 @@ test('the lazy real editor keeps its console scope and is reused after leaving a
   assert.equal(w.document.getElementById('codex-tip-save').disabled, false);
 });
 
-test('the account preview link uses the new shell and isolates each selected user from ordinary resources', async t => {
-  const {w, router, contexts, calls} = fixture(t, {real: true, initial: 'access'});
+test('entering preview replaces the document so administrator shell state cannot leak into it', async t => {
+  const {w, router, contexts, calls, navigations} = fixture(t, {real: true, initial: 'access'});
   await router.ready;
   await settle();
   const header = w.document.querySelector('.test-ui-header');
   const link = w.document.querySelector('#users a[href="/preview?user_id=alice"]');
   assert.ok(link);
-  const entered = new Promise(resolve => w.addEventListener('test:navigation', resolve, {once: true}));
   link.click();
-  await entered;
-  await settle();
-  const alice = w.document.querySelector('[data-test-view]');
+  await settle(); await settle();
   assert.equal(w.document.querySelector('.test-ui-header'), header);
-  assert.equal(alice.dataset.testPreviewUser, 'alice');
-  assert.equal(w.document.querySelector('[aria-current="page"]').getAttribute('href'), '/');
-  assert.equal(alice.querySelectorAll('.home-directory .resource-count').length, 5);
-  assert.ok(alice.querySelector('.resource-search-tools'));
-  assert.equal(contexts.get('home').window.__USER_PREVIEW__, true);
-  assert.ok(calls.includes('/api/accounts?include_groups=1&preview=1&user_id=alice'));
-  assert.ok(calls.includes('/api/mailboxes?preview=1&user_id=alice'));
-  assert.ok(calls.includes('/api/coding-plans?preview=1&user_id=alice'));
-  assert.ok(calls.includes('/api/relay-accounts?preview=1&user_id=alice'));
-  await router.navigate('/preview?user_id=bob');
-  await settle();
-  assert.notEqual(w.document.querySelector('[data-test-view]'), alice);
-  assert.equal(contexts.get('home').window.__PREVIEW_USER_ID__, 'bob');
-  assert.ok(calls.includes('/api/accounts?include_groups=1&preview=1&user_id=bob'));
-  // A legacy global must never leak a preview scope into the ordinary page.
-  w.__USER_PREVIEW__ = true;
-  w.__PREVIEW_USER_ID__ = 'bob';
-  await router.navigate('/');
-  await settle();
-  assert.equal(contexts.get('home').window.__USER_PREVIEW__, false);
-  assert.equal(contexts.get('home').window.__PREVIEW_USER_ID__, '');
-  assert.ok(calls.includes('/api/accounts?include_groups=1'));
-  await router.navigate('/preview?user_id=alice');
-  await settle();
-  assert.equal(w.document.querySelector('[data-test-view]'), alice);
-  assert.equal(w.document.querySelector('.test-ui-header'), header);
+  assert.equal(navigations[0], 'http://localhost/preview?user_id=alice');
+  assert.equal(w.document.querySelector('[data-test-view]').dataset.testView, 'access');
+  assert.equal(contexts.has('home'), false);
+  assert.equal(calls.some(url => url.includes('/api/accounts?') && url.includes('preview=1')), false);
+});
+
+test('preview keeps its subject across resources, console, API, finance and cached returns', async t => {
+  const {w,router,contexts,calls,navigations} = fixture(t,{initial:'home',previewUser:'alice'});
+  await router.ready;
+  for (const path of ['/admin','/test-features#view-api2api','/test-features#view-finance','/']) {
+    await router.navigate(path);
+    assert.equal(new URL(w.location.href).searchParams.get('user_id'),'alice');
+    assert.equal(new URL(w.location.href).searchParams.get('preview'),'1');
+    const view=w.document.querySelector('[data-test-view]');
+    assert.equal(view.dataset.testPreviewUser,'alice');
+    assert.equal(contexts.get(view.dataset.testView).window.__PREVIEW_USER_ID__,'alice');
+  }
+  assert.ok(calls.includes('/api/auth/me?preview=1&user_id=alice'));
+  await router.navigate('http://localhost/',{push:false});
+  assert.equal(navigations.at(-1),'http://localhost/');
+  await router.navigate('/preview?user_id=bob',{push:false});
+  assert.equal(navigations.at(-1),'http://localhost/preview?user_id=bob');
 });
 
 test('console group scopes mount separate views and returning never reuses another group DOM', async t => {

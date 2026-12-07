@@ -188,8 +188,8 @@ class GroupGPTPoolsTests(unittest.TestCase):
         self.assertNotEqual(account["key"], other["key"])
         self.login(self.other_token)
         self.assertEqual(self.client.get(self.url()).status_code, 404)
-        previewed = self.client.get('/api/group-gpt/groups?preview=1&user_id=' + self.reader['id']).json()
-        self.assertEqual([item['id'] for item in previewed['items']], [self.b['id']])
+        previewed = self.client.get('/api/group-gpt/groups?preview=1&user_id=' + self.reader['id'])
+        self.assertEqual(previewed.status_code, 403)
         self.assertEqual(self.client.get(self.url(self.b)).json()["items"][0]["key"], other["key"])
         guessed = self.url(self.b, f"/accounts/{account['key']}")
         for suffix in ["/credentials/password", "/history", "/codex/workspace/auth"]:
@@ -378,7 +378,7 @@ class GroupGPTPoolsTests(unittest.TestCase):
         self.login(self.manager_token)
         self.assertEqual(self.client.get('/api/codes').json()["items"], [])
         self.assertEqual(self.client.get('/api/mailboxes').json()["items"], [])
-        self.assertEqual(self.client.get('/api/mailboxes?preview=1&user_id=' + self.reader['id']).json()["items"], [])
+        self.assertEqual(self.client.get('/api/mailboxes?preview=1&user_id=' + self.reader['id']).status_code, 403)
 
     def test_private_google_start_binds_actor_and_foreign_callback_is_rejected(self):
         sessions = []

@@ -6,10 +6,11 @@ const {JSDOM}=require('jsdom');
 const assets=path.resolve(__dirname,'../../mailapi_shared/static');
 const read=name=>fs.readFileSync(path.join(assets,name),'utf8');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-async function setup(t,{drafts=new Map(),active='',admin=false}={}){
+async function setup(t,{drafts=new Map(),active='',admin=false,preview=false}={}){
   const dom=new JSDOM(read('test-features.html'),{url:'http://localhost/test-features#view-finance',runScripts:'outside-only'}),w=dom.window;
   t.after(()=>w.close());
   const el=id=>w.document.getElementById(id),requests=[];
+  if(preview)w.SitePreview={readOnly:true};
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   w.HTMLDialogElement.prototype.close=function(){if(this.open){this.open=false;this.dispatchEvent(new w.Event('close'));}};
   if(active)w.sessionStorage.setItem('finance.active-draft',active);
@@ -103,6 +104,24 @@ test('stale tab conflicts cannot overwrite the server draft and a different acco
   f.drafts.get(id).revision++;f.drafts.get(id).fields.project='其他设备更新';f.input('finance-project','过期页面的编辑');await autosave();
   assert.equal(f.drafts.get(id).fields.project,'其他设备更新');assert.match(f.el('fin-draft-status').textContent,/其他页面/);
   const other=await setup(t,{active:id});assert.equal(other.el('finance-dialog').open,false);assert.equal(other.drafts.size,0);
+});
+
+test('preview reads a saved draft and both attachments without autosaving or changing the administrator draft session',async t=>{
+  const original=await setup(t);original.open();original.input('finance-project','用户草稿');original.input('finance-note','草稿备注');
+  original.upload('finance-payment','payment.pdf');
+  Object.defineProperty(original.el('finance-invoice'),'files',{value:[new original.w.File(['invoice'],'invoice.pdf',{type:'application/pdf'})]});
+  await autosave();const id=[...original.drafts.keys()][0];
+  const f=await setup(t,{drafts:original.drafts,active:'administrator-draft',preview:true});
+  assert.equal(f.el('finance-dialog').open,false);
+  f.el('fin-draft-list').querySelector('button').click();await tick();await tick();
+  assert.equal(f.el('finance-project').value,'用户草稿');assert.equal(f.el('finance-note').value,'草稿备注');
+  assert.equal(f.el('fin-invoice-name').textContent,'invoice.pdf');assert.equal(f.el('fin-payment-name').textContent,'payment.pdf');
+  f.input('finance-note','不会保存的预览修改');await autosave();
+  assert.equal([...f.drafts.values()][0].fields.application_note,'草稿备注');
+  assert.ok(f.requests.every(([,options])=>!options.method||options.method==='GET'));
+  const leaving=new f.w.Event('beforeunload',{cancelable:true});f.w.dispatchEvent(leaving);assert.equal(leaving.defaultPrevented,false);
+  await f.w.FinanceDrafts.close();assert.equal(f.el('finance-dialog').open,false);
+  assert.equal(f.w.sessionStorage.getItem('finance.active-draft'),'administrator-draft');
 });
 test('administrator delegated draft restores payer and group rather than falling back to self',async t=>{
   const f=await setup(t,{admin:true});f.el('finance-open-form').click();f.el('fin-apply-other').click();await tick();

@@ -160,7 +160,9 @@ def install_operations_notices(app, store, gateway):
     @router.get('/api/operations/notifications')
     async def listing(request: Request, page: int=Query(1,ge=1), page_size: int=Query(20,ge=1,le=100)):
         user = identity(request)
-        await refresh_local()
+        from .user_preview import is_preview
+        if not is_preview(request):
+            await refresh_local()
         rows = await run_in_threadpool(visible,user)
         result = {'items':rows[(page-1)*page_size:page*page_size], 'total':len(rows),
                   'unread_count':sum(row['unread'] for row in rows), 'max_id':max((row['id'] for row in rows), default=0)}

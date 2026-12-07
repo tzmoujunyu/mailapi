@@ -124,7 +124,7 @@ function renderGroupOverview(groupMembers, resourceNames) {
 
 function render() {
   byId('users').innerHTML = users.map(user => {
-    const actions = [`<a href="/preview?user_id=${encodeURIComponent(user.id)}">按此账户预览</a>`];
+    const actions = currentUser.role === 'admin' && !window.SitePreview?.readOnly ? [`<a href="/preview?user_id=${encodeURIComponent(user.id)}">按此账户预览</a>`] : [];
     if (currentUser.role === 'admin' || user.role === 'user') actions.push(`<button type="button" data-edit-user="${escapeHtml(user.id)}">${user.role === 'admin' ? '编辑备注' : '编辑'}</button>`);
     if (currentUser.role === 'admin' && user.role !== 'admin') actions.push(`<button type="button" class="danger" data-delete-user="${escapeHtml(user.id)}">删除</button>`);
     const displayName = user.note ? `${user.username}（${user.note}）` : user.username;

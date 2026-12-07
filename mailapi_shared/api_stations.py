@@ -496,7 +496,10 @@ def install_api_stations(router, operations, gateway, require_admin, read_payloa
 
     @router.get('/stations')
     async def stations(request: Request):
-        require_admin(request);await prepare()
+        require_admin(request)
+        from .user_preview import is_preview
+        if not is_preview(request):
+            await prepare()
         return result(await run(service.overview,origin()))
 
     @router.post('/stations')

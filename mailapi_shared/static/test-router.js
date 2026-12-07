@@ -1,20 +1,30 @@
 // The shell lives for the session; each existing page controller mounts once.
-export function createWorkspaceRouter({loadController = name => import(`/api/test-ui/views/${name}.js`)} = {}) {
+export function createWorkspaceRouter({loadController = name => import(window.SitePreview?.url(`/api/test-ui/views/${name}.js`) || `/api/test-ui/views/${name}.js`), navigateDocument = url => location.assign(url)} = {}) {
   const initialRoot = document.querySelector('[data-test-view]');
   if (!initialRoot) return null;
   const routes = {'/': 'home', '/preview': 'home', '/admin': 'admin', '/admin/access': 'access', '/test-features': 'features'};
+  const previewUser = initialRoot.dataset.testPreviewUser || '';
+  function scoped(input) {
+    const url = new URL(input, location.href);
+    if (previewUser && url.origin === location.origin && (routes[url.pathname] || url.pathname.startsWith('/api/'))) {
+      url.searchParams.set('preview', '1'); url.searchParams.set('user_id', previewUser);
+    }
+    return url;
+  }
   function routeFor(url) {
     const page = routes[url.pathname];
     if (url.origin !== location.origin || !page) return null;
-    if (url.pathname === '/preview') {
-      if ([...url.searchParams.keys()].some(key => key !== 'user_id') || url.searchParams.getAll('user_id').length > 1) return null;
-      return {page, key: 'preview:' + (url.searchParams.get('user_id') || '')};
-    }
+    const preview = url.pathname === '/preview' || url.searchParams.get('preview') === '1' ? url.searchParams.get('user_id') || '' : '';
+    if ((url.pathname === '/preview' || url.searchParams.has('preview')) && !preview) return null;
+    if (url.searchParams.getAll('preview').length > 1 || url.searchParams.getAll('user_id').length > 1) return null;
+    const params = new URLSearchParams(url.search);
+    if (preview) { params.delete('preview'); params.delete('user_id'); }
+    const prefix = preview ? 'preview:' + preview + ':' : '';
     if (url.pathname === '/admin') {
-      if ([...url.searchParams.keys()].some(key => key !== 'group_id') || url.searchParams.getAll('group_id').length > 1) return null;
-      return {page, key: 'admin' + (url.searchParams.get('group_id') ? ':' + url.searchParams.get('group_id') : '')};
+      if ([...params.keys()].some(key => key !== 'group_id') || params.getAll('group_id').length > 1) return null;
+      return {page, preview, key: prefix + 'admin' + (params.get('group_id') ? ':' + params.get('group_id') : '')};
     }
-    return url.search ? null : {page, key: page};
+    return params.size ? null : {page, preview, key: prefix + page};
   }
   const shellSearch = document.querySelector('.test-ui-header-search');
   const sharedStyle = document.querySelector('link[href="/static/test-ui.css"]');
@@ -199,10 +209,11 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
   }
 
   async function navigate(input, {push = true, restore = false} = {}) {
-    const url = new URL(input, location.href);
+    const url = push ? scoped(input) : new URL(input, location.href);
     const route = routeFor(url);
     if (!route) return false;
     if (!await mayLeave(url, push)) return true;
+    if ((route.preview || '') !== previewUser) { navigateDocument(url.href); return true; }
     const {page, key} = route;
     const token = ++sequence;
     pending?.abort();
@@ -223,7 +234,8 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
       const controllerRequest = !view ? loadController(page) : null;
       documentRequest?.catch(() => {});
       controllerRequest?.catch(() => {});
-      const session = await fetch('/api/auth/me', {cache: 'no-store', signal: pending.signal});
+      const sessionUrl = scoped('/api/auth/me');
+      const session = await fetch(sessionUrl.pathname + sessionUrl.search, {cache: 'no-store', signal: pending.signal});
       if (token !== sequence) return true;
       if (session.status === 401) { location.assign('/login'); return true; }
       if (!session.ok) throw new Error('页面加载失败，请重试');
@@ -233,7 +245,7 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
         location.assign(url.href);
         return true;
       }
-      if ((url.pathname === '/preview' && identity.user.role !== 'admin') ||
+      if ((previewUser && identity.preview?.user_id !== previewUser) ||
           (page === 'access' && !['admin', 'manager'].includes(identity.user.role))) {
         throw new Error('页面加载失败，请重试');
       }
@@ -256,8 +268,7 @@ export function createWorkspaceRouter({loadController = name => import(`/api/tes
           const parsed = new DOMParser().parseFromString(await response.text(), 'text/html');
           const root = parsed.querySelector(`[data-test-view="${page}"]`);
           if (!root) throw new Error('页面加载失败，请重试');
-          if (url.pathname === '/preview' && url.searchParams.get('user_id')
-              && root.dataset.testPreviewUser !== url.searchParams.get('user_id')) throw new Error('页面加载失败，请重试');
+          if ((root.dataset.testPreviewUser || '') !== previewUser) throw new Error('页面加载失败，请重试');
           if (accountId && root.dataset.testAccountId !== accountId) { location.assign(url.href); return true; }
           root.querySelectorAll('script').forEach(script => script.remove());
           const styles = [...parsed.querySelectorAll('[data-test-page-style]')];

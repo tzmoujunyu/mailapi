@@ -279,7 +279,8 @@ class SiteAccountHTTPTests(unittest.TestCase):
         for route in ('/', '/admin', '/admin/access', '/preview?user_id=' + self.identities['alice']['id']):
             page = self.admin.get(route)
             self.assertEqual(page.status_code, 200)
-            self.assertIn('data-theme="dark" data-theme-account="signed-in"', page.text.split('<head>')[0])
+            theme = 'light' if route.startswith('/preview') else 'dark'
+            self.assertIn('data-theme="' + theme + '" data-theme-account="signed-in"', page.text.split('<head>')[0])
             self.assertIn('/static/theme.css', page.text)
             self.assertIn('/static/theme.js', page.text)
         self.assertIn('data-theme="light"', self.alice.get('/').text.split('<head>')[0])
@@ -414,8 +415,8 @@ class SiteAccountHTTPTests(unittest.TestCase):
         self.admin.put("/api/admin/groups/" + self.group["id"], json={"member_ids": [self.identities["alice"]["id"], user["id"]]})
         self.assertEqual(self.emails(client), ["owned@example.com"])
         self.assertEqual(client.post("/api/accounts/email:other@example.com/gpt-password").status_code, 404)
-        self.assertEqual(self.emails(client, "?preview=1&user_id=" + self.identities["bob"]["id"]), ["owned@example.com"])
-        self.assertEqual(client.get("/preview?user_id=" + self.identities["bob"]["id"]).headers["location"], "/")
+        self.assertEqual(client.get("/api/accounts?preview=1&user_id=" + self.identities["bob"]["id"]).status_code, 403)
+        self.assertEqual(client.get("/preview?user_id=" + self.identities["bob"]["id"]).status_code, 403)
 
     def test_only_super_admin_can_promote_to_finance_and_role_change_revokes_sessions(self):
         user = self.identities["alice"]
@@ -476,7 +477,7 @@ class SiteAccountHTTPTests(unittest.TestCase):
             self.assertEqual(self.admin.put(admin_path, json={"provider": "kimi"}).status_code, 200)
             self.assertEqual(self.bob.post(path).status_code, 404)
             suffix = "?preview=1&user_id=" + self.identities["bob"]["id"]
-            self.assertEqual(self.admin.post(path + suffix).status_code, 404)
+            self.assertEqual(self.admin.post(path + suffix).status_code, 403)
             item = self.alice.get("/api/coding-plans").json()["items"][0]
             self.assertIsNone(item["quota"])
             self.assertTrue(item["quota_refresh_due"])
@@ -503,7 +504,7 @@ class SiteAccountHTTPTests(unittest.TestCase):
         self.assertNotIn("222222", response.text)
         self.assertEqual(self.alice.get("/api/history/account-1").json()["items"], self.module.CODE_HISTORY["account-1"])
         self.assertEqual(self.alice.get("/api/history/account-2").status_code, 404)
-        self.assertEqual(self.emails(self.bob, "?preview=1&user_id=" + self.identities["alice"]["id"]), [])
+        self.assertEqual(self.bob.get("/api/accounts?preview=1&user_id=" + self.identities["alice"]["id"]).status_code, 403)
         self.assertEqual(self.bob.post("/api/accounts/account-1/gpt-password?user_id=" + self.identities["alice"]["id"]).status_code, 404)
 
     def test_unlisting_also_hides_assigned_credentials_and_history(self):
@@ -631,8 +632,8 @@ class SiteAccountHTTPTests(unittest.TestCase):
     def test_admin_preview_uses_exact_user_grants_for_lists_and_secrets(self):
         suffix = "?preview=1&user_id=" + self.identities["alice"]["id"]
         self.assertEqual(self.emails(self.admin, suffix), ["owned@example.com"])
-        self.assertEqual(self.admin.post("/api/accounts/account-2/gpt-password" + suffix).status_code, 404)
-        self.assertEqual(self.admin.get(f"/api/coding-plans/{self.other_plan['id']}/api-key" + suffix).status_code, 404)
+        self.assertEqual(self.admin.post("/api/accounts/account-2/gpt-password" + suffix).status_code, 403)
+        self.assertEqual(self.admin.get(f"/api/coding-plans/{self.other_plan['id']}/api-key" + suffix).status_code, 403)
         page = self.admin.get("/preview?user_id=" + self.identities["alice"]["id"])
         self.assertIn(self.identities["alice"]["id"], page.text)
         self.assertIn('data-test-preview-user="' + self.identities["alice"]["id"] + '"', page.text)
@@ -926,7 +927,7 @@ class SiteAccountHTTPTests(unittest.TestCase):
         self.assertEqual(len(full.json()["items"]), 3)
         self.assertNotIn("999999", full.text)
         self.assertEqual(self.bob.get("/api/history/account-1?scope=invalid").status_code, 400)
-        self.assertEqual(self.bob.get("/api/mailboxes?preview=1&user_id=" + self.identities["alice"]["id"]).json()["items"][0]["name"], "account-1")
+        self.assertEqual(self.bob.get("/api/mailboxes?preview=1&user_id=" + self.identities["alice"]["id"]).status_code, 403)
         self.assertEqual(self.admin.get("/api/mailboxes?preview=1&user_id=" + self.identities["alice"]["id"]).json()["items"], [])
         self.admin.put("/api/admin/mail/accounts/account-1/listing", json={"listed": False})
         self.assertEqual(self.bob.get("/api/mailboxes").json()["items"], [])

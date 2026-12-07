@@ -136,7 +136,7 @@
     }catch(error){if(!abort.signal.aborted&&seq===financeSeq){financeItems=[];financeUnread=financeTotal=0;financePage=1;renderFinance();panel.querySelector('[data-finance-error]').textContent=translate('报销通知加载失败，请刷新重试');}}
   }
   async function openFinance(item){
-    try{await api('/api/finance/notifications/read',json('POST',{ids:[item.id]}));loadFinance(financePage);setOpen(false);
+    try{if(!window.SitePreview?.readOnly)await api('/api/finance/notifications/read',json('POST',{ids:[item.id]}));loadFinance(financePage);setOpen(false);
       if(window.TestNavigation){await window.TestNavigation.navigate('/test-features#view-finance');document.dispatchEvent(new CustomEvent('finance:open-application',{detail:{id:item.application_id}}));}
       else location.href='/test-features#view-finance';
     }catch(error){panel.querySelector('[data-finance-error]').textContent=error.message;}
@@ -153,6 +153,7 @@
     return loading;
   }
   async function markRead(values) {
+    if (window.SitePreview?.readOnly) return;
     for (let offset = 0; offset < values.length; offset += 100) {
       await api('/api/site-announcements/read', json('POST', {items: values.slice(offset, offset + 100).map(({id, revision}) => ({id, revision}))}));
     }

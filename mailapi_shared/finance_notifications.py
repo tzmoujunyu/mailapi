@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from .site_accounts import FINANCE_ADMIN_ROLES
 from .accounts import read_payload
+from .user_preview import is_preview
 
 
 def record_event(db, item, event_id, action, actor_name, note, when, *, re_review=False):
@@ -41,11 +42,11 @@ def overdue_reminders(db, now):
             VALUES(?,'overdue','admins','',?,?,?,?)''',(item['id'],payload,item['version'],when,'overdue:'+item['id']+':'+now.date().isoformat()))
 
 
-def notification_page(store, user, page=1, size=20, *, now=None):
+def notification_page(store, user, page=1, size=20, *, now=None, read_only=False):
     admin = user.get('role') in FINANCE_ADMIN_ROLES
     with store._lock, closing(store._connect()) as db, db:
-        db.execute('BEGIN IMMEDIATE' if admin else 'BEGIN')
-        if admin:
+        db.execute('BEGIN IMMEDIATE' if admin and not read_only else 'BEGIN')
+        if admin and not read_only:
             overdue_reminders(db,now or datetime.now(timezone.utc))
         args = (user['id'],int(admin),user['id'])
         source = f'''FROM finance_notifications n JOIN finance_applications a ON a.id=n.application_id
@@ -70,7 +71,7 @@ def install_finance_notifications(app, store):
 
     @router.get('/api/finance/notifications')
     def listing(request: Request, page: int=Query(1,ge=1), page_size: int=Query(20,ge=1,le=100)):
-        return JSONResponse(notification_page(store,user(request),page,page_size),headers={'Cache-Control':'no-store, private'})
+        return JSONResponse(notification_page(store,user(request),page,page_size,read_only=is_preview(request)),headers={'Cache-Control':'no-store, private'})
 
     @router.post('/api/finance/notifications/read')
     async def mark_read(request: Request):

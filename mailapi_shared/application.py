@@ -86,6 +86,7 @@ from .mail_retention import retain_mail_records
 from .log_privacy import error_diagnostic, redact_log_text, safe_traceback
 from .login_audit import LoginAuditMiddleware, configure_login_audit
 from .console_page import prepare_console
+from .user_preview import READ_ONLY, establish_preview, is_preview, mail_metadata, reject_write_or_secret, scoped_url
 from .configuration import dotenv_entries
 from .workspace_config import workspace_enabled
 from .auth_artifact_versions import AuthArtifactVersionStore
@@ -2614,17 +2615,16 @@ def request_access_ok(request: FastAPIRequest) -> bool:
 
 
 def can_access_resource(request: FastAPIRequest, key: str) -> bool:
-    if request_access_role(request) == "admin" and not is_user_preview(request):
+    if request_access_role(request) == "admin":
         return True
     user = getattr(request.state, "site_user", None)
     if not user:
         return False
-    subject_id = request.query_params.get("user_id", user["id"]) if is_user_preview(request) else user["id"]
-    return request.app.state.site_accounts.resource_allowed(subject_id, key)
+    return request.app.state.site_accounts.resource_allowed(user["id"], key)
 
 
 def can_access_account(request: FastAPIRequest, email: str) -> bool:
-    if request_access_role(request) == "admin" and not is_user_preview(request):
+    if request_access_role(request) == "admin":
         return True
     account = CREDENTIAL_STORE.account_for_login(email)
     if not account or not can_access_resource(request, "gpt:" + account["key"]):
@@ -2636,7 +2636,7 @@ def can_access_mailbox(request: FastAPIRequest, mailbox_id: str) -> bool:
     cfg = find_mail_account(mailbox_id)
     if cfg and cfg.get("owner_group_id"):
         return can_access_group_mailbox(request, cfg)
-    if request_access_role(request) == "admin" and not is_user_preview(request):
+    if request_access_role(request) == "admin":
         return True
     cfg = find_mail_account(mailbox_id)
     if cfg and can_access_mailbox_resource(request, cfg):
@@ -2649,19 +2649,13 @@ def can_access_mailbox(request: FastAPIRequest, mailbox_id: str) -> bool:
 def can_access_mailbox_resource(request: FastAPIRequest, cfg: AccountConfig) -> bool:
     if cfg.get("owner_group_id"):
         return can_access_group_mailbox(request, cfg)
-    if request_access_role(request) == "admin" and not is_user_preview(request):
+    if request_access_role(request) == "admin":
         return True
     return cfg.get("listed") is True and can_access_resource(request, mailbox_resource_key(cfg))
 
 
 def can_access_group_mailbox(request: FastAPIRequest, cfg: AccountConfig) -> bool:
     user = getattr(request.state, "site_user", None)
-    if is_user_preview(request):
-        if not user or user["role"] != "admin":
-            return False
-        subject = request.query_params.get("user_id", (user or {}).get("id"))
-        return any(item["id"] == cfg["owner_group_id"]
-                   for item in request.app.state.site_accounts.user_groups(subject))
     return group_member_allowed(request.app.state.site_accounts, user, cfg["owner_group_id"])
 
 
@@ -2694,7 +2688,7 @@ def mailbox_history(
         if records is None:
             records = load_code_history(cfg["name"])
             CODE_HISTORY[cfg["name"]] = records
-        return [dict(item) for item in recent_mail_records(records)
+        return [mail_metadata(dict(item)) for item in recent_mail_records(records)
                 if str(item.get("email") or "").casefold() == cfg["email"].casefold()
                 and (rule_id is None or item.get("rule_id") == rule_id)
                 and (not gpt_only or is_gpt_mail_result(item))]
@@ -2711,7 +2705,7 @@ def public_mailbox(
     if (not latest or (rule_id is not None and latest.get("rule_id") != rule_id)
             or (gpt_only and not is_gpt_mail_result(latest))):
         latest = next(iter(mailbox_history(cfg, gpt_only=gpt_only, rule_id=rule_id)), {})
-    return {
+    return mail_metadata({
         "name": cfg["name"], "email": cfg["email"], "provider": cfg.get("provider", "gmail"),
         "resource_key": mailbox_resource_key(cfg), "listed": cfg.get("listed") is True,
         **({"note": cfg.get("note", "")} if not gpt_only and rule_id is None else {}),
@@ -2721,18 +2715,17 @@ def public_mailbox(
         "result_value": latest.get("value") or latest.get("result_value") or latest.get("code") or latest.get("last_code"),
         "rule_id": latest.get("rule_id"), "rule_name": latest.get("rule_name"),
         "subject": latest.get("subject"), "updated_at": latest.get("created_at") or latest.get("updated_at"),
-    }
+    })
 
 
 def is_user_preview(request: FastAPIRequest) -> bool:
-    return request_access_role(request) == "admin" and request.query_params.get("preview") == "1"
+    return is_preview(request)
 
 
 def requires_admin_access(request: FastAPIRequest) -> bool:
     path = request.url.path
     return (
         path.startswith("/admin/")
-        or path == "/preview"
         or path in {"/static/admin.html", "/static/access.html"}
         or path == "/api/admin"
         or path.startswith("/api/admin/")
@@ -2761,6 +2754,11 @@ async def site_account_error(request: FastAPIRequest, error: SiteAccountError):
 async def access_guard(request: FastAPIRequest, call_next):
     path = request.url.path
     request.state.site_user = request.app.state.site_accounts.session_user(request.cookies.get(SESSION_COOKIE, ""))
+    try:
+        establish_preview(request)
+        reject_write_or_secret(request)
+    except SiteAccountError as error:
+        return JSONResponse({'detail': str(error), 'code': 'preview_unavailable' if error.status_code != 403 or not is_preview(request) else 'preview_read_only'}, status_code=error.status_code)
     callback = (
         path in {"/auth/callback", "/api/admin/outlook/auth/callback"}
         or path.startswith("/oauth2callback/")
@@ -2788,9 +2786,16 @@ async def access_guard(request: FastAPIRequest, call_next):
         if path.startswith("/api/"):
             return JSONResponse({"detail": "需要管理员权限" if role else "请先登录"}, status_code=403 if role else 401)
         if role:
-            return RedirectResponse("/", status_code=303)
+            return RedirectResponse(scoped_url(request, "/"), status_code=303)
         return RedirectResponse("/login", status_code=303)
-    return await call_next(request)
+    token = READ_ONLY.set(is_preview(request))
+    try:
+        response = await call_next(request)
+        if is_preview(request) and response.headers.get('location'):
+            response.headers['location'] = scoped_url(request, response.headers['location'])
+        return response
+    finally:
+        READ_ONLY.reset(token)
 
 
 def remove_google_auth_session(session: Dict[str, object]) -> None:
@@ -3641,9 +3646,6 @@ def index(request: FastAPIRequest):
 
 @app.get("/preview")
 def preview_page(request: FastAPIRequest):
-    target_id = request.query_params.get("user_id")
-    if target_id and not request.app.state.site_accounts.get_user(target_id):
-        return JSONResponse({"detail": "未找到预览账户"}, status_code=404)
     return render_index_page(request, preview=True)
 
 
@@ -3706,7 +3708,7 @@ def get_codes(request: FastAPIRequest):
         mailbox["name"] for account in visible_accounts if can_access_account(request, account["login"])
         for mailbox in account["mail"]
     }
-    administrator = request_access_role(request) == "admin" and not is_user_preview(request)
+    administrator = request_access_role(request) == "admin"
     with MAIL_ACCOUNTS_LOCK:
         accounts = {item["name"]: item for item in ACCOUNTS}
     data = [public_mailbox(cfg, gpt_only=True) for name, cfg in accounts.items()
@@ -3727,9 +3729,7 @@ def get_codes(request: FastAPIRequest):
 def get_mailbox_resources(request: FastAPIRequest):
     with MAIL_ACCOUNTS_LOCK:
         accounts = list(ACCOUNTS)
-    groups = visible_groups(request, is_user_preview) if not (
-        is_user_preview(request) and request.state.site_user["role"] != "admin"
-    ) else []
+    groups = visible_groups(request, is_user_preview)
     names = {group["id"]: group["name"] for group in groups}
     items = []
     for cfg in accounts:
@@ -4471,7 +4471,7 @@ def delete_unlinked_credentials(email: str) -> bool:
 
 
 def ensure_gpt_pool() -> None:
-    if CREDENTIAL_STORE.pool_ready:
+    if CREDENTIAL_STORE.pool_ready or READ_ONLY.get():
         return
     with MAIL_ACCOUNTS_LOCK:
         mail_accounts = [cfg for cfg in ACCOUNTS if not cfg.get('owner_group_id')]
@@ -4508,9 +4508,7 @@ def account_groups() -> List[Dict[str, Any]]:
 def get_accounts(request: FastAPIRequest):
     items = account_groups()
     items = [item for item in items if can_access_account(request, item["email"])]
-    if request.query_params.get("include_groups") == "1" and not (
-        is_user_preview(request) and request.state.site_user["role"] != "admin"
-    ):
+    if request.query_params.get("include_groups") == "1":
         with MAIL_ACCOUNTS_LOCK:
             mailboxes = [dict(cfg) for cfg in ACCOUNTS if cfg.get("owner_group_id")]
         for group in visible_groups(request, is_user_preview):

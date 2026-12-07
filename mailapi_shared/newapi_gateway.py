@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 import httpx
 import anyio
 
+from .user_preview import read_only
+
 
 class NewAPIError(ValueError):
     def __init__(self, message, status_code=502):
@@ -116,6 +118,11 @@ class NewAPIGateway:
     async def identity(self, user_id):
         config = self.config()
         origin = config['base_url'][:-3]
+        if read_only():
+            user = self.store.gateway_user(origin, user_id, create=False)
+            if not user or not user['initialized']:
+                raise NewAPIError('该账户尚无网关身份，只读预览不会初始化账户', 409)
+            return user
         lock = self.locks.setdefault(('identity',origin,user_id),asyncio.Lock())
         async with lock:
             user = self.store.gateway_user(origin,user_id)
@@ -208,7 +215,8 @@ class NewAPIGateway:
         rows = self.store.list_api_keys(user_id)
         own = [row for row in rows if row['provider']=='newapi' and row['engine_origin']==origin]
         remote = {}
-        if own:
+        linked = self.store.gateway_user(origin, user_id, create=False) if read_only() else None
+        if own and (not read_only() or (linked and linked['initialized'])):
             user = await self.identity(user_id)
             for page in range(1,11):
                 data = await self.request(user,'GET','/api/token/',params={'p':page,'page_size':100})
@@ -226,6 +234,8 @@ class NewAPIGateway:
             item['can_copy'] = bool(item['available_here'] and current and not row['revoked'])
             item['can_toggle'] = bool(item['available_here'] and current and not row['revoked'])
             item['can_edit'] = item['can_toggle']
+            if read_only():
+                item.update(can_copy=False, can_toggle=False, can_edit=False, revocable=False)
             item['pause_pending'] = bool(not row['enabled'] and not row['revoked'] and current and current.get('status')==1)
             if current:
                 item.update(remote_status=current.get('status'),used_quota=current.get('used_quota',0),remaining_quota=current.get('remain_quota',0),
@@ -331,6 +341,24 @@ class NewAPIGateway:
 
     async def models(self, user_id):
         from .api_catalog import catalog
+        config = self.config()
+        existing = self.store.gateway_user(config['base_url'][:-3], user_id, create=False) if read_only() else None
+        if read_only() and (not existing or not existing['initialized']):
+            # The engine exposes this catalog publicly; viewing a new account must not
+            # create an identity, allocate quota or borrow another website user's key.
+            try:
+                response = await self.client.get(config['base_url'][:-3] + '/api/pricing', headers={'Authorization': '', 'Cookie': ''})
+                response.raise_for_status()
+                pricing = response.json()
+                if not isinstance(pricing, dict) or pricing.get('success') is not True or not isinstance(pricing.get('data'), list):
+                    raise ValueError()
+            except (httpx.HTTPError, ValueError, TypeError):
+                raise NewAPIError('模型目录暂时不可用，请稍后重试') from None
+            groups = pricing.get('usable_group') or {}
+            names = [row['model_name'] for row in pricing['data'] if isinstance(row, dict)
+                     and isinstance(row.get('model_name'), str)
+                     and set(row.get('enable_groups') or []).intersection({*groups, 'all'})]
+            return catalog(names, groups, pricing, {}, {}, config['model_allowlist'])
         user = await self.identity(user_id)
         names, groups = await asyncio.gather(self.request(user,'GET','/api/user/models'), self.request(user,'GET','/api/user/self/groups'))
         pricing, status, performance = await asyncio.gather(
@@ -340,6 +368,13 @@ class NewAPIGateway:
 
     async def model_performance(self, user_id, name):
         from .api_catalog import performance_details
+        existing = self.store.gateway_user(self.config()['base_url'][:-3], user_id, create=False) if read_only() else None
+        if read_only() and (not existing or not existing['initialized']):
+            data = await self.models(user_id)
+            model = next((item for item in data['items'] if item['id'] == name), None)
+            if model is None:
+                raise NewAPIError('未找到可用模型', 404)
+            return {'id': name, 'summary': None, 'groups': [], 'series': []}
         user = await self.identity(user_id)
         names, groups = await asyncio.gather(self.request(user,'GET','/api/user/models'),self.request(user,'GET','/api/user/self/groups'))
         allowed = self.config()['model_allowlist']

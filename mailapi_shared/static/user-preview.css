@@ -1,0 +1,17 @@
+.user-preview-banner {
+  position: fixed; inset: 56px 0 auto; z-index: 85; box-sizing: border-box;
+  min-height: 42px; display: flex; align-items: center; gap: 14px; padding: 9px 24px;
+  border-bottom: 1px solid var(--theme-info-border, #c7d2fe);
+  background: var(--theme-info-bg, #eef2ff); color: var(--theme-text, #111827);
+  font-size: 13px; line-height: 24px;
+}
+.user-preview-banner strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-preview-banner span { color: var(--theme-muted, #606978); }
+.user-preview-banner a { margin-left: auto; white-space: nowrap; color: var(--test-purple, #4338ca); font-weight: 600; }
+body.user-preview.test-ui-page:not(.test-ui-login) { --test-header-height: 99px; }
+body.user-preview .test-ui-header { height: 56px; }
+body.user-preview [data-preview-disabled] { opacity: .5; cursor: not-allowed; }
+@media (max-width: 600px) {
+  .user-preview-banner { padding-inline: 12px; gap: 8px; }
+  .user-preview-banner span { display: none; }
+}

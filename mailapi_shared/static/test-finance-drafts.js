@@ -18,8 +18,9 @@ window.FinanceDrafts = (() => {
     if(!response.ok){const error=new Error(t(data.detail||'草稿保存失败，请重试'));error.status=response.status;throw error;}
     return data;
   }
-  function remember(id){try{id?sessionStorage.setItem('finance.active-draft',id):sessionStorage.removeItem('finance.active-draft');}catch{}}
+  function remember(id){if(window.SitePreview?.readOnly)return;try{id?sessionStorage.setItem('finance.active-draft',id):sessionStorage.removeItem('finance.active-draft');}catch{}}
   function schedule(){
+    if(window.SitePreview?.readOnly)return;
     if(!current||restoring||submitting||leaveDecision)return;
     clearTimeout(timer);
     if(dirty()){
@@ -28,6 +29,7 @@ window.FinanceDrafts = (() => {
     }else message(current.revision?'草稿已保存':'填写后自动保存草稿');
   }
   async function save(){
+    if(window.SitePreview?.readOnly)return;
     clearTimeout(timer);
     if(saving){await saving;return save();}
     if(!current||!dirty())return;
@@ -48,7 +50,7 @@ window.FinanceDrafts = (() => {
     })();
     await saving;
   }
-  async function flush(){clearTimeout(timer);do{await save();}while(dirty());}
+  async function flush(){if(window.SitePreview?.readOnly)return;clearTimeout(timer);do{await save();}while(dirty());}
   function begin(){
     clearTimeout(timer);current={id:crypto.randomUUID(),revision:0};restored={};savedFiles={};conflict=false;
     baseline=fingerprint(snapshot());message('填写后自动保存草稿');
@@ -63,7 +65,7 @@ window.FinanceDrafts = (() => {
       title.textContent=item.fields.project||t('未命名申请');title.dataset.i18nSkip='';
       meta.textContent=[t(item.fields.application_id?'编辑申请草稿':item.fields.on_behalf?'代提交草稿':'新申请草稿'),new Date(item.updated_at).toLocaleString(document.documentElement.lang)].join(' · ');
       text.append(title,meta);const actions=document.createElement('div');actions.className='actions';
-      const resume=document.createElement('button');resume.type='button';resume.textContent=t('继续填写');resume.addEventListener('click',()=>restore(item.id));
+      const resume=document.createElement('button');resume.type='button';resume.textContent=t(window.SitePreview?.readOnly?'查看草稿':'继续填写');resume.addEventListener('click',()=>restore(item.id));
       const remove=document.createElement('button');remove.type='button';remove.textContent=t('删除');remove.addEventListener('click',async()=>{
         $('fin-draft-delete-title').textContent=t('删除草稿');$('fin-draft-delete-dialog').showModal();
         $('fin-draft-delete-confirm').onclick=async()=>{
@@ -92,12 +94,13 @@ window.FinanceDrafts = (() => {
       }));
       await adapter.restore(item.fields,files);
       current={id:item.id,revision:item.revision};restored=files;savedFiles={...files};conflict=false;
-      baseline=fingerprint(snapshot());remember(id);message('草稿已恢复，请核对后提交');
+      baseline=fingerprint(snapshot());remember(id);message(window.SitePreview?.readOnly?'只读预览，不会保存草稿修改':'草稿已恢复，请核对后提交');
       $('fin-drafts-dialog').close();$('fin-draft-list-status').textContent='';
     }catch(error){$('fin-draft-list-status').textContent=error.message;if(!$('fin-drafts-dialog').open)$('fin-drafts-dialog').showModal();}
     finally{restoring=false;}
   }
   function decideLeave(){
+    if(window.SitePreview?.readOnly)return Promise.resolve(true);
     if(submitting||restoring)return Promise.resolve(false);
     if(!current||(!dirty()&&!saving))return Promise.resolve(true);
     if(leaveDecision)return leaveDecision.promise;
@@ -120,11 +123,11 @@ window.FinanceDrafts = (() => {
   document.addEventListener('finance:invoice-filled',schedule);
   $('finance-dialog').addEventListener('cancel',event=>{event.preventDefault();close();});
   $('finance-dialog').addEventListener('close',reset);
-  window.addEventListener('beforeunload',event=>{if(dirty()||saving||submitting){event.preventDefault();event.returnValue='';}});
+  window.addEventListener('beforeunload',event=>{if(!window.SitePreview?.readOnly&&(dirty()||saving||submitting)){event.preventDefault();event.returnValue='';}});
   async function close(){if(await decideLeave())$('finance-dialog').close();}
   return {begin,file,close,load,
     async canLeave(){if(!await decideLeave())return false;if($('finance-dialog').open)$('finance-dialog').close();return true;},
-    async start(value){adapter=value;try{await load();let id;try{id=sessionStorage.getItem('finance.active-draft');}catch{}if(location.hash==='#view-finance'&&id&&items.some(item=>item.id===id))await restore(id);}catch(error){$('finance-status').textContent=error.message;}},
+    async start(value){adapter=value;try{await load();let id;if(!window.SitePreview?.readOnly)try{id=sessionStorage.getItem('finance.active-draft');}catch{}if(location.hash==='#view-finance'&&id&&items.some(item=>item.id===id))await restore(id);}catch(error){$('finance-status').textContent=error.message;}},
     async beforeSubmit(){submitting=true;$('finance-form').inert=true;await flush();return current?.revision?{id:current.id,revision:current.revision}:null;},
     afterSubmit(success=false){submitting=false;$('finance-form').inert=false;if(success){items=items.filter(item=>item.id!==current?.id);renderList();reset();}else if(current)schedule();}
   };

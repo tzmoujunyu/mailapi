@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from .site_accounts import SESSION_SECONDS, SiteAccountError
 from .web_security import LoginThrottle
 from .workspace_config import workspace_enabled
+from .user_preview import is_preview
 
 
 SESSION_COOKIE = "mailapi_session"
@@ -27,6 +28,10 @@ LOGIN_FAILURE_MESSAGES = {
 
 def themed_page(page, request):
     user = getattr(request.state, "site_user", None)
+    preview = getattr(request.state, 'user_preview', None)
+    if preview:
+        page = page.replace('<html ', '<html data-user-preview-id="' + escape(preview['user_id'], quote=True)
+                            + '" data-user-preview-name="' + escape(preview['username'], quote=True) + '" ', 1)
     theme = request.app.state.site_accounts.preferences(user["id"])["theme"] if user else "system"
     page = page.replace('data-theme="system"', f'data-theme="{theme}"', 1).replace(
         'data-theme-account=""', 'data-theme-account="signed-in"' if user else 'data-theme-account=""', 1,
@@ -41,10 +46,9 @@ def themed_page(page, request):
             page = page.replace('data-test-view="' + page_name + '"',
                                 'data-test-view="' + page_name + '" data-test-account-id="' + escape(user["id"], quote=True)
                                 + '" data-test-account-role="' + escape(user["role"], quote=True) + '"', 1)
-            if path == "/preview":
-                subject_id = request.query_params.get("user_id") or user["id"]
-                page = page.replace('data-test-view="home"',
-                                    'data-test-view="home" data-test-preview-user="' + escape(subject_id, quote=True) + '"', 1)
+            if preview:
+                page = page.replace('data-test-view="' + page_name + '"',
+                                    'data-test-view="' + page_name + '" data-test-preview-user="' + escape(user['id'], quote=True) + '"', 1)
         language = request.app.state.site_accounts.interface_preferences(user["id"])["language"] if user else "zh-CN"
         page = page.replace('lang="zh-CN"', f'lang="{language}" data-interface-language="{language}"', 1)
         page = page.replace("<head>", '<head><script src="/static/test-i18n-en.js" defer></script><script src="/static/test-i18n.js" defer></script>', 1)
@@ -97,6 +101,8 @@ def themed_page(page, request):
             page = page.replace('<title>MailAPI 测试版</title>', '<title>MILVLG</title>')
             page = page.replace('aria-label="测试版导航"', 'aria-label="网站导航"').replace('aria-label="MailAPI 测试版"', 'aria-label="MILVLG"')
             page = page.replace('<p class="api-hint">测试版 API：请确认渠道配置，模拟上游数据仅供功能验证。</p>', '')
+    if preview:
+        page = page.replace('<head>', '<head><script src="/static/user-preview.js" defer></script><link rel="stylesheet" href="/static/user-preview.css">', 1)
     return page
 
 
@@ -218,7 +224,10 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
 
     @router.get("/api/auth/me")
     def me(request: Request):
-        return {"user": request.state.site_user, "groups": store(request).user_groups(user_id(request))}
+        result = {"user": request.state.site_user, "groups": store(request).user_groups(user_id(request))}
+        if is_preview(request):
+            result['preview'] = request.state.user_preview
+        return result
 
     @router.get("/api/auth/preferences")
     def preferences(request: Request):
