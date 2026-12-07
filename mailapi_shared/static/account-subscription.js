@@ -13,9 +13,11 @@ function subscriptionExpiry(expiresAt, expiresOn, now = new Date()) {
 function renderAccountSubscription(item, escapeHtml, now = new Date()) {
   const start = item.subscription_started_on;
   const manualEnd = item.subscription_expires_on || item.subscription_ends_on;
-  const snapshots = (item.codex || []).map(account => account.subscription).filter(value => value?.source === 'id_token');
-  const automatic = snapshots.find(value => value.available === true
-    && Number.isFinite(value.expires_at));
+  const accounts = (item.codex || []).filter(account => account.subscription?.source === 'id_token');
+  const snapshots = accounts.map(account => account.subscription);
+  const automaticAccount = accounts.find(account => account.subscription.available === true
+    && Number.isFinite(account.subscription.expires_at));
+  const automatic = automaticAccount?.subscription;
   const latest = snapshots.reduce((found, value) => (value.checked_at || 0) > (found?.checked_at || 0) ? value : found, null);
   const inspected = automatic || latest || snapshots[0];
   const checked = inspected?.checked_at;
@@ -29,21 +31,28 @@ function renderAccountSubscription(item, escapeHtml, now = new Date()) {
     const reason = inspected?.unavailable_reason;
     note = `；${reasons[reason] || '授权日期不可用'}，${manual ? '已回退手填' : '请管理员补充'}`;
   }
-  const metadata = `<div class="subscription-meta">授权上次核对：${escapeHtml(checkedText + note)}</div>`;
-  const expiry = subscriptionExpiry(automatic?.expires_at, manualEnd, now);
-  if (!expiry) return `<div class="subscription-time muted"><div data-ui-text>订阅到期：未设置</div><details class="subscription-details"><summary>日期详情</summary>${metadata}</details></div>`;
-  let displayDate = expiry.date;
-  let source, title, label;
+  let metadata = `<div class="subscription-meta">授权上次核对：${escapeHtml(checkedText + note)}</div>`;
+  const lines = [];
   if (automatic) {
-    source = '授权文件 ID Token（到期日）';
-    label = '订阅到期';
-    title = `${source}：${expiry.end.toLocaleString()}；上次核对：${checkedText}`;
-  } else {
-    const direct = Boolean(item.subscription_expires_on);
-    if (!direct) displayDate = start.slice(2).replaceAll('-', '.');
-    source = direct ? '手填到期日' : '手填开通日';
-    label = direct ? '订阅到期' : '订阅开通';
-    title = `${source}计算到期：${manualEnd}`;
+    const expiry = subscriptionExpiry(automatic.expires_at, null, now);
+    const login = String(item.login || item.email || '').trim().toLowerCase();
+    const linked = String(automaticAccount.email || '').trim().toLowerCase();
+    const history = automaticAccount.reauth_required || Boolean(login && linked && login !== linked);
+    const source = `授权文件 ID Token（到期日）${history ? ' · 历史记录，待核对' : ''}`;
+    const remaining = history && expiry.remaining === '已到期' ? '原记录已到期' : expiry.remaining;
+    const title = `${source}：${expiry.end.toLocaleString()}；上次核对：${checkedText}`;
+    lines.push(`<div class="subscription-expiry${history ? ' subscription-history' : expiry.due ? ' subscription-due' : ''}" title="${escapeHtml(title)}">${history ? '授权记录到期' : '订阅到期'}：${escapeHtml(expiry.date)} (${remaining})<span class="subscription-origin">${history ? '授权文件 · 历史记录' : '授权文件'}</span></div>`);
+    metadata = `<div class="subscription-source">${escapeHtml(source)}；此日期来自授权记录，不代表实时订阅查验。</div>${metadata}`;
   }
-  return `<div class="subscription-time"><div class="subscription-expiry${expiry.due ? ' subscription-due' : ''}" title="${escapeHtml(title)}">${label}：${escapeHtml(displayDate)} (${expiry.remaining})</div><details class="subscription-details"><summary>日期详情</summary><div class="subscription-source">${escapeHtml(source)}</div>${metadata}</details></div>`;
+  const manualExpiry = subscriptionExpiry(undefined, manualEnd, now);
+  if (manualExpiry) {
+    const direct = Boolean(item.subscription_expires_on);
+    const displayDate = direct ? manualExpiry.date : start.slice(2).replaceAll('-', '.');
+    const source = direct ? '手填到期日' : '手填开通日';
+    const label = `${automatic ? '手填' : ''}${direct ? '订阅到期' : '订阅开通'}`;
+    lines.push(`<div class="subscription-expiry${manualExpiry.due ? ' subscription-due' : ''}" title="${escapeHtml(`${source}计算到期：${manualEnd}`)}">${label}：${escapeHtml(displayDate)} (${manualExpiry.remaining})<span class="subscription-origin">${source}</span></div>`);
+    metadata += `<div class="subscription-source">${source}计算到期：${escapeHtml(manualEnd)}</div>`;
+  }
+  if (!lines.length) lines.push('<div class="muted" data-ui-text>订阅到期：未设置</div>');
+  return `<div class="subscription-time">${lines.join('')}<details class="subscription-details"><summary>日期详情</summary>${metadata}</details></div>`;
 }

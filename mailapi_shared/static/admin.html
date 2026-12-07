@@ -410,6 +410,10 @@
       <form id="gpt-account-form" class="password-form">
         <h2 id="gpt-account-title">添加 GPT 账号</h2>
         <label>登录账号（邮箱或用户名）<input id="gpt-login" autocomplete="off" maxlength="120" required /></label>
+        <div id="gpt-codex-check" class="codex-link-check" hidden>
+          <p id="gpt-codex-identity" role="status"></p>
+          <label id="gpt-codex-confirm" class="codex-link-confirm" hidden><input id="gpt-codex-ack" type="checkbox" />已核对关联的 Codex 授权，确认修改登录账号</label>
+        </div>
         <label>GPT 密码（选填）<input id="gpt-initial-password" type="password" autocomplete="new-password" maxlength="4096" /></label>
         <div id="gpt-password-backfill-field" data-console-public hidden>
           <div class="actions">
@@ -419,7 +423,7 @@
         </div>
         <label>身份验证器密钥（选填）<input id="gpt-initial-secret" autocomplete="off" spellcheck="false" maxlength="4096" /></label>
         <div id="gpt-subscription-status"></div>
-        <label>手填订阅到期日（选填）<input id="gpt-subscription-end" type="date" /><small class="muted">授权文件提供有效到期日时优先显示自动日期。清空可移除手填日期。</small></label>
+        <label>手填订阅到期日（选填）<input id="gpt-subscription-end" type="date" /><small class="muted">手填日期与授权文件日期分别显示来源。清空可移除手填日期。</small></label>
         <label class="checkbox-label" data-console-public><input id="gpt-initial-listed" type="checkbox" checked />上架到账号主页</label>
         <p class="muted" data-console-public>编辑时密码和验证器留空可保留原值。主页按分组授权展示账号。</p><p class="muted" data-console-private hidden>密码和 2FA 留空保留原值。账号仅在当前小组共享。</p>
         <p id="gpt-account-error" class="bad" role="alert"></p>
@@ -665,6 +669,7 @@
     <script src="/static/coding-plan-quota.js"></script>
     <script src="/static/coding-plan-config.js"></script>
     <script src="/static/account-subscription.js"></script>
+    <script src="/static/account-auth-check.js"></script>
     <script src="/static/codex-tip-content.js"></script>
     <script src="/static/codex-tip-format.js"></script>
     <script src="/static/console-scope.js"></script>
@@ -1399,11 +1404,7 @@
         return String(item.chatgpt_plan_type || subscription.account_plan_type || subscription.plan_type || 'free').toUpperCase();
       }
 
-      function quotaCell(usage) {
-        if (usage?.used_percent == null) return '<span class="muted">未提供</span>';
-        const remain = Math.round(100 - Number(usage.used_percent));
-        return renderQuotaMeter('周额度', remain, [`${formatTime(usage.resets_at)} 重置`], escapeHtml) || '<span class="muted">未提供</span>';
-      }
+      function quotaCell(usage, item = {}) { return renderCodexQuota({ ...item, usage }, escapeHtml, formatTime); }
 
       function codexState(item) {
         if (item.reauth_required) return { text: '需重新授权', detail: 'Refresh Token 已失效', cls: 'bad' };
@@ -1435,7 +1436,7 @@
         const mailboxActions = `<details class="console-disclosure console-credential"><summary><span>监听邮箱</span><small class="${item.mail.length ? 'good' : 'muted'}">${item.mail.length ? item.mail.length + ' 个' : '未配置'}</small></summary><div class="actions">
           <button class="btn" type="button" data-listen-account="${escapeAttr(item.key)}">${item.mail.length ? '修改' : '添加'}</button></div></details>`;
         return `<tr data-item-action="[data-edit-gpt]" title="编辑 GPT 账号"><td><div class="account-line"><span class="email">${escapeHtml(item.login || item.email)}</span><span class="plan">${primary ? escapeHtml(codexPlan(primary)) : '无Codex'}</span></div><div class="muted">${primary ? 'Codex 已关联' : 'GPT 登录账号'}</div>${renderAccountSubscription(item, escapeHtml)}</td>
-          <td>${item.codex.length ? item.codex.map(account => quotaCell(account.usage)).join('<hr>') : '<span class="muted">未提供</span>'}</td>
+          <td>${item.codex.length ? item.codex.map(account => quotaCell(account.usage, account)).join('<hr>') : '<span class="muted">未提供</span>'}</td>
           <td>${credentialActions(item, 'password', 'GPT密码', 'gpt_password')}${credentialActions(item, 'totp', '身份验证器(2FA)', 'totp_secret')}${mailboxActions}</td>
           <td><div class="${listed ? 'good' : 'warn'}">${listed ? '已上架' : '已下架（仅管理员可用）'}</div>${codexStatuses || '<div class="muted">未关联 <span class="plan">Codex</span></div>'}${mailStatuses || '<div class="muted">无邮箱验证 <span class="plan" data-ui-text>邮箱</span></div>'}</td>
           <td><div class="actions"><button class="btn" data-edit-gpt="${escapeAttr(item.key)}">编辑账号</button>${refreshActions}</div><details class="console-disclosure console-more"><summary>更多操作</summary><div class="console-more-content"><div class="actions"><button class="btn" data-gpt-changes="${escapeAttr(item.key)}">修改记录</button><button class="btn" data-listing-account="${escapeAttr(item.key)}" data-listed="${!listed}">${listed ? '下架账号' : '上架账号'}</button></div>${codexActions}<div class="console-danger-actions"><button class="btn btn-danger" data-delete-account="${escapeAttr(item.key)}" data-email="${escapeAttr(item.email)}">删除 GPT 账号</button></div></div></details></td></tr>`;
@@ -1524,6 +1525,7 @@
 
       const gptDialog = document.getElementById('gpt-account-dialog');
       const gptForm = document.getElementById('gpt-account-form');
+      const gptLoginCheck = bindCodexLoginCheck('gpt');
       let editingGptKey = '';
       let originalGptExpiry = '';
       let originalGptRevision = '';
@@ -1534,6 +1536,7 @@
         gptForm.reset();
         document.getElementById('gpt-account-title').textContent = item ? '编辑 GPT 账号' : '添加 GPT 账号';
         document.getElementById('gpt-login').value = item?.login || item?.email || '';
+        gptLoginCheck.open(item);
         originalGptExpiry = item?.subscription_expires_on || item?.subscription_ends_on || '';
         document.getElementById('gpt-subscription-end').value = originalGptExpiry;
         const subscriptionStatus = document.getElementById('gpt-subscription-status');
@@ -1561,6 +1564,7 @@
       });
       gptForm.addEventListener('submit', async event => {
         event.preventDefault();
+        if (!gptLoginCheck.validate()) { document.getElementById('gpt-account-error').textContent = '请先核对关联的 Codex 授权并勾选确认。'; return; }
         const key = editingGptKey;
         const payload = {
           login: document.getElementById('gpt-login').value,

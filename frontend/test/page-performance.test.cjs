@@ -118,7 +118,7 @@ async function application(t, file) {
   w.HTMLElement.prototype.scrollIntoView = () => {};
   w.Range.prototype.getClientRects = () => [];
   w.Range.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
-  for (const name of ['coding-plan-quota.js', 'coding-plan-config.js', 'account-subscription.js', 'codex-tip-content.js', 'codex-tip-format.js']) w.eval(source(name));
+  for (const name of ['coding-plan-quota.js', 'coding-plan-config.js', 'account-subscription.js', 'account-auth-check.js', 'codex-tip-content.js', 'codex-tip-format.js']) w.eval(source(name));
   if (file === 'admin.html') {
     w.eval(source('management-tabs.js'));
     w.eval(source('management-search.js'));

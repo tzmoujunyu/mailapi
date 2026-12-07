@@ -4,6 +4,7 @@
   const group = scope.dataset.groupId;
   document.querySelectorAll('[data-console-public] [data-search-scope]').forEach(element => element.removeAttribute('data-search-scope'));
   const node = id => document.getElementById(id);
+  const gptLoginCheck = bindCodexLoginCheck('gpt');
   const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[character]));
   const path = suffix => `/api/group-gpt/${encodeURIComponent(group)}${suffix}`;
   const button = (action, label, key, extra = '') => `<button type="button" class="btn${['delete','mail-delete','auth-remove','clear-password','clear-secret'].includes(action) ? ' btn-danger' : ''}" data-private-action="${action}" data-key="${escape(key)}" ${extra}>${label}</button>`;
@@ -47,8 +48,7 @@
   }
   function render() {
     const rows = accounts.map(item => {
-      const quota = item.codex.map(record => record.usage?.used_percent == null ? '<span class="muted">未提供</span>' :
-        renderQuotaMeter('周额度', Math.round(100 - Number(record.usage.used_percent)), [], escape)).join('<hr>');
+      const quota = item.codex.map(record => renderCodexQuota(record, escape, value => new Date(value * 1000).toLocaleString('zh-CN', {hour12:false}))).join('<hr>');
       const secrets = [button('copy-login', '复制账号', item.key)];
       for (const [field, present, label] of [['password', item.has_gpt_password, '密码'], ['secret', item.has_totp_secret, '2FA']]) {
         secrets.push(`<details class="console-disclosure console-credential"><summary><span>${label}</span><small class="${present ? 'good' : 'muted'}">${present ? '已添加' : '未配置'}</small></summary><div class="actions">${present ? button(field === 'secret' ? 'totp-code' : 'password', `复制${label}`, item.key) : ''}${button(`edit-${field}`, present ? '修改' : '添加', item.key)}${present ? button(`clear-${field}`, '删除', item.key) : ''}</div></details>`);
@@ -76,6 +76,7 @@
     node('gpt-account-form').reset();
     node('gpt-account-title').textContent = item ? '编辑 GPT 账号' : '添加 GPT 账号';
     node('gpt-login').value = item?.login || '';
+    gptLoginCheck.open(item);
     node('gpt-subscription-end').value = item?.subscription_expires_on || item?.subscription_ends_on || '';
     node('gpt-subscription-status').innerHTML = item ? renderAccountSubscription(item, escape) : '';
     message('', false, 'gpt-account-error'); node('gpt-account-dialog').showModal();
@@ -109,6 +110,7 @@
   node('add-gpt-account').addEventListener('click', () => { if (!denied && !busy) openAccount(); });
   node('gpt-account-form').addEventListener('submit', event => {
     event.preventDefault();
+    if (!gptLoginCheck.validate()) { message('请先核对关联的 Codex 授权并勾选确认。', true, 'gpt-account-error'); return; }
     const item = editing;
     perform(async () => {
       const payload = {login:node('gpt-login').value, subscription_expires_on:node('gpt-subscription-end').value};

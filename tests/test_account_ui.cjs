@@ -32,6 +32,7 @@ function page(file, preview = false, previewUserId = '') {
     innerHTML: '', textContent: '', dataset: {}, value: '', listeners: {}, attributes: {},
     getAttribute(name) { return this.attributes[name] ?? null; },
     setAttribute(name, value) { this.attributes[name] = value; },
+    setCustomValidity(message) { this.validationMessage = message; },
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     querySelector() { return null; }, querySelectorAll() { return []; },
     showModal() { this.open = true; }, close() { this.open = false; }, focus() {}, reset() {},
@@ -62,7 +63,7 @@ function page(file, preview = false, previewUserId = '') {
   const sourceFile = process.env.MAILAPI_UI_ROOT ? file.replace(/^static\//, `${process.env.MAILAPI_UI_ROOT}/`) : file;
   const quotaScript = sourceFile.replace(/[^/]+$/, 'coding-plan-quota.js');
   vm.runInContext(fs.readFileSync(quotaScript, 'utf8'), context);
-  for (const name of ['coding-plan-config.js', 'account-subscription.js']) {
+  for (const name of ['coding-plan-config.js', 'account-subscription.js', 'account-auth-check.js']) {
     vm.runInContext(fs.readFileSync(sourceFile.replace(/[^/]+$/, name), 'utf8'), context);
   }
   let script = fs.readFileSync(sourceFile, 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
@@ -284,7 +285,7 @@ test('mailbox notes render as text and can be edited independently of listing an
   assert.ok(!app.calls.some(([url, options]) => /account-1\/(listing|enable|disable)$/.test(url) && options?.method !== 'GET'));
 });
 
-test('subscription dates label expiry and use old or undated authorization before the manual fallback', async () => {
+test('subscription dates keep both sources visible and qualify invalid authorization records', async () => {
   for (const file of ['static/index.html', 'static/admin.html']) {
     const app = page(file); await flush();
     const expiry = new Date(2026, 1, 28, 12).getTime() / 1000;
@@ -297,8 +298,10 @@ test('subscription dates label expiry and use old or undated authorization befor
     assert.match(html, /授权文件 ID Token（到期日）/);
     assert.match(html, /授权上次核对：/);
     assert.match(html, /subscription-due/);
-    assert.doesNotMatch(html, /25\.01\.31|已到期/);
-    assert.doesNotMatch(render(automatic, 22), /subscription-due/);
+    assert.match(html, /手填订阅开通：25\.01\.31 \(已到期\)/);
+    assert.match(html, /subscription-origin">授权文件/);
+    assert.match(html, /subscription-origin">手填开通日/);
+    assert.match(render(automatic, 22), /订阅到期：26\.02\.28 \(6 Day left\)/);
     assert.match(render(automatic, 28, 8), /1 Day left/);
     assert.match(render(automatic, 28, 12), /已到期/);
     html = render([{subscription:{}},...automatic]);
@@ -312,10 +315,13 @@ test('subscription dates label expiry and use old or undated authorization befor
     }
     html = render([{...automatic[0],subscription_error:'retired 403',reauth_required:true}]);
     assert.match(html, /授权文件 ID Token/);
+    assert.match(html, /授权记录到期：26\.02\.28/);
+    assert.match(html, /授权文件 · 历史记录/);
+    assert.match(html, /不代表实时订阅查验/);
     html = render([{subscription:{...automatic[0].subscription,checked_at:null}}]);
     assert.match(html, /授权文件 ID Token/);
     assert.match(html, /授权上次核对：无记录/);
-    assert.doesNotMatch(html, /手填开通日/);
+    assert.match(html, /手填开通日/);
     html = vm.runInContext(`renderAccountSubscription(${JSON.stringify({codex:[{subscription:{source:'id_token',available:false,checked_at:checked,unavailable_reason:'missing_dates'}}]})},escapeHtml,new Date(2026,1,23,12))`, app.context);
     assert.match(html, /未设置/);
     assert.match(html, /授权日期缺失/);
@@ -324,6 +330,79 @@ test('subscription dates label expiry and use old or undated authorization befor
     assert.match(html, /25\.01\.31 \(已到期\)/);
     assert.match(html, /手填开通日/);
   }
+});
+
+test('member and public-console email changes require checking linked Codex authorization', async () => {
+  for (const file of ['static/index.html', 'static/admin.html']) {
+    const app = page(file); await flush();
+    const home = file === 'static/index.html';
+    const prefix = home ? 'gpt-edit' : 'gpt';
+    if (home) await app.click('rows', '[data-edit-gpt-key]', {editGptKey: 'email:user@example.com'});
+    else await app.click('account-rows', '[data-edit-gpt]', {editGpt: 'email:user@example.com'});
+    const login = app.nodes.get(`${prefix}-login`), ack = app.nodes.get(`${prefix}-codex-ack`);
+    const form = app.nodes.get(home ? 'gpt-edit-form' : 'gpt-account-form');
+    const save = () => form.listeners.submit[0]({preventDefault() {}});
+    const writes = () => app.calls.filter(([,options]) => options?.method === 'PUT');
+    login.value = 'new-login@example.com';
+    login.listeners.input[0]();
+    assert.equal(app.nodes.get(`${prefix}-codex-check`).hidden, false);
+    assert.match(app.nodes.get(`${prefix}-codex-identity`).textContent, /user@example.com/);
+    await save(); await flush();
+    assert.equal(writes().length, 0);
+    assert.equal(ack.required, true);
+    ack.checked = true;
+    login.value = 'another-login@example.com';
+    login.listeners.input[0]();
+    assert.equal(ack.checked, false, 'changing the target again must require another check');
+    await save(); await flush();
+    assert.equal(writes().length, 0);
+    ack.checked = true;
+    await save(); await flush();
+    const payload = JSON.parse(writes()[0][1].body);
+    assert.equal(payload.login, 'another-login@example.com');
+    assert.equal(payload.revision, 'rev-1');
+    assert.equal(payload.codex_email, undefined, 'renaming must not rebind authorization');
+    assert.equal(payload.auth_json, undefined);
+  }
+});
+
+test('expired or failed quota snapshots are historical while current snapshots remain current', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const current = {usage_status: 'available', usage: {used_percent: 4, captured_at: now - 60, resets_at: now + 3600}};
+  for (const file of ['static/index.html', 'static/admin.html']) {
+    const app = page(file); await flush();
+    const render = item => vm.runInContext(`quotaCell(${JSON.stringify(item.usage)},${JSON.stringify(item)})`, app.context);
+    assert.doesNotMatch(render(current), /历史数据|原重置时间/);
+    assert.match(render(current), /更新于/);
+    for (const snapshot of [
+      {...current, reauth_required: true},
+      {...current, usage_error: 'HTTP 401'},
+      {...current, refresh_error: 'renewal failed'},
+      {...current, usage: {...current.usage, resets_at: now - 60}},
+    ]) {
+      const html = render(snapshot);
+      assert.match(html, /历史数据/);
+      assert.match(html, /历史周额度/);
+      assert.match(html, /96%/);
+      assert.match(html, /原重置时间/);
+      assert.match(html, /采集于/);
+      assert.doesNotMatch(html, /0min后刷新|更新于/);
+    }
+    assert.match(render({usage: null, reauth_required: true}), /未提供/);
+  }
+});
+
+test('failed authorization keeps its historical date and the independent manual expiry visible', async () => {
+  const app = page('static/index.html'); await flush();
+  const item = {login: 'new@example.test', subscription_expires_on: '2027-01-04', codex: [{email: 'old@example.test',
+    reauth_required: true, subscription: {source: 'id_token', available: true, expires_at: Date.UTC(2026, 11, 3) / 1000}}]};
+  app.context.item = item;
+  const html = vm.runInContext('renderAccountSubscription(item, escapeHtml, new Date(2026, 11, 7))', app.context);
+  assert.match(html, /授权记录到期：26\.12\.0[23] \(原记录已到期\)/);
+  assert.match(html, /手填订阅到期：27\.01\.04/);
+  assert.match(html, /授权文件 · 历史记录/);
+  assert.match(html, /手填到期日/);
+  assert.equal(JSON.stringify(app.context.item), JSON.stringify(item));
 });
 
 test('Coding Plan configuration follows the provider and keeps copy beside the masked key', async () => {

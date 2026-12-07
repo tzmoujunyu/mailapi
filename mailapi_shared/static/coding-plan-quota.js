@@ -18,6 +18,26 @@ function renderQuotaMeter(label, remaining, details, escapeHtml) {
   </div>`;
 }
 
+function codexQuotaHistoryReason(item, now = Date.now() / 1000) {
+  if (item.reauth_required) return '授权失效，重新授权并刷新后可确认当前额度';
+  if (item.usage_error || item.error || item.refresh_error) return '最近查询失败，刷新后可确认当前额度';
+  if (Number.isFinite(item.usage?.resets_at) && item.usage.resets_at <= now) return '该额度周期已结束，等待刷新确认';
+  return '';
+}
+
+function renderCodexQuota(item, escapeHtml, formatTime) {
+  const usage = item.usage;
+  if (usage?.used_percent == null) return '<span class="muted">未提供</span>';
+  const reason = codexQuotaHistoryReason(item);
+  const details = usage.resets_at ? [`${reason ? '原重置时间：' : '重置时间：'}${formatTime(usage.resets_at)}`] : [];
+  const meter = renderQuotaMeter(reason ? '历史周额度' : '周额度', Math.round(100 - Number(usage.used_percent)), details, escapeHtml);
+  if (!meter) return '<span class="muted">未提供</span>';
+  const captured = usage.captured_at ? formatTime(usage.captured_at) : '无记录';
+  const updated = `<div class="muted quota-captured">${reason ? '采集于' : '更新于'} ${escapeHtml(captured)}</div>`;
+  if (!reason) return meter + updated;
+  return `<div class="quota-history" role="note"><span class="quota-history-label">历史数据</span>${meter}${updated}<div class="muted">${escapeHtml(reason)}</div></div>`;
+}
+
 function renderCodingPlanQuota(item, escapeHtml, formatTime) {
   if (!item.provider) return '<span class="muted">未设置平台</span>';
 

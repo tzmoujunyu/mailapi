@@ -38,7 +38,7 @@ async function page(t, group = 'a') {
     return {ok:true,status:200,json:async () => data};
   };
   w.setInterval = callback => { timers.push(callback); return timers.length; };
-  for (const name of ['page-performance.js','coding-plan-quota.js','account-subscription.js','console-private.js']) w.eval(read(name));
+  for (const name of ['page-performance.js','coding-plan-quota.js','account-subscription.js','account-auth-check.js','console-private.js']) w.eval(read(name));
   // The public controller is included in the same compiled page, but must stay inactive.
   w.eval(read('admin.html').match(/<script>([\s\S]*?)<\/script>/)[1]);
   w.eval(read('management-tabs.js'));
@@ -66,6 +66,8 @@ test('editing and mailbox association use the displayed revision and only curren
   const {w,d,calls} = await page(t);
   d.querySelector('[data-private-action="edit"]').click();
   d.getElementById('gpt-login').value = 'renamed@example.test';
+  d.getElementById('gpt-login').dispatchEvent(new w.Event('input'));
+  d.getElementById('gpt-codex-ack').checked = true;
   d.getElementById('gpt-account-form').dispatchEvent(new w.Event('submit',{cancelable:true}));
   await flush(); await flush();
   const saved = calls.find(([url,options]) => url.endsWith('/accounts/same-key') && options.method === 'PUT');
@@ -79,6 +81,34 @@ test('editing and mailbox association use the displayed revision and only curren
   await flush(); await flush();
   const associations = calls.filter(([url,options]) => url.endsWith('/accounts/same-key') && options.method === 'PUT');
   assert.deepEqual(JSON.parse(associations.at(-1)[1].body), {revision:'rev-one',mailbox_ids:['mail-one']});
+});
+
+test('private account rename checks its own authorization and shows expired quotas as history', async t => {
+  const {w,d,calls,state,timers} = await page(t);
+  Object.assign(state.items[0].codex[0], {email: 'old@example.test', reauth_required: true,
+    usage: {used_percent: 4, captured_at: 1795598092, resets_at: 1796058222}});
+  timers[0](); await flush(); await flush();
+  assert.match(d.getElementById('account-rows').textContent, /历史数据/);
+  assert.match(d.getElementById('account-rows').textContent, /采集于/);
+  d.querySelector('[data-private-action="edit"]').click();
+  assert.equal(d.getElementById('gpt-codex-check').hidden, false);
+  assert.match(d.getElementById('gpt-codex-identity').textContent, /old@example.test.*workspace-a/);
+  assert.equal(d.getElementById('gpt-codex-confirm').hidden, true, 'existing mismatch alone does not block other edits');
+  d.getElementById('gpt-login').value = 'renamed@example.test';
+  d.getElementById('gpt-login').dispatchEvent(new w.Event('input'));
+  const submit = () => d.getElementById('gpt-account-form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  submit(); await flush();
+  assert.equal(calls.some(([,options]) => options.method === 'PUT'), false);
+  assert.match(d.getElementById('gpt-account-error').textContent, /核对关联/);
+  assert.match(d.getElementById('gpt-codex-ack').validationMessage, /核对关联/);
+  d.getElementById('gpt-codex-ack').checked = true;
+  d.getElementById('gpt-codex-ack').dispatchEvent(new w.Event('change'));
+  assert.equal(d.getElementById('gpt-codex-ack').validationMessage, '');
+  submit(); await flush(); await flush();
+  const saved = calls.find(([url,options]) => url.endsWith('/accounts/same-key') && options.method === 'PUT');
+  assert.ok(saved);
+  assert.equal(JSON.parse(saved[1].body).login, 'renamed@example.test');
+  assert.equal(saved[0], '/api/group-gpt/a/accounts/same-key');
 });
 
 test('copying credentials reads them on demand and identical account keys in another scope use its own API', async t => {

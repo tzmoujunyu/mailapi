@@ -221,9 +221,13 @@
       <p class="muted">保存后立即更新共享账号信息。密码和 2FA 留空可保留原值。</p>
       <form id="gpt-edit-form">
         <label>登录账号（邮箱或用户名）<input id="gpt-edit-login" autocomplete="off" maxlength="120" required /></label>
+        <div id="gpt-edit-codex-check" class="codex-link-check" hidden>
+          <p id="gpt-edit-codex-identity" role="status"></p>
+          <label id="gpt-edit-codex-confirm" class="codex-link-confirm" hidden><input id="gpt-edit-codex-ack" type="checkbox" />已核对关联的 Codex 授权，确认修改登录账号</label>
+        </div>
         <label>GPT 密码<input id="gpt-edit-password" type="password" autocomplete="new-password" maxlength="4096" /></label>
         <label>2FA 密钥<input id="gpt-edit-secret" type="password" autocomplete="off" maxlength="4096" /></label>
-        <label>手填订阅到期日<input id="gpt-edit-expiry" type="date" /><small class="muted">授权文件有有效到期日时优先显示自动日期。清空可移除手填日期。</small></label>
+        <label>手填订阅到期日<input id="gpt-edit-expiry" type="date" /><small class="muted">手填日期与授权文件日期分别显示来源。清空可移除手填日期。</small></label>
         <button class="small-btn" type="submit">保存账号信息</button>
       </form>
       <form id="gpt-edit-auth-form">
@@ -238,6 +242,7 @@
     <script src="/static/coding-plan-quota.js"></script>
     <script src="/static/coding-plan-config.js"></script>
     <script src="/static/account-subscription.js"></script>
+    <script src="/static/account-auth-check.js"></script>
     <script src="/static/vendor/photoswipe/photoswipe.js"></script>
     <script src="/static/codex-tip-content.js"></script>
     <script>
@@ -291,8 +296,6 @@
       function escapeAttr(value) { return escapeHtml(value).replace(/"/g, '&quot;'); }
       function formatDateTime(value) { if (!value) return '-'; const date = new Date(value); return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('zh-CN', { hour12: false }); }
       function formatTsSeconds(value) { return value ? formatDateTime(Number(value) * 1000) : '-'; }
-      function resetRemain(value) { if (!value) return '未知'; const minutes = Math.ceil(Math.max(0, Number(value) - Date.now() / 1000) / 60); const days = Math.floor(minutes / 1440); const hours = Math.floor((minutes % 1440) / 60); return days ? `${days}d${hours}h` : (hours ? `${hours}h${minutes % 60}min` : `${minutes}min`); }
-
       function planValue(item) { const subscription = item.subscription || {}; if (item.reauth_required && !subscription.plan_type && !subscription.account_plan_type) return 'unknown'; return String(item.chatgpt_plan_type || subscription.account_plan_type || subscription.plan_type || '-').toLowerCase(); }
       function planBadge(item, missing = false) {
         const plan = planValue(item);
@@ -312,18 +315,12 @@
         else if (row.codex) detail = 'Codex 已关联';
         const reset = item.reset_credits; const resetText = reset && Number.isFinite(reset.available) ? `${reset.available}张重置卡${reset.earliest_expires_at ? `（最早${formatTsSeconds(reset.earliest_expires_at)}到期）` : ''}` : ''; return `<div class="account-main"><span class="account-email">${escapeHtml(email)}</span>${planBadge(item, !row.codex)}</div><div class="muted">${escapeHtml(detail)} · ${escapeHtml(row.credentials.private_group_name || '网站分配')}</div>${renderAccountSubscription(row.credentials, escapeHtml)}${resetText ? `<div class="muted">${escapeHtml(resetText)}</div>` : ''}`;
       }
-      function quotaCell(usage) {
-        if (usage?.used_percent == null) return '<span class="muted">未提供</span>';
-        const remain = Math.round(100 - Number(usage.used_percent));
-        const details = [formatTsSeconds(usage.resets_at), `${resetRemain(usage.resets_at)}后刷新`];
-        return renderQuotaMeter('7天', remain, details, escapeHtml) || '<span class="muted">未提供</span>';
-      }
+      function quotaCell(usage, item = {}) { return renderCodexQuota({ ...item, usage }, escapeHtml, formatTsSeconds); }
       function codexQuotaCell(item, accountKey) {
-        const checked = item.usage?.captured_at;
-        return `${quotaCell(item.usage)}<div class="quota-actions"><button class="small-btn" type="button"
+        return `${quotaCell(item.usage, item)}<div class="quota-actions"><button class="small-btn" type="button"
           data-codex-quota="${escapeAttr(item.id)}" data-gpt-key="${escapeAttr(accountKey)}"
           aria-label="刷新 ${escapeAttr(item.workspace_id || item.email || 'Codex')} 额度">↻ 刷新额度</button>
-          ${checked ? `<span class="muted">更新于 ${escapeHtml(formatTsSeconds(checked))}</span>` : ''}</div>`;
+          </div>`;
       }
       function statusReasonText(reason) {
         const normalized = String(reason || '').trim().toLowerCase();
@@ -395,7 +392,7 @@
         return `<tr class="detail-row"><td colspan="4"><div class="detail-panel">${loginLines ? `<div class="login-detail">${loginLines}</div>` : ''}${emailLine}</div></td></tr>`;
       }
       function resourceAccountAttributes(row, index) {
-        const usable = row.codexItems.filter(item => item.usage_status === 'available' && !item.reauth_required && !item.error);
+        const usable = row.codexItems.filter(item => item.usage_status === 'available' && !codexQuotaHistoryReason(item));
         const remaining = usable.map(item => item.usage?.used_percent).filter(Number.isFinite).map(value => Math.max(0, Math.min(100, 100 - value)));
         const automatic = row.codexItems.map(item => item.subscription).find(item => item?.source === 'id_token' && item.available === true && Number.isFinite(item.expires_at));
         const expiry = subscriptionExpiry(automatic?.expires_at, row.credentials.subscription_expires_on || row.credentials.subscription_ends_on);
@@ -589,6 +586,7 @@
       const gptEditError = document.getElementById('gpt-edit-error');
       const gptEditLogin = document.getElementById('gpt-edit-login');
       const gptEditExpiry = document.getElementById('gpt-edit-expiry');
+      const gptLoginCheck = bindCodexLoginCheck('gpt-edit');
       let gptEditTarget = null;
       let gptEditSaving = false;
 
@@ -598,6 +596,7 @@
         gptEditForm.reset();
         gptAuthForm.reset();
         gptEditLogin.value = gptEditTarget.login;
+        gptLoginCheck.open(gptEditTarget);
         gptEditExpiry.value = gptEditTarget.subscription_expires_on || gptEditTarget.subscription_ends_on || '';
         gptEditError.textContent = '';
         gptEditDialog.showModal();
@@ -631,6 +630,7 @@
       gptEditDialog.addEventListener('close', () => { gptEditForm.reset(); gptAuthForm.reset(); gptEditTarget = null; });
       gptEditForm.addEventListener('submit', event => {
         event.preventDefault();
+        if (!gptLoginCheck.validate()) { gptEditError.textContent = '请先核对关联的 Codex 授权并勾选确认。'; return; }
         saveGptEdit('info', target => {
           const payload = {};
           if (gptEditLogin.value !== target.login) payload.login = gptEditLogin.value;
