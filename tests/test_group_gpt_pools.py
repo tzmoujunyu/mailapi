@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from concurrent.futures import ThreadPoolExecutor
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
@@ -72,6 +74,7 @@ class GroupGPTPoolsTests(unittest.TestCase):
         self.stack.enter_context(patch.object(module, "CREDENTIAL_STORE", AccountCredentialStore(self.directory / "global.json")))
         self.stack.enter_context(patch.object(module, "ACCOUNTS", []))
         self.stack.enter_context(patch.object(module, "CODEX_ACCOUNTS", {}))
+        self.stack.enter_context(patch.object(module.ACCOUNT_CODEX_OAUTH, "sessions", {}))
         self.stack.enter_context(patch.object(module, "STATE", {}))
         self.stack.enter_context(patch.object(module, "CODE_HISTORY", {}))
         for name in ["save_mail_accounts", "start_mail_watcher", "stop_mail_watcher", "save_codex_accounts"]:
@@ -466,6 +469,215 @@ class GroupGPTPoolsTests(unittest.TestCase):
             self.assertEqual(self.client.post(target).status_code, 200)
             self.assertEqual(self.client.post(target).status_code, 200)
             upstream.assert_called_once()
+
+
+    def oauth_start(self, account, *, public=False, codex_id=None, group=None):
+        path = (f"/api/accounts/gpt/{account['key']}" if public else self.url(group, tail=f"/accounts/{account['key']}")) + '/codex-oauth'
+        response = self.client.post(path + '/start', json={'revision': account['revision'], **({'codex_id': codex_id} if codex_id else {})})
+        self.assertEqual(response.status_code, 200, response.text)
+        query = self.module.urllib.parse.parse_qs(self.module.urllib.parse.urlsplit(response.json()['auth_url']).query)
+        state = query['state'][0]
+        self.assertEqual(query['code_challenge_method'], ['S256'])
+        verifier = self.module.ACCOUNT_CODEX_OAUTH.sessions[state]['verifier']
+        self.assertEqual(query['code_challenge'][0], self.module.base64_url_no_pad(__import__('hashlib').sha256(verifier.encode()).digest()))
+        callback = f"http://localhost:1455/auth/callback?state={state}&code=fixture-code"
+        return path, callback, state
+
+    def public_oauth_account(self, login='shared@example.com'):
+        item = self.module.CREDENTIAL_STORE.save_account(None, {'login': login}, {})
+        self.site.save_group(self.admin['id'], self.a['id'], {'resource_keys': ['gpt:' + item['key']]}, {'gpt:' + item['key']})
+        return item
+
+    def test_oauth_private_success_survives_restart_without_public_credentials_or_tokens_in_response(self):
+        account = self.create()
+        path, callback, _ = self.oauth_start(account)
+        tokens = self.auth()['tokens']
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', return_value=tokens) as exchange:
+            response = self.client.post(path + '/complete', json={'callback_url': callback})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url': callback}).status_code, 404)
+            exchange.assert_called_once()
+        record = next(iter(GroupGPTPools(self.directory).get(self.a['id']).codex_records(account['key']).values()))
+        self.assertEqual(record['token']['refresh_token'], 'fixture-private-refresh')
+        self.assertNotIn('fixture-private-refresh', response.text)
+        self.assertEqual(self.module.CODEX_ACCOUNTS, {})
+        self.assertEqual(self.module.CREDENTIAL_STORE.list_accounts(), [])
+        self.module.save_codex_accounts.assert_not_called()
+        self.assertIn('reader', str(self.pools.get(self.a['id']).history(account['key'])))
+
+    def test_oauth_public_binds_the_existing_key_including_username_only_accounts(self):
+        for login in ['shared@example.com', 'team-login']:
+            with self.subTest(login=login), patch.object(self.module, 'save_codex_record_auth_file') as write:
+                self.module.CODEX_ACCOUNTS.clear()
+                self.module.CREDENTIAL_STORE._data = {'items': {}, 'history': {}}
+                account = self.public_oauth_account(login)
+                path, callback, _ = self.oauth_start(account, public=True)
+                with patch.object(self.module, 'exchange_codex_code_for_tokens', return_value=self.auth()['tokens']):
+                    response = self.client.post(path + '/complete', json={'callback_url': callback})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual([item['key'] for item in self.module.CREDENTIAL_STORE.list_accounts()], [account['key']])
+                self.assertEqual(self.module.CREDENTIAL_STORE.get(login, 'codex_email'), 'shared@example.com')
+                write.assert_called_once()
+                self.assertEqual(self.pools.get(self.a['id']).list_accounts(), [])
+                self.assertEqual([item['key'] for item in self.client.get('/api/accounts').json()['items']], [account['key']])
+
+    def test_oauth_wrong_email_or_selected_workspace_cannot_replace_existing_private_authorization(self):
+        account = self.upload(self.create()).json()['item']
+        before = self.pools.get(self.a['id']).codex_records(account['key'])
+        codex_id = next(iter(before))
+        path, callback, _ = self.oauth_start(account, codex_id=codex_id)
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', return_value=self.auth(workspace='other-workspace')['tokens']):
+            response = self.client.post(path + '/complete', json={'callback_url': callback})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(self.pools.get(self.a['id']).codex_records(account['key']), before)
+        other = self.create(login='different@example.com')
+        path, callback, _ = self.oauth_start(other)
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', return_value=self.auth()['tokens']):
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url': callback}).status_code, 409)
+        self.assertEqual(self.pools.get(self.a['id']).codex_records(other['key']), {})
+
+    def test_oauth_state_cannot_be_submitted_by_another_user_account_or_pool(self):
+        account = self.create()
+        other = self.create(login='another@example.com')
+        path, callback, state = self.oauth_start(account)
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', return_value=self.auth()['tokens']) as exchange:
+            wrong_account = self.url(tail=f"/accounts/{other['key']}/codex-oauth/complete")
+            self.assertEqual(self.client.post(wrong_account, json={'callback_url': callback}).status_code, 404)
+            self.login(self.admin_token)
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url': callback}).status_code, 404)
+            self.login(self.reader_token)
+            public = self.public_oauth_account()
+            wrong_pool = f"/api/accounts/gpt/{public['key']}/codex-oauth/complete"
+            self.assertEqual(self.client.post(wrong_pool, json={'callback_url': callback}).status_code, 404)
+            exchange.assert_not_called()
+            self.assertIn(state, self.module.ACCOUNT_CODEX_OAUTH.sessions)
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url': callback}).status_code, 200)
+
+    def test_oauth_rechecks_group_membership_after_the_provider_exchange(self):
+        account = self.create()
+        path, callback, _ = self.oauth_start(account)
+        def exchange(*_args):
+            self.site.save_group(self.admin['id'], self.a['id'], {'member_ids': []}, set())
+            return self.auth()['tokens']
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', side_effect=exchange):
+            response = self.client.post(path + '/complete', json={'callback_url': callback})
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(self.pools.get(self.a['id']).codex_records(account['key']), {})
+
+    def test_oauth_revoked_website_session_cannot_save_after_the_provider_exchange(self):
+        account = self.create()
+        path, callback, _ = self.oauth_start(account)
+        def exchange(*_args):
+            self.site.logout(self.reader_token)
+            return self.auth()['tokens']
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', side_effect=exchange):
+            response = self.client.post(path + '/complete', json={'callback_url':callback})
+        self.assertEqual(response.status_code,401,response.text)
+        self.assertEqual(self.pools.get(self.a['id']).codex_records(account['key']),{})
+
+    def test_oauth_rejects_stale_deleted_unlisted_and_expired_targets_before_exchange(self):
+        for action in ['edit', 'delete', 'expire', 'unlist']:
+            with self.subTest(action=action):
+                account = self.public_oauth_account() if action == 'unlist' else self.create(login=action + '@example.com')
+                path, callback, state = self.oauth_start(account, public=action == 'unlist')
+                store = self.module.CREDENTIAL_STORE if action == 'unlist' else self.pools.get(self.a['id'])
+                if action == 'edit':
+                    store.save_account(account['key'], {'login': 'changed@example.com'}, {}, actor={'source':'user','name':'reader','id':self.reader['id']})
+                elif action == 'delete':
+                    store.remove_account(account['key'], account['revision'])
+                elif action == 'unlist':
+                    store.save_account(account['key'], {'listed':False}, {}, actor={'source':'admin','name':'admin','id':self.admin['id']})
+                else:
+                    self.module.ACCOUNT_CODEX_OAUTH.sessions[state]['created'] -= 901
+                with patch.object(self.module, 'exchange_codex_code_for_tokens') as exchange:
+                    response = self.client.post(path + '/complete', json={'callback_url': callback})
+                self.assertIn(response.status_code, [404, 409], response.text)
+                exchange.assert_not_called()
+
+    def test_oauth_preview_and_cross_origin_requests_cannot_start_or_complete(self):
+        account = self.create()
+        path = self.url(tail=f"/accounts/{account['key']}/codex-oauth")
+        self.assertEqual(self.client.post(path + '/start', json={}).status_code, 409)
+        self.assertEqual(self.client.post(path + '/start', json={'revision':account['revision']}, headers={'Origin':'https://evil.example'}).status_code, 403)
+        self.login(self.admin_token)
+        preview = '?preview=1&user_id=' + self.reader['id']
+        for action in ['start', 'complete']:
+            self.assertEqual(self.client.post(path + '/' + action + preview, json={'revision':account['revision']}).status_code, 403)
+        self.assertEqual(self.module.ACCOUNT_CODEX_OAUTH.sessions, {})
+
+    def test_oauth_return_page_never_exchanges_or_saves_without_explicit_authenticated_submission(self):
+        account = self.create()
+        path, callback, state = self.oauth_start(account)
+        self.client.cookies.clear()
+        with patch.object(self.module, 'exchange_codex_code_for_tokens') as exchange:
+            response = self.client.get('/auth/callback?state=' + state + '&code=fixture-code')
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn('回到刚才 GPT 账号的授权窗口提交', response.text)
+            self.assertIn('no-store', response.headers['cache-control'])
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url':callback}).status_code, 401)
+            exchange.assert_not_called()
+        self.assertEqual(self.pools.get(self.a['id']).codex_records(account['key']), {})
+
+    def test_oauth_provider_failure_does_not_expose_errors_or_allow_replay(self):
+        account = self.create()
+        path, callback, _ = self.oauth_start(account)
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', side_effect=RuntimeError('fixture-secret-provider-content')) as exchange:
+            response = self.client.post(path + '/complete', json={'callback_url':callback})
+            self.assertEqual(response.status_code, 502)
+            self.assertNotIn('fixture-secret-provider-content', response.text)
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url':callback}).status_code, 404)
+            exchange.assert_called_once()
+
+    def test_oauth_parallel_return_submissions_exchange_the_code_only_once(self):
+        account = self.create()
+        path, callback, _ = self.oauth_start(account)
+        entered, release = threading.Event(), threading.Event()
+        tokens = self.auth()['tokens']
+        def exchange(*_args):
+            entered.set()
+            if not release.wait(3):
+                raise RuntimeError('test timeout')
+            return tokens
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', side_effect=exchange) as upstream, ThreadPoolExecutor() as executor:
+            first = executor.submit(self.client.post, path + '/complete', json={'callback_url':callback})
+            self.assertTrue(entered.wait(3))
+            try:
+                self.assertEqual(self.client.post(path + '/complete', json={'callback_url':callback}).status_code, 404)
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=3).status_code, 200)
+            upstream.assert_called_once()
+
+    def test_oauth_renamed_public_login_keeps_its_existing_codex_identity(self):
+        account = self.public_oauth_account()
+        with patch.object(self.module, 'save_codex_record_auth_file'), patch.object(self.module, 'exchange_codex_code_for_tokens', return_value=self.auth()['tokens']):
+            path, callback, _ = self.oauth_start(account, public=True)
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url':callback}).status_code, 200)
+            store = self.module.CREDENTIAL_STORE
+            changed = store.save_account(account['key'], {'login':'renamed@example.com'}, {}, actor={'id':self.reader['id'],'name':'reader','source':'user'})
+            path, callback, state = self.oauth_start(changed, public=True)
+            self.assertEqual(self.module.ACCOUNT_CODEX_OAUTH.sessions[state]['target']['email'], 'shared@example.com')
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url':callback}).status_code, 200)
+        self.assertEqual(store.get('renamed@example.com','codex_email'),'shared@example.com')
+        self.assertEqual(len(store.list_accounts()),1)
+
+    def test_oauth_same_codex_identity_in_different_groups_keeps_independent_tokens(self):
+        first = self.create()
+        self.login(self.admin_token)
+        second = self.create(self.b)
+        first_path, first_callback, _ = self.oauth_start(first)
+        second_path, second_callback, _ = self.oauth_start(second, group=self.b)
+        tokens = self.auth()['tokens']
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', side_effect=[
+            {**tokens,'refresh_token':'fixture-a-refresh'}, {**tokens,'refresh_token':'fixture-b-refresh'},
+        ]):
+            self.assertEqual(self.client.post(first_path + '/complete', json={'callback_url':first_callback}).status_code,200)
+            self.assertEqual(self.client.post(second_path + '/complete', json={'callback_url':second_callback}).status_code,200)
+        a = next(iter(self.pools.get(self.a['id']).codex_records(first['key']).values()))
+        b = next(iter(self.pools.get(self.b['id']).codex_records(second['key']).values()))
+        self.assertEqual(a['token']['refresh_token'],'fixture-a-refresh')
+        self.assertEqual(b['token']['refresh_token'],'fixture-b-refresh')
+        self.assertEqual(self.module.CODEX_ACCOUNTS,{})
 
 
 if __name__ == "__main__":

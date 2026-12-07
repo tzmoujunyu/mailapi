@@ -29,6 +29,14 @@ def visible_groups(request, is_preview):
     return site.user_groups(user["id"])
 
 
+def authorized_group_pool(request, group_id, *, write=False, is_preview):
+    if write and is_preview(request):
+        raise SiteAccountError("预览模式无法管理小组账号", 403)
+    if not any(item["id"] == group_id for item in visible_groups(request, is_preview)):
+        raise SiteAccountError("未找到可访问的小组", 404)
+    return request.app.state.group_gpt_pools.get(group_id)
+
+
 def create_group_gpt_router(*, verify_auth, build_codex, public_codex,
                             refresh_codex, external_watchers, is_preview, mail_service):
     router = APIRouter()
@@ -37,11 +45,7 @@ def create_group_gpt_router(*, verify_auth, build_codex, public_codex,
         return visible_groups(request, is_preview)
 
     def authorize(request, group_id, *, write=False):
-        if write and is_preview(request):
-            raise SiteAccountError("预览模式无法管理小组账号", 403)
-        if not any(item["id"] == group_id for item in groups(request)):
-            raise SiteAccountError("未找到可访问的小组", 404)
-        return request.app.state.group_gpt_pools.get(group_id)
+        return authorized_group_pool(request, group_id, write=write, is_preview=is_preview)
 
     def actor(request):
         user = request.state.site_user

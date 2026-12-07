@@ -218,6 +218,7 @@
     <link rel="stylesheet" href="/static/quota.css">
     <link rel="stylesheet" href="/static/coding-plan-config.css">
     <link rel="stylesheet" href="/static/account-subscription.css">
+    <link rel="stylesheet" href="/static/account-codex-auth.css">
     <link rel="stylesheet" href="/static/codex-tips.css">
     <link rel="stylesheet" href="/static/theme.css">
     <script src="/static/theme.js" defer></script>
@@ -255,24 +256,11 @@
             <h2>GPT账号池</h2>
             <div class="actions">
               <button id="add-gpt-account" class="btn btn-primary" type="button">添加 GPT 账号</button>
-              <button class="btn" type="button" data-codex-auth="admin-import" data-console-public>添加 Codex 账号</button>
             </div>
           </div>
           <p class="muted" data-console-public>支持用户名或邮箱，密码、身份验证器与监听邮箱按需配置。上架状态和分组控制主页可见性。</p><p class="muted" data-console-private hidden>当前小组成员共享账号与授权，接码邮箱仅可关联本组邮箱。密码和 2FA 留空保留原值。</p>
           <div id="gpt-message" class="message muted"></div>
           <div id="codex-message" class="message muted"></div>
-          <form id="codex-callback-form" data-console-public class="callback-submit">
-            <input
-              id="codex-callback-url"
-              type="url"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="Codex 授权返回链接"
-              aria-label="Codex 授权返回链接"
-              required
-            />
-            <button id="codex-callback-submit" class="btn" type="submit">提交返回链接</button>
-          </form>
           <div class="table-wrap">
             <table class="account-table">
               <thead><tr><th>账号</th><th>周额度</th><th>登录信息</th><th>状态</th><th>管理</th></tr></thead>
@@ -664,12 +652,37 @@
         <div class="dialog-actions"><button type="button" class="btn" data-close-pool="private-auth-dialog">关闭</button><button type="submit" class="btn btn-primary">保存授权</button></div>
       </form>
     </dialog>
+    <dialog id="account-codex-dialog" class="account-codex-dialog" aria-labelledby="account-codex-title">
+      <div class="account-codex-heading"><h2 id="account-codex-title">授权 Codex</h2><button id="account-codex-close" type="button">关闭</button></div>
+      <p id="account-codex-target" class="account-codex-target"></p>
+      <p id="account-codex-identity" class="account-codex-identity"></p>
+      <label>登录链接<input id="account-codex-url" readonly autocomplete="off" /></label>
+      <div class="account-codex-links">
+        <a id="account-codex-open" class="account-codex-primary" target="_blank" rel="noopener noreferrer" hidden>打开登录页面</a>
+        <button id="account-codex-copy" type="button" disabled>复制登录链接</button>
+        <button id="account-codex-retry" type="button">重新获取链接</button>
+      </div>
+      <form id="account-codex-web-form">
+        <label>完整返回链接<textarea id="account-codex-callback" rows="3" autocomplete="off" spellcheck="false" placeholder="登录后，粘贴浏览器地址栏中的完整返回链接" required></textarea></label>
+        <small class="muted">若返回页面无法打开，也可直接复制地址栏的完整链接，回到此处提交。</small>
+        <button id="account-codex-submit" class="account-codex-primary" type="submit">提交返回链接并保存</button>
+      </form>
+      <details id="account-codex-backup"><summary>上传 auth.json（备用）</summary>
+        <form id="account-codex-file-form">
+          <label>完整 auth.json<input id="account-codex-file" type="file" accept=".json,application/json" required /></label>
+          <small class="muted">上传当前账号及工作区的完整授权文件，仍会核对身份和所属资源池。</small>
+          <button id="account-codex-upload" type="submit">上传并保存授权</button>
+        </form>
+      </details>
+      <p id="account-codex-message" class="muted" role="status" aria-live="polite"></p>
+    </dialog>
     <!-- PERFORMANCE_MONITOR_SCRIPT -->
     <script src="/static/page-performance.js"></script>
     <script src="/static/coding-plan-quota.js"></script>
     <script src="/static/coding-plan-config.js"></script>
     <script src="/static/account-subscription.js"></script>
     <script src="/static/account-auth-check.js"></script>
+    <script src="/static/account-codex-auth.js"></script>
     <script src="/static/codex-tip-content.js"></script>
     <script src="/static/codex-tip-format.js"></script>
     <script src="/static/console-scope.js"></script>
@@ -690,9 +703,6 @@
       const gmailCallbackForm = document.getElementById('gmail-callback-form');
       const gmailCallbackUrl = document.getElementById('gmail-callback-url');
       const gmailCallbackSubmit = document.getElementById('gmail-callback-submit');
-      const codexCallbackForm = document.getElementById('codex-callback-form');
-      const codexCallbackUrl = document.getElementById('codex-callback-url');
-      const codexCallbackSubmit = document.getElementById('codex-callback-submit');
       const passwordDialog = document.getElementById('password-dialog');
       const passwordForm = document.getElementById('password-form');
       const passwordAccount = document.getElementById('password-account');
@@ -743,44 +753,7 @@
       const conditionAdd = document.getElementById('condition-add');
       let editingFilterId = '';
       let filters = [];
-      const codexAuthDialog = document.getElementById('codex-auth-dialog');
-      const codexAuthStatus = document.getElementById('codex-auth-status');
-      const codexAuthUrl = document.getElementById('codex-auth-url');
-      const codexAuthOpen = document.getElementById('codex-auth-open');
-      const codexAuthCopy = document.getElementById('codex-auth-copy');
-      let codexAuthRequest = 0;
 
-      async function openCodexAuth(button) {
-        const request = ++codexAuthRequest;
-        codexAuthUrl.value = ''; codexAuthOpen.hidden = true; codexAuthCopy.disabled = true;
-        codexAuthStatus.textContent = '正在准备授权链接…';
-        codexAuthDialog.showModal();
-        try {
-          let path = `/api/codex/auth/start?format=json&reason=${encodeURIComponent(button.dataset.codexAuth)}`;
-          if (button.dataset.id) path += `&account_id=${encodeURIComponent(button.dataset.id)}`;
-          const data = await api(path, { method: 'POST', signal: AbortSignal.timeout(15000) });
-          if (request !== codexAuthRequest) return;
-          if (!data.auth_url) throw new Error('未取得授权链接，请关闭后重试。');
-          codexAuthUrl.value = data.auth_url;
-          codexAuthOpen.href = data.auth_url; codexAuthOpen.hidden = false;
-          codexAuthCopy.disabled = false;
-          codexAuthStatus.textContent = '授权链接已准备好，请点击“打开登录页面”。';
-        } catch (error) {
-          if (request === codexAuthRequest) codexAuthStatus.textContent = error.name === 'TimeoutError' ? '获取授权链接超时，请关闭后重试。' : error.message;
-        }
-      }
-      document.getElementById('codex-auth-close').addEventListener('click', () => codexAuthDialog.close());
-      codexAuthDialog.addEventListener('close', () => {
-        codexAuthRequest++; codexAuthUrl.value = ''; codexAuthOpen.href = '';
-        codexAuthOpen.hidden = true; codexAuthCopy.disabled = true;
-      });
-      codexAuthCopy.addEventListener('click', async () => {
-        try {
-          if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(codexAuthUrl.value);
-          else { codexAuthUrl.focus(); codexAuthUrl.select(); if (!document.execCommand('copy')) throw new Error('copy failed'); }
-          codexAuthStatus.textContent = '授权链接已复制，请在浏览器中打开。';
-        } catch (error) { codexAuthUrl.focus(); codexAuthUrl.select(); codexAuthStatus.textContent = '请手动复制上方已选中的授权链接。'; }
-      });
 
 
       function escapeHtml(value) {
@@ -1207,28 +1180,6 @@
         }
       });
 
-      codexCallbackForm.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const callbackUrl = codexCallbackUrl.value.trim();
-        if (!callbackUrl) return;
-        try {
-          codexCallbackSubmit.disabled = true;
-          setMessage(codexMessage, '正在提交 Codex 授权返回链接...');
-          const data = await api('/api/codex/auth/complete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ callback_url: callbackUrl }),
-          });
-          codexCallbackUrl.value = '';
-          setMessage(codexMessage, data.detail || 'Codex 授权完成。');
-          await loadAccounts();
-        } catch (error) {
-          setMessage(codexMessage, error.message, true);
-        } finally {
-          codexCallbackSubmit.disabled = false;
-        }
-      });
-
       function closePasswordDialog() {
         passwordDialog.close();
         passwordInput.value = '';
@@ -1288,8 +1239,6 @@
       });
 
       document.addEventListener('click', async (event) => {
-        const authButton = event.target.closest('[data-codex-auth]');
-        if (authButton) { await openCodexAuth(authButton); return; }
         const totpButton = event.target.closest('[data-totp-action]');
         if (totpButton) {
           const action = totpButton.dataset.totpAction;
@@ -1430,7 +1379,7 @@
         }).join('');
         const mailStatuses = item.mail.map(mail => `<div class="${mail.enabled === false ? 'warn' : (/失败|异常|错误|重新授权/.test(mail.status) ? 'bad' : (/监测中|监听中/.test(mail.status) ? 'good' : 'warn'))}">${escapeHtml(mail.enabled === false ? '已停用' : mail.status || '未知')} <span class="plan" data-ui-text>邮箱</span></div>`).join('');
         const codexActions = item.codex.map(account => `<div class="actions"><span class="muted">Codex${item.codex.length > 1 ? ' · ' + escapeHtml(account.workspace_id || account.id) : ''}</span>
-          <button class="btn" type="button" data-codex-auth="admin-reauth" data-id="${escapeAttr(account.id)}">重新授权</button>
+          <button class="btn" type="button" data-account-codex-key="${escapeAttr(item.key)}" data-codex-id="${escapeAttr(account.id)}">重新授权</button>
           <button class="btn btn-danger" data-codex-action="delete" data-id="${escapeAttr(account.id)}">移除 Codex</button></div>`).join('');
         const refreshActions = item.codex.map(account => `<button class="btn" data-codex-action="refresh" data-id="${escapeAttr(account.id)}" ${item.codex.length > 1 ? `title="${escapeAttr(account.workspace_id || account.id)}"` : ''}>刷新额度</button>`).join('');
         const mailboxActions = `<details class="console-disclosure console-credential"><summary><span>监听邮箱</span><small class="${item.mail.length ? 'good' : 'muted'}">${item.mail.length ? item.mail.length + ' 个' : '未配置'}</small></summary><div class="actions">
@@ -1439,7 +1388,7 @@
           <td>${item.codex.length ? item.codex.map(account => quotaCell(account.usage, account)).join('<hr>') : '<span class="muted">未提供</span>'}</td>
           <td>${credentialActions(item, 'password', 'GPT密码', 'gpt_password')}${credentialActions(item, 'totp', '身份验证器(2FA)', 'totp_secret')}${mailboxActions}</td>
           <td><div class="${listed ? 'good' : 'warn'}">${listed ? '已上架' : '已下架（仅管理员可用）'}</div>${codexStatuses || '<div class="muted">未关联 <span class="plan">Codex</span></div>'}${mailStatuses || '<div class="muted">无邮箱验证 <span class="plan" data-ui-text>邮箱</span></div>'}</td>
-          <td><div class="actions"><button class="btn" data-edit-gpt="${escapeAttr(item.key)}">编辑账号</button>${refreshActions}</div><details class="console-disclosure console-more"><summary>更多操作</summary><div class="console-more-content"><div class="actions"><button class="btn" data-gpt-changes="${escapeAttr(item.key)}">修改记录</button><button class="btn" data-listing-account="${escapeAttr(item.key)}" data-listed="${!listed}">${listed ? '下架账号' : '上架账号'}</button></div>${codexActions}<div class="console-danger-actions"><button class="btn btn-danger" data-delete-account="${escapeAttr(item.key)}" data-email="${escapeAttr(item.email)}">删除 GPT 账号</button></div></div></details></td></tr>`;
+          <td><div class="actions"><button class="btn" data-edit-gpt="${escapeAttr(item.key)}">编辑账号</button><button class="btn" type="button" data-account-codex-key="${escapeAttr(item.key)}">${item.codex.length ? '重新授权' : '授权 Codex'}</button>${refreshActions}</div><details class="console-disclosure console-more"><summary>更多操作</summary><div class="console-more-content"><div class="actions"><button class="btn" data-gpt-changes="${escapeAttr(item.key)}">修改记录</button><button class="btn" data-listing-account="${escapeAttr(item.key)}" data-listed="${!listed}">${listed ? '下架账号' : '上架账号'}</button></div>${codexActions}<div class="console-danger-actions"><button class="btn btn-danger" data-delete-account="${escapeAttr(item.key)}" data-email="${escapeAttr(item.email)}">删除 GPT 账号</button></div></div></details></td></tr>`;
       }
 
       async function loadAccounts(force = true) {
@@ -1525,6 +1474,7 @@
 
       const gptDialog = document.getElementById('gpt-account-dialog');
       const gptForm = document.getElementById('gpt-account-form');
+      const gptCodexAuth = setupAccountCodexAuth(() => loadAccounts());
       const gptLoginCheck = bindCodexLoginCheck('gpt');
       let editingGptKey = '';
       let originalGptExpiry = '';
@@ -1552,6 +1502,8 @@
 
       document.getElementById('add-gpt-account').addEventListener('click', () => openGptAccount());
       accountRows.addEventListener('click', event => {
+        const auth = event.target.closest('[data-account-codex-key]');
+        if (auth) { const item = gptAccounts.find(item => item.key === auth.dataset.accountCodexKey); if (item) gptCodexAuth.open(item, auth.dataset.codexId || ''); return; }
         const button = event.target.closest('[data-edit-gpt]');
         if (button) openGptAccount(gptAccounts.find(item => item.key === button.dataset.editGpt));
       });

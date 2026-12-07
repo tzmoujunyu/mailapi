@@ -119,6 +119,7 @@
     <link rel="stylesheet" href="/static/quota.css">
     <link rel="stylesheet" href="/static/coding-plan-config.css">
     <link rel="stylesheet" href="/static/account-subscription.css">
+    <link rel="stylesheet" href="/static/account-codex-auth.css">
     <link rel="stylesheet" href="/static/codex-tips.css">
     <link rel="stylesheet" href="/static/vendor/photoswipe/photoswipe.css">
     <link rel="stylesheet" href="/static/theme.css">
@@ -230,11 +231,31 @@
         <label>手填订阅到期日<input id="gpt-edit-expiry" type="date" /><small class="muted">手填日期与授权文件日期分别显示来源。清空可移除手填日期。</small></label>
         <button class="small-btn" type="submit">保存账号信息</button>
       </form>
-      <form id="gpt-edit-auth-form">
-        <label>Codex 授权文件<input id="gpt-edit-auth" type="file" accept=".json,application/json" required /><small class="muted">上传对应账号及工作区的完整 auth.json。已有授权会被替换。</small></label>
-        <button class="small-btn" type="submit">保存 Codex 授权</button>
-      </form>
       <p id="gpt-edit-error" class="status-bad" role="alert"></p>
+    </dialog>
+    <dialog id="account-codex-dialog" class="account-codex-dialog" aria-labelledby="account-codex-title">
+      <div class="account-codex-heading"><h2 id="account-codex-title">授权 Codex</h2><button id="account-codex-close" type="button">关闭</button></div>
+      <p id="account-codex-target" class="account-codex-target"></p>
+      <p id="account-codex-identity" class="account-codex-identity"></p>
+      <label>登录链接<input id="account-codex-url" readonly autocomplete="off" /></label>
+      <div class="account-codex-links">
+        <a id="account-codex-open" class="account-codex-primary" target="_blank" rel="noopener noreferrer" hidden>打开登录页面</a>
+        <button id="account-codex-copy" type="button" disabled>复制登录链接</button>
+        <button id="account-codex-retry" type="button">重新获取链接</button>
+      </div>
+      <form id="account-codex-web-form">
+        <label>完整返回链接<textarea id="account-codex-callback" rows="3" autocomplete="off" spellcheck="false" placeholder="登录后，粘贴浏览器地址栏中的完整返回链接" required></textarea></label>
+        <small class="muted">若返回页面无法打开，也可直接复制地址栏的完整链接，回到此处提交。</small>
+        <button id="account-codex-submit" class="account-codex-primary" type="submit">提交返回链接并保存</button>
+      </form>
+      <details id="account-codex-backup"><summary>上传 auth.json（备用）</summary>
+        <form id="account-codex-file-form">
+          <label>完整 auth.json<input id="account-codex-file" type="file" accept=".json,application/json" required /></label>
+          <small class="muted">上传当前账号及工作区的完整授权文件，仍会核对身份和所属资源池。</small>
+          <button id="account-codex-upload" type="submit">上传并保存授权</button>
+        </form>
+      </details>
+      <p id="account-codex-message" class="muted" role="status" aria-live="polite"></p>
     </dialog>
     <!-- PREVIEW_SCRIPT -->
     <!-- PERFORMANCE_MONITOR_SCRIPT -->
@@ -243,6 +264,7 @@
     <script src="/static/coding-plan-config.js"></script>
     <script src="/static/account-subscription.js"></script>
     <script src="/static/account-auth-check.js"></script>
+    <script src="/static/account-codex-auth.js"></script>
     <script src="/static/vendor/photoswipe/photoswipe.js"></script>
     <script src="/static/codex-tip-content.js"></script>
     <script>
@@ -408,7 +430,8 @@
           ? `<a class="small-btn" href="/admin?group_id=${encodeURIComponent(row.credentials.private_group_id)}">配置本组账号</a>`
           : `<button class="small-btn" type="button" data-edit-gpt-key="${escapeAttr(row.key)}" aria-haspopup="dialog">编辑账号</button>`;
         const details = hasDetails ? `<button class="small-btn" aria-expanded="${expanded}" data-expand-key="${escapeAttr(row.key)}">${expanded ? '收起' : '登陆'}</button>` : '<span class="muted" data-ui-text>仅账号名</span>';
-        const loginActions = `<div class="resource-secret">${details}${edit}</div>`;
+        const authorization = previewMode ? '' : `<button class="small-btn" type="button" data-account-codex-key="${escapeAttr(row.key)}" aria-haspopup="dialog">${row.codexItems.length ? '重新授权' : '授权 Codex'}</button>`;
+        const loginActions = `<div class="resource-secret">${details}${edit}${authorization}</div>`;
         const statuses = row.codexItems.map(item => statusLine(codexStatus(item), 'Codex')).join('') + emailStatuses.map(status => statusLine(status, '邮箱')).join('');
         return `<tr ${hasDetails?'data-item-action="[data-expand-key]" title="查看登录信息"':''} ${resourceAccountAttributes(row, index)}><td>${accountCell(row)}</td><td>${row.codexItems.length ? row.codexItems.map(item => codexQuotaCell(item, row.key)).join('<hr>') : quotaCell(null)}</td><td>${loginActions}</td><td><div class="status-block">${statuses || '<span class="muted">—</span>'}</div></td></tr>`;
       }
@@ -582,7 +605,7 @@
       });
       const gptEditDialog = document.getElementById('gpt-edit-dialog');
       const gptEditForm = document.getElementById('gpt-edit-form');
-      const gptAuthForm = document.getElementById('gpt-edit-auth-form');
+      const gptCodexAuth = setupAccountCodexAuth(() => refreshAccounts());
       const gptEditError = document.getElementById('gpt-edit-error');
       const gptEditLogin = document.getElementById('gpt-edit-login');
       const gptEditExpiry = document.getElementById('gpt-edit-expiry');
@@ -594,7 +617,6 @@
         gptEditTarget = accountRows.find(row => row.key === key)?.credentials;
         if (!gptEditTarget) return;
         gptEditForm.reset();
-        gptAuthForm.reset();
         gptEditLogin.value = gptEditTarget.login;
         gptLoginCheck.open(gptEditTarget);
         gptEditExpiry.value = gptEditTarget.subscription_expires_on || gptEditTarget.subscription_ends_on || '';
@@ -627,7 +649,7 @@
 
       document.getElementById('gpt-edit-close').addEventListener('click', () => gptEditDialog.close());
       gptEditDialog.addEventListener('cancel', event => { if (gptEditSaving) event.preventDefault(); });
-      gptEditDialog.addEventListener('close', () => { gptEditForm.reset(); gptAuthForm.reset(); gptEditTarget = null; });
+      gptEditDialog.addEventListener('close', () => { gptEditForm.reset(); gptEditTarget = null; });
       gptEditForm.addEventListener('submit', event => {
         event.preventDefault();
         if (!gptLoginCheck.validate()) { gptEditError.textContent = '请先核对关联的 Codex 授权并勾选确认。'; return; }
@@ -642,16 +664,7 @@
           return payload;
         });
       });
-      gptAuthForm.addEventListener('submit', event => {
-        event.preventDefault();
-        saveGptEdit('codex-auth', async () => {
-          const file = document.getElementById('gpt-edit-auth').files[0];
-          if (!file || file.size > 60000) throw new Error('请选择小于 60 KB 的 Codex auth.json 文件');
-          return { auth_json: await file.text() };
-        });
-      });
-
-      rowsNode.addEventListener('click', event => { const edit = event.target.closest('[data-edit-gpt-key]'); if (edit && !previewMode) { openGptEdit(edit.dataset.editGptKey); return; } const expand = event.target.closest('[data-expand-key]'); if (expand) { const nextKey = expandedKey === expand.dataset.expandKey ? '' : expand.dataset.expandKey; if (historyTimer) clearInterval(historyTimer); historyTimer = null; historyName = ''; historyItems = []; historyError = ''; historyRequest++; expandedKey = nextKey; render(); return; } const history = event.target.closest('[data-history-name]'); if (history) { toggleHistory(history.dataset.historyName); return; } const copy = event.target.closest('[data-copy-type]'); if (copy) copySecret(copy); });
+      rowsNode.addEventListener('click', event => { const auth = event.target.closest('[data-account-codex-key]'); if (auth && !previewMode) { const item = accountRows.find(row => row.key === auth.dataset.accountCodexKey)?.credentials; if (item) gptCodexAuth.open(item); return; } const edit = event.target.closest('[data-edit-gpt-key]'); if (edit && !previewMode) { openGptEdit(edit.dataset.editGptKey); return; } const expand = event.target.closest('[data-expand-key]'); if (expand) { const nextKey = expandedKey === expand.dataset.expandKey ? '' : expand.dataset.expandKey; if (historyTimer) clearInterval(historyTimer); historyTimer = null; historyName = ''; historyItems = []; historyError = ''; historyRequest++; expandedKey = nextKey; render(); return; } const history = event.target.closest('[data-history-name]'); if (history) { toggleHistory(history.dataset.historyName); return; } const copy = event.target.closest('[data-copy-type]'); if (copy) copySecret(copy); });
       codingPlanRows.addEventListener('click', event => {
         const base = event.target.closest('[data-base-url]');
         if (base) return copyCodingPlanValue(base, () => base.dataset.baseUrl);

@@ -105,7 +105,8 @@ from .site_accounts import ADMIN_ROLES, SiteAccountError
 from .site_database import DATABASE_NAME, LEGACY_NAME, open_site_accounts
 from .accounts import SESSION_COOKIE, create_account_router, read_payload, themed_page
 from .group_gpt_pools import GroupGPTPools, copy_group_pools
-from .group_gpt_routes import create_group_gpt_router, visible_groups
+from .group_gpt_routes import authorized_group_pool, create_group_gpt_router, visible_groups
+from .account_codex_oauth import AccountCodexOAuth, create_account_codex_oauth_router, manual_callback_html
 from .group_mail_pools import GroupMailService, group_member_allowed
 from .codex_tip_content import MAX_IMAGE_BYTES, image_directory, image_file, legacy_blocks, validate_blocks
 from .content_uploads import save_content_upload
@@ -4329,12 +4330,17 @@ class CodexLoginCallbackHandler(http.server.BaseHTTPRequestHandler):
             return
 
         params = dict(urllib.parse.parse_qsl(parsed.query))
-        ok, message, status_code = codex_callback_result(params)
-        body = codex_callback_html(ok, message, redirect_url=APP_BASE_URL if ok else None)
+        if AccountCodexOAuth.scoped(params.get("state", "")):
+            body, status_code = manual_callback_html(), 200
+        else:
+            ok, message, status_code = codex_callback_result(params)
+            body = codex_callback_html(ok, message, redirect_url=APP_BASE_URL if ok else None)
         data = body.encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store, private")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(data)
 
@@ -4419,6 +4425,8 @@ async def complete_codex_auth_link(request: FastAPIRequest):
 
 @app.get("/auth/callback", response_class=HTMLResponse)
 def codex_auth_callback(request: FastAPIRequest):
+    if AccountCodexOAuth.scoped(request.query_params.get("state", "")):
+        return HTMLResponse(manual_callback_html(), headers={"Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer"})
     ok, message, status_code = codex_callback_result(dict(request.query_params))
     return codex_callback_page(ok, message, status_code=status_code)
 
@@ -4725,15 +4733,23 @@ async def edit_gpt_codex_auth(account_key: str, request: FastAPIRequest):
     except (jwt.PyJWTError, ValueError, RecursionError):
         raise SiteAccountError("无法验证 Codex 授权文件，请上传完整且未过期的 auth.json") from None
 
+    save_public_gpt_codex_auth(request, account_key, revision, tokens)
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store, private"})
+
+
+def save_public_gpt_codex_auth(request, account_key, revision, tokens, codex_id=""):
     record = build_codex_account_record(tokens)
     email = record["email"]
     with CODEX_ACCOUNTS_LOCK, CREDENTIAL_STORE.edit_lock():
         account = editable_gpt_account(request, account_key, revision)
         bound_email = CREDENTIAL_STORE.get(account["login"], "codex_email")
+        expected_email = bound_email or (account["login"] if "@" in account["login"] else "")
         owner = CREDENTIAL_STORE.account_for_codex_email(email)
-        if (email != AccountCredentialStore.email_key(bound_email or account["login"])
+        if (not email or (expected_email and email != AccountCredentialStore.email_key(expected_email))
                 or (owner and owner["key"] != account_key)):
             raise SiteAccountError("授权邮箱与当前账号不匹配，或已关联其他 GPT 账号", 409)
+        if codex_id and record["id"] != codex_id:
+            raise SiteAccountError("授权工作区与选中的 Codex 工作区不一致", 409)
         existing = CODEX_ACCOUNTS.get(record["id"])
         if existing and (AccountCredentialStore.email_key(existing.get("email")) != email
                          or (existing.get("subject") and record["subject"] != existing["subject"])):
@@ -4746,10 +4762,65 @@ async def edit_gpt_codex_auth(account_key: str, request: FastAPIRequest):
         mark_codex_authorization_change(existing, record)
         save_codex_record_auth_file(record)
         CODEX_ACCOUNTS[record["id"]] = record
-        CREDENTIAL_STORE.ensure_codex_account(email)
+        CREDENTIAL_STORE.bind_codex_email(account_key, email)
         record_codex_changes(existing, record, actor=gpt_history_actor(request))
     save_codex_accounts()
-    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store, private"})
+
+
+def resolve_gpt_codex_target(request, group_id, account_key, revision, codex_id=None):
+    site = request.app.state.site_accounts
+    session_user = site.session_user(request.cookies.get(SESSION_COOKIE, ""))
+    if not session_user or session_user["id"] != request.state.site_user["id"]:
+        raise SiteAccountError("网站登录已失效，请重新登录后再授权", 401)
+    user = site.get_user(session_user["id"], include_status=True)
+    if not user or user.get("status", "active") != "active":
+        raise SiteAccountError("账户权限已变化，请重新登录", 401)
+    request.state.site_user = user
+    if not isinstance(revision, str):
+        raise SiteAccountError("请重新加载账号后再授权", 409)
+    if codex_id is not None and not isinstance(codex_id, str):
+        raise SiteAccountError("请选择有效的 Codex 工作区")
+    if group_id:
+        store = authorized_group_pool(request, group_id, write=True, is_preview=is_user_preview)
+        with store.edit_lock():
+            account = store.require_account(account_key, revision)
+            records = store.codex_records(account_key)
+            email = next((record["email"] for record in records.values()), "")
+    else:
+        ensure_gpt_pool()
+        with CREDENTIAL_STORE.edit_lock():
+            account = editable_gpt_account(request, account_key, revision)
+            email = CREDENTIAL_STORE.get(account["login"], "codex_email") or ""
+        with CODEX_ACCOUNTS_LOCK:
+            records = {key: record for key, record in CODEX_ACCOUNTS.items()
+                       if email and AccountCredentialStore.email_key(record.get("email")) == email}
+    if codex_id and codex_id not in records:
+        raise SiteAccountError("选中的 Codex 授权不属于当前 GPT 账号", 404)
+    return {"group_id": group_id, "key": account_key, "revision": account["revision"],
+            "codex_id": codex_id or "", "email": email or (account["login"] if "@" in account["login"] else "")}
+
+
+def save_gpt_codex_oauth_tokens(request, target, tokens):
+    try:
+        if not all(tokens.get(field) for field in ("access_token", "id_token", "refresh_token")):
+            raise ValueError("Incomplete authorization")
+        email, _, _, _ = scoped_codex_identity(tokens["access_token"], tokens["id_token"])
+    except (ValueError, KeyError):
+        raise SiteAccountError("Codex 未返回完整且一致的账号身份，请重新登录授权") from None
+    try:
+        validate_codex_account_email(target["email"], email)
+    except CodexCallbackLinkError as error:
+        raise SiteAccountError(str(error), 409) from None
+    payload = {**tokens, "email": email}
+    if not target["group_id"]:
+        save_public_gpt_codex_auth(request, target["key"], target["revision"], payload, target["codex_id"])
+        return
+    store = authorized_group_pool(request, target["group_id"], write=True, is_preview=is_user_preview)
+    record = build_codex_account_record(payload)
+    if target["codex_id"] and record["id"] != target["codex_id"]:
+        raise SiteAccountError("授权工作区与选中的 Codex 工作区不一致", 409)
+    record["validate_token_identity"] = True
+    store.put_codex(target["key"], target["revision"], record, gpt_history_actor(request))
 
 
 @app.get("/api/admin/gpt/accounts/{account_key}/changes")
@@ -5268,6 +5339,12 @@ app.include_router(create_group_gpt_router(
     external_watchers=lambda: EXTERNAL_WATCHERS, is_preview=is_user_preview,
     mail_service=GroupMailService(globals()),
 ))
+ACCOUNT_CODEX_OAUTH = AccountCodexOAuth(
+    authorize_url=lambda challenge, state: build_codex_authorize_url(challenge, state),
+    exchange_tokens=lambda code, verifier: exchange_codex_code_for_tokens(code, verifier),
+    resolve_target=resolve_gpt_codex_target, save_tokens=save_gpt_codex_oauth_tokens,
+)
+app.include_router(create_account_codex_oauth_router(ACCOUNT_CODEX_OAUTH))
 app.add_middleware(UICompressionMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(LoginAuditMiddleware, logger=configure_login_audit(

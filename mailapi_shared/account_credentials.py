@@ -429,6 +429,22 @@ class AccountCredentialStore:
             self._save({**self._data, "items": items})
             return current
 
+    def bind_codex_email(self, key, email):
+        with self._lock:
+            account = self.account_by_key(key)
+            identity = self.email_key(email)
+            owner = self.account_for_codex_email(email)
+            if not account or "@" not in identity or (owner and owner["key"] != key):
+                raise ValueError("Codex 授权邮箱已关联其他账号，或目标账号不存在")
+            login = self.email_key(account["login"])
+            previous = self._data["items"][login].get("codex_email")
+            if previous and previous != identity:
+                raise ValueError("Codex 授权邮箱与已有身份不一致")
+            if previous != identity:
+                items = dict(self._data["items"])
+                items[login] = {**items[login], "codex_email": identity}
+                self._save({**self._data, "items": items})
+
     def linked_mailbox_ids(self, login, mail_accounts):
         with self._lock:
             record = self._data["items"].get(self.email_key(login), {})

@@ -32,6 +32,7 @@ function page(file, preview = false, previewUserId = '') {
     innerHTML: '', textContent: '', dataset: {}, value: '', listeners: {}, attributes: {},
     getAttribute(name) { return this.attributes[name] ?? null; },
     setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; },
     setCustomValidity(message) { this.validationMessage = message; },
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     querySelector() { return null; }, querySelectorAll() { return []; },
@@ -63,7 +64,7 @@ function page(file, preview = false, previewUserId = '') {
   const sourceFile = process.env.MAILAPI_UI_ROOT ? file.replace(/^static\//, `${process.env.MAILAPI_UI_ROOT}/`) : file;
   const quotaScript = sourceFile.replace(/[^/]+$/, 'coding-plan-quota.js');
   vm.runInContext(fs.readFileSync(quotaScript, 'utf8'), context);
-  for (const name of ['coding-plan-config.js', 'account-subscription.js', 'account-auth-check.js']) {
+  for (const name of ['coding-plan-config.js', 'account-subscription.js', 'account-auth-check.js', 'account-codex-auth.js']) {
     vm.runInContext(fs.readFileSync(sourceFile.replace(/[^/]+$/, name), 'utf8'), context);
   }
   let script = fs.readFileSync(sourceFile, 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
@@ -761,22 +762,22 @@ test('Codex login prepares a direct external URL without opening an intermediate
   const app = page('static/admin.html'); await flush();
   const authUrl = 'https://auth.openai.com/oauth/authorize?state=test';
   app.context.fetch = async (url, options) => { app.calls.push([url, options]); return { ok: true, json: async () => ({ auth_url: authUrl }) }; };
-  await app.click('account-rows', '[data-codex-auth]', { codexAuth: 'admin-reauth', id: 'codex-1' });
-  assert.equal(app.nodes.get('codex-auth-dialog').open, true);
-  assert.equal(app.nodes.get('codex-auth-open').href, authUrl);
-  assert.equal(app.nodes.get('codex-auth-open').hidden, false);
-  assert.ok(app.calls.some(([url, options]) => url.includes('format=json') && url.includes('account_id=codex-1') && options.method === 'POST'));
-  await app.nodes.get('codex-auth-copy').listeners.click[0]();
+  await app.click('account-rows', '[data-account-codex-key]', { accountCodexKey: 'email:user@example.com', codexId: 'codex-1' });
+  assert.equal(app.nodes.get('account-codex-dialog').open, true);
+  assert.equal(app.nodes.get('account-codex-open').href, authUrl);
+  assert.equal(app.nodes.get('account-codex-open').hidden, false);
+  assert.ok(app.calls.some(([url, options]) => url === '/api/accounts/gpt/email%3Auser%40example.com/codex-oauth/start' && JSON.parse(options.body).codex_id === 'codex-1' && options.method === 'POST'));
+  await app.nodes.get('account-codex-copy').listeners.click[0]();
   assert.ok(app.calls.some(([action, value]) => action === 'clipboard' && value === authUrl));
 });
 
 test('Codex login failures remain visible in the console dialog', async () => {
   const app = page('static/admin.html'); await flush();
   app.context.fetch = async () => ({ ok: false, status: 500, json: async () => ({ detail: '回调端口无法监听' }) });
-  await app.click('account-rows', '[data-codex-auth]', { codexAuth: 'admin-import' });
-  assert.equal(app.nodes.get('codex-auth-status').textContent, '回调端口无法监听');
-  assert.equal(app.nodes.get('codex-auth-open').hidden, true);
-  assert.equal(app.nodes.get('codex-auth-copy').disabled, true);
+  await app.click('account-rows', '[data-account-codex-key]', { accountCodexKey: 'email:user@example.com' });
+  assert.equal(app.nodes.get('account-codex-message').textContent, '回调端口无法监听');
+  assert.equal(app.nodes.get('account-codex-open').hidden, true);
+  assert.equal(app.nodes.get('account-codex-copy').disabled, true);
 });
 
 test('homepage and console render relay names as links and retain legacy rows without a URL', async () => {

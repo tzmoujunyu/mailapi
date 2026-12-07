@@ -32,6 +32,7 @@ flowchart TD
 | `mailapi_shared/mail_*`、`mail_providers/` | 邮件解析与 Gmail/Outlook 授权 | 是 |
 | `mailapi_shared/resource_accounts.py` | Coding Plan 和中转站资源 | 是 |
 | `mailapi_shared/*_oauth_callback.py` | Google/Codex OAuth 返回链接解析与校验 | 是 |
+| `mailapi_shared/account_codex_oauth.py` | 按网站用户、GPT 账号和所属池绑定的 Codex 网页授权会话（本次仅测试部署） | 是 |
 | `mailapi_shared/static/` | 正式版和测试版共用的 HTML/CSS/JS | 是 |
 | `code-receive.py`、`code-receive-test.py` | 正式/测试模式入口 | 只在模式选择变化时修改 |
 | 根目录同名模块 | 正式版历史导入路径的兼容别名 | 不放新业务逻辑 |

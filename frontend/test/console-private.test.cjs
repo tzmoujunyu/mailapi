@@ -38,7 +38,7 @@ async function page(t, group = 'a') {
     return {ok:true,status:200,json:async () => data};
   };
   w.setInterval = callback => { timers.push(callback); return timers.length; };
-  for (const name of ['page-performance.js','coding-plan-quota.js','account-subscription.js','account-auth-check.js','console-private.js']) w.eval(read(name));
+  for (const name of ['page-performance.js','coding-plan-quota.js','account-subscription.js','account-auth-check.js','account-codex-auth.js','console-private.js']) w.eval(read(name));
   // The public controller is included in the same compiled page, but must stay inactive.
   w.eval(read('admin.html').match(/<script>([\s\S]*?)<\/script>/)[1]);
   w.eval(read('management-tabs.js'));
@@ -154,7 +154,7 @@ test('mail notes and listener state use the existing editor and group-only endpo
 
 test('Codex controls retain their group scope and report refresh failures inside the open dialog', async t => {
   const {d,state} = await page(t);
-  d.querySelector('[data-private-action="auth"]').click();
+  d.querySelector('[data-private-action="auth-files"]').click();
   assert.equal(d.getElementById('private-auth-dialog').open,true);
   assert.equal(d.querySelector('#private-auth-records a').getAttribute('href'),'/api/group-gpt/a/accounts/same-key/codex/workspace-one/auth');
   state.quotaError = true;
