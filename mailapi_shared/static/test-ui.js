@@ -151,16 +151,17 @@
       const tools = document.createElement('div');
       tools.className = 'resource-search-tools';
       const sorts = {original: '原始顺序', quota: '剩余额度从多到少', expiry: '到期时间从近到远'};
-      tools.innerHTML = `<label class="resource-search-field"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="${table.prefix}-search-input" type="search" aria-label="${table.title}" placeholder="${table.placeholder}" autocomplete="off"></label>
+      tools.innerHTML = `<div class="resource-search-field"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="${table.prefix}-search-input" type="search" aria-label="${table.title}" placeholder="${table.placeholder}" autocomplete="off"><button type="button" class="resource-search-clear" aria-label="清除搜索关键词" title="清除搜索关键词" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
         ${table.states.length ? `<label class="resource-filter-field"><span>状态</span><select id="${table.prefix}-status-filter">${table.states.map(value => `<option value="${value}">${stateOptions[value]}</option>`).join('')}</select></label>` : ''}
         ${table.sorts.length ? `<label class="resource-filter-field"><span>排序</span><select id="${table.prefix}-sort-order">${table.sorts.map(value => `<option value="${value}">${sorts[value]}</option>`).join('')}</select></label>` : ''}
         <button id="${table.prefix}-filter-reset" type="button" class="small-btn" hidden>重置筛选</button><span class="resource-search-count" role="status" aria-live="polite"></span>`;
       section.querySelector('.page-head, .resource-head').append(tools);
-      const input = tools.querySelector('input'), clear = tools.querySelector('button'), status = tools.querySelector('[role="status"]');
+      const input = tools.querySelector('input'), clear = tools.querySelector(`#${table.prefix}-filter-reset`), status = tools.querySelector('[role="status"]');
+      const clearSearch = tools.querySelector('.resource-search-clear');
       const state = tools.querySelector(`[id$="-status-filter"]`), sort = tools.querySelector(`[id$="-sort-order"]`);
-      const empty = document.createElement('p');
-      empty.className = 'resource-search-empty muted';
-      empty.textContent = '没有匹配的资源，请调整关键词或筛选条件。'; empty.hidden = true;
+      const empty = document.createElement('div');
+      empty.className = 'resource-search-empty';
+      empty.innerHTML = '<span class="resource-empty-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></span><strong>没有匹配的资源</strong><p>尝试其他关键词，或清空筛选查看全部资源。</p><button type="button" class="small-btn">清空筛选</button>'; empty.hidden = true;
       section.querySelector('.table-wrap').after(empty);
       const originalOrder = new WeakMap();
       let nextOrder = 0, timer;
@@ -204,6 +205,7 @@
         observer.observe(rows, {childList: true});
         status.textContent = `${shown} / ${groups.length} ${window.SiteLanguage?.t('账号') || '账号'}`;
         clear.hidden = !filtered && (!sort || sort.value === 'original'); empty.hidden = !filtered || shown > 0;
+        clearSearch.hidden = !input.value;
       }
       const observer = new MutationObserver(filter);
       const schedule = () => { clearTimeout(timer); timer = setTimeout(filter, 150); };
@@ -217,6 +219,8 @@
       sort?.addEventListener('change', () => { filter(); savePreference(); });
       const reset = () => { clearTimeout(timer); input.value = ''; if (state) state.value = 'all'; if (sort) sort.value = 'original'; filter(); savePreference(); input.focus(); };
       clear.addEventListener('click', reset);
+      empty.querySelector('button').addEventListener('click',reset);
+      clearSearch.addEventListener('click', () => { clearTimeout(timer); input.value=''; filter(); input.focus(); });
       input.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); reset(); } });
       document.addEventListener('site:language', filter);
       filter();

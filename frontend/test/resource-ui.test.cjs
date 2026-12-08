@@ -103,6 +103,23 @@ test('resource status filters use structured fields and combine with normalized 
   assert.equal(state.value, 'all'); assert.equal(visible().length, 2);
 });
 
+test('clear keyword preserves status and sort while the empty-state action resets every filter', async t => {
+  const {w,d,rows,input,enter}=page(t);
+  rows.children[0].dataset.resourceFlags='available';
+  const state=d.getElementById('resource-status-filter'), sort=d.getElementById('resource-sort-order');
+  state.value='available'; sort.value='quota'; state.dispatchEvent(new w.Event('change'));
+  await enter('no-match');
+  const clear=d.querySelector('.resource-search-clear');
+  assert.equal(clear.hidden,false); assert.equal(clear.getAttribute('title'),'清除搜索关键词');
+  clear.click();
+  assert.equal(input.value,''); assert.equal(state.value,'available'); assert.equal(sort.value,'quota');
+  assert.equal(rows.children[2].hidden,true); assert.equal(d.activeElement,input);
+  await enter('still-no-match');
+  d.querySelector('.resource-search-empty button').click();
+  assert.equal(state.value,'all'); assert.equal(sort.value,'original');
+  assert.ok([...rows.children].every(row=>!row.hidden));
+});
+
 test('resource sort keeps account details together, unknown values last and restores original order', async t => {
   const {w, d, rows} = page(t);
   rows.innerHTML = '<tr data-resource-order="0" data-resource-remaining="5" data-resource-expiry="300"><td><span class="account-email">first</span></td></tr>'
