@@ -45,6 +45,7 @@ async function page() {
       return selector === 'input:checked' ? this.inputs.filter(input => input.checked) : this.inputs;
     },
     querySelector() { return { disabled: false }; },
+    setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; },
     classList: { toggle() {} }, style: { setProperty() {} }, reset() {}, focus() {}, showModal() { this.open = true; }, close() { this.open = false; },
     addEventListener(type, callback) { this.listeners[type] = callback; },
   });

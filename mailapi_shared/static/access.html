@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/session.css">
   <link rel="stylesheet" href="/static/help-hints.css">
   <link rel="stylesheet" href="/static/management-tabs.css">
+  <link rel="stylesheet" href="/static/management-controls.css">
   <link rel="stylesheet" href="/static/access.css">
   <link rel="stylesheet" href="/static/management-search.css">
   <link rel="stylesheet" href="/static/theme.css">
@@ -53,17 +54,17 @@
         <section id="users-panel" class="management-panel" role="tabpanel" aria-labelledby="users-tab">
           <div class="section-head"><h2>账户管理</h2><div class="actions"><button id="add-user" type="button" class="primary">创建账户</button><button id="batch-users" type="button">批量</button><button id="scan-initial-password" type="button">检测统一初始密码</button></div></div>
           <p class="muted">用户按所属分组使用资源。admin 和普通管理员可创建账户和管理分组；财务管理员负责财务管理；仅 admin 可删除账户、调整角色或重置管理员密码。</p>
-          <div class="table-wrap"><table><thead><tr><th>用户名</th><th>角色</th><th>所属分组</th><th>操作</th></tr></thead><tbody id="users" data-search-scope="账户管理" data-search-tab="users-tab"></tbody></table></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="账户列表，可横向滚动"><table><thead><tr><th>用户名</th><th>角色</th><th>所属分组</th><th>操作</th></tr></thead><tbody id="users" data-search-scope="账户管理" data-search-tab="users-tab"></tbody></table></div>
         </section>
         <section id="groups-panel" class="management-panel" role="tabpanel" aria-labelledby="groups-tab" aria-hidden="true" inert>
           <div class="section-head"><h2>Group 分组</h2><div class="actions"><button id="batch-resources" type="button">批量分配</button><button id="add-group" type="button" class="primary">创建分组</button></div></div>
           <p class="muted">一个账户或资源可以加入多个分组。用户可使用各分组分配的资源；未分配的资源仅管理员可见。GPT 账号和邮箱接码资源下架后对用户隐藏。独立邮箱接码会共享该邮箱全部收件规则的结果和历史；GPT 接码只显示 OpenAI 验证码。</p>
-          <div class="table-wrap"><table><thead><tr><th>分组名称</th><th>成员</th><th>资源</th><th>操作</th></tr></thead><tbody id="groups" data-search-scope="Group 分组" data-search-tab="groups-tab"></tbody></table></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="分组列表，可横向滚动"><table><thead><tr><th>分组名称</th><th>成员</th><th>资源</th><th>操作</th></tr></thead><tbody id="groups" data-search-scope="Group 分组" data-search-tab="groups-tab"></tbody></table></div>
         </section>
       </div>
     </div>
   </main>
-  <dialog id="user-dialog">
+  <dialog id="user-dialog" class="management-dialog" aria-labelledby="user-title">
     <form id="user-form">
       <h2 id="user-title">创建账户</h2>
       <label>用户名<input id="username" autocomplete="off" pattern="[A-Za-z0-9_.\-]{3,64}" minlength="3" maxlength="64" required><small>3–64 位字母、数字、下划线、点或短横线，登录时不区分大小写。</small></label>
@@ -74,9 +75,9 @@
       <div class="dialog-actions"><button type="button" data-close="user-dialog">取消</button><button class="primary" type="submit">保存</button></div>
     </form>
   </dialog>
-  <dialog id="initial-password-dialog">
+  <dialog id="initial-password-dialog" class="management-dialog" aria-labelledby="initial-password-dialog-title">
     <form id="initial-password-form">
-      <h2>检测统一初始密码</h2>
+      <h2 id="initial-password-dialog-title">检测统一初始密码</h2>
       <p class="muted">输入候选初始密码进行一次匹配。系统不会保存或显示密码，匹配账户会标记为需修改密码。</p>
       <label>候选密码<input id="initial-password" type="password" autocomplete="off" required></label>
       <p class="error" id="initial-password-error" role="alert"></p>
@@ -84,9 +85,9 @@
       <div class="dialog-actions"><button type="button" data-close="initial-password-dialog">取消</button><button class="primary" type="submit">开始检测</button></div>
     </form>
   </dialog>
-  <dialog id="batch-user-dialog">
+  <dialog id="batch-user-dialog" class="management-dialog" aria-labelledby="batch-user-dialog-title">
     <form id="batch-user-form">
-      <h2>批量创建账户</h2>
+      <h2 id="batch-user-dialog-title">批量创建账户</h2>
       <label>用户名<textarea id="batch-usernames" rows="7" maxlength="4096" placeholder="例如：\nalice\nbob\ncharlie"></textarea><small>每行一个，也可以用空格、逗号或分号分隔；一次最多 100 个。</small></label>
       <label>统一角色<select id="batch-user-role"><option value="user">用户</option><option value="manager">普通管理员</option><option value="finance_manager">财务管理员</option></select></label>
       <label>统一初始密码<input id="batch-user-password" type="password" autocomplete="new-password" required><small>密码须为 8–128 个字符。所有新账户登录后都会收到改密提醒。</small></label>
@@ -94,7 +95,7 @@
       <div class="dialog-actions"><button type="button" data-close="batch-user-dialog">取消</button><button class="primary" type="submit">添加</button></div>
     </form>
   </dialog>
-  <dialog id="group-dialog" class="wide-dialog">
+  <dialog id="group-dialog" class="wide-dialog management-dialog" aria-labelledby="group-title">
     <form id="group-form">
       <h2 id="group-title">创建分组</h2>
       <label id="group-name-field">分组名称<input id="group-name" required maxlength="80" autocomplete="off"></label>
@@ -114,9 +115,9 @@
       <div class="dialog-actions"><button type="button" data-close="group-dialog">取消</button><button class="primary" type="submit">保存分组</button></div>
     </form>
   </dialog>
-  <dialog id="batch-resource-dialog" class="wide-dialog">
+  <dialog id="batch-resource-dialog" class="wide-dialog management-dialog" aria-labelledby="batch-resource-dialog-title">
     <form id="batch-resource-form">
-      <h2>批量分配资源</h2>
+      <h2 id="batch-resource-dialog-title">批量分配资源</h2>
       <p class="muted">先在左侧选择一个资源，再勾选右侧分组，点击“保存分配”统一生效。仅调整所选资源，下架资源仍需上架后用户才能使用。</p>
       <div class="group-config batch-resource-config">
         <fieldset id="batch-resource-fields">

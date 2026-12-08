@@ -489,7 +489,8 @@ body.test-ui-admin .topbar .actions > a:not(.btn-primary) { display: none; }
 .test-ui-page .management-search { border-radius: 14px; }
 .test-ui-page .management-tabs { box-shadow: var(--test-shadow); }
 .test-ui-admin .actions .btn,
-.test-ui-access .actions button, .test-ui-features .primary { border-radius: 999px; }
+.test-ui-access .actions button { border-radius: 8px; }
+.test-ui-features .primary { border-radius: 999px; }
 .test-ui-features .main .topbar { min-height: 80px; border: 0; }
 .test-ui-features .topbar h1 { font-size: clamp(22px, 2.5vw, 30px); }
 .test-ui-features .content { margin-inline: auto; }

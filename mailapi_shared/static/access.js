@@ -338,14 +338,26 @@ function batchUsernames(value) {
   return [...new Set(value.split(/[\s,，;；]+/).map(item => item.trim().toLowerCase()).filter(Boolean))];
 }
 
+const submittingForms = new WeakSet();
 async function submitForm(event, errorId, action) {
   event.preventDefault();
-  const button = event.target.querySelector('[type="submit"]');
+  const form = event.target;
+  if (submittingForms.has(form)) return;
+  submittingForms.add(form);
+  const button = form.querySelector('[type="submit"]');
+  const label = button.textContent;
+  form.setAttribute('aria-busy', 'true');
   button.disabled = true;
+  button.textContent = '正在提交…';
   byId(errorId).textContent = '';
   try { await action(); await load(); }
   catch (error) { byId(errorId).textContent = error.message; }
-  finally { button.disabled = false; }
+  finally {
+    submittingForms.delete(form);
+    form.removeAttribute('aria-busy');
+    button.disabled = false;
+    button.textContent = label;
+  }
 }
 
 byId('user-form').addEventListener('submit', event => submitForm(event, 'user-error', async () => {
