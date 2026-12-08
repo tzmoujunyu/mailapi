@@ -78,6 +78,7 @@
       document.querySelectorAll('[data-password]').forEach(button => {
         button.disabled = Boolean(passwordBlocked);
         if (passwordBlocked) button.title = '请先完成账户安全验证';
+        else if (button.title === '请先完成账户安全验证') button.removeAttribute('title');
       });
     }
     window.addEventListener('test:session', event => {

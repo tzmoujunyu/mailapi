@@ -88,6 +88,8 @@ body.test-ui-features:has(#view-api2api.active) .content { max-width:none; }
 #view-api2api :is(.api-filter-label,.api-filters) select { flex:0 0 auto; height:37px; min-height:37px; }
 #view-api2api .api-count { flex:0 0 auto; margin-left:auto; white-space:nowrap; color:var(--api-muted); font-size:12px; }
 #view-api2api .api-table-wrap { max-width:100%; overflow-x:auto; }
+#view-api2api .api-table-wrap:has(.api-empty-state) { container-type:inline-size; }
+#view-api2api .api-table-wrap .api-empty-state { position:sticky; left:0; width:calc(100cqw - 16px); max-width:100%; }
 #view-api2api table { width:100%; min-width:700px; border-collapse:collapse; }
 #view-api2api th, #view-api2api td { padding:11px 8px; font-size:12px; border-bottom:1px solid var(--api-line); vertical-align:middle; text-align:left; }
 #view-api2api th { padding:10px 8px; color:var(--api-muted); background:var(--api-soft); font-weight:500; white-space:nowrap; }

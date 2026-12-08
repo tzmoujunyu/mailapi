@@ -128,6 +128,8 @@ body.test-ui-features #view-finance { padding-top:0; }
 #view-finance .fin-extra-filters input { width:120px; }
 #view-finance .fin-extra-filters select { max-width:190px; }
 #view-finance .table-wrap { max-width:100%; overflow-x:auto; border:0; border-radius:0; }
+#view-finance .table-wrap:has(.fin-empty-state) { container-type:inline-size; }
+#view-finance .table-wrap .fin-empty-state { position:sticky; left:0; width:calc(100cqw - 16px); max-width:100%; box-sizing:border-box; }
 #view-finance .card.table-wrap { border:1px solid var(--fin-line); border-radius:16px; }
 #view-finance table { width:100%; min-width:780px; border-collapse:collapse; font-size:12px; }
 #view-finance th { padding:10px 8px; background:var(--fin-soft); text-align:left; color:var(--fin-muted); font-size:12px; font-weight:500; white-space:nowrap; }

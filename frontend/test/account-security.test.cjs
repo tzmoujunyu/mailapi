@@ -189,6 +189,13 @@ test('pending second factor does not open a blocking initial-password dialog and
   link.dispatchEvent(event);
   assert.equal(event.defaultPrevented, true);
   assert.match(el('security-status').textContent, /请先完成/);
+  w.dispatchEvent(new w.CustomEvent('test:session', {detail: {
+    user: {id:'fixture', username:'alice', role:'manager', must_change_password:false}, groups:[],
+  }}));
+  for (const button of d.querySelectorAll('[data-password]')) {
+    assert.equal(button.disabled, false);
+    assert.notEqual(button.title, '请先完成账户安全验证');
+  }
 });
 
 test('only the latest concurrent confirmation may open a credential dialog', async t => {
