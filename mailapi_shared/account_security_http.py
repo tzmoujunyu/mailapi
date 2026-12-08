@@ -12,7 +12,7 @@ from .accounts import SESSION_COOKIE, read_payload
 from .account_security import digest
 from .site_accounts import SESSION_SECONDS, SiteAccountError
 from .user_preview import is_preview
-from .web_security import LoginThrottle, client_ip
+from .web_security import LoginThrottle, client_ip, same_origin
 
 
 PASSKEY_COOKIE = "mailapi_passkey"
@@ -32,6 +32,13 @@ def create_security_router():
 
     def token(request):
         return request.cookies.get(SESSION_COOKIE, "")
+
+    def origin_matches(request, svc):
+        return same_origin(svc.origin, request.url.scheme, request.headers.get("host", ""))
+
+    def require_origin(request, svc):
+        if not origin_matches(request, svc):
+            raise SiteAccountError(f"当前网址与通行密钥域名不一致。请通过 {svc.origin}/account#security 重新登录后继续。", 409, code="passkey_origin_mismatch")
 
     def response(request, result):
         result = dict(result)
@@ -87,7 +94,8 @@ def create_security_router():
 
     @router.get("/api/auth/security")
     def status(request: Request):
-        return response(request, service(request).status(token(request)))
+        svc = service(request)
+        return response(request, {**svc.status(token(request)), "origin_matches": origin_matches(request, svc)})
 
     @router.post("/api/auth/security/verify")
     async def verify(request: Request):
@@ -142,10 +150,11 @@ def create_security_router():
     async def passkey_options(request: Request):
         body = await read_payload(request, {"purpose", "verification_ticket", "name", "target"})
         svc = service(request)
+        require_origin(request, svc)
         binding = request.cookies.get(PASSKEY_COOKIE) or secrets.token_urlsafe(32)
         options = await run_in_threadpool(partial(svc.passkey_options, token(request), purpose=body.get("purpose", "login"),
             ticket=body.get("verification_ticket"), name=body.get("name", "通行密钥"), target=body.get("target", ""), binding=binding))
-        reply = response(request, options)
+        reply = response(request, {**options, "origin": svc.origin})
         reply.set_cookie(PASSKEY_COOKIE, binding, httponly=True, samesite="strict",
                          secure=request.url.scheme == "https", max_age=120)
         return reply
@@ -154,6 +163,7 @@ def create_security_router():
     async def passkey_verify(request: Request):
         body = await read_payload(request, {"challenge_id", "credential"})
         svc = service(request)
+        require_origin(request, svc)
         reply = await operation(request, "passkey.verify", partial(svc.passkey_verify, token(request), body.get("challenge_id"),
             body.get("credential"), binding=request.cookies.get(PASSKEY_COOKIE, "")))
         request.state.login_reason = "authenticated" if "mailapi_session=" in reply.headers.get("set-cookie", "") else "identity_verified"

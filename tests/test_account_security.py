@@ -50,6 +50,8 @@ class AccountSecurityTests(AccountProfileFixture):
     def setUp(self):
         super().setUp()
         self.security = AccountSecurity(self.site, "http://localhost:8001")
+        for client in self.clients.values():
+            client.base_url = 'http://localhost:8001'
 
     def password(self, name):
         return "fixture-entry-8642" if name == "admin" else "fixture-entry-1673"
@@ -83,6 +85,9 @@ class AccountSecurityTests(AccountProfileFixture):
             self.assertEqual(result.json()["user"]["security_limited"], "setup")
             self.assertEqual(self.clients[name].get("/api/finance/applications").json()["code"], "security_setup_required")
             self.assertEqual(self.clients[name].get("/account").status_code, 200)
+            self.assertEqual(self.clients[name].get('/api/test-ui/preferences').status_code,200)
+            self.assertEqual(self.clients[name].put('/api/test-ui/preferences',json={'theme':'dark'}).status_code,200)
+            self.assertEqual(self.clients[name].get('/api/finance/applications').status_code,403)
             self.assertTrue(self.clients[name].get("/api/auth/profile").json()["finance"]["hidden"])
             self.assertEqual(self.clients[name].post("/api/auth/password", json={"current_password": self.password(name), "new_password": "replacement-8742"}).status_code, 403)
         self.assertEqual(self.clients["alice"].get("/api/finance/applications").status_code, 200)
@@ -325,3 +330,25 @@ class AccountSecurityTests(AccountProfileFixture):
         self.assertEqual(event['username'],'manager')
         self.assertEqual(event['user_id'],self.users['manager']['id'])
         self.assertEqual(event['outcome'],'failure')
+
+    def test_ip_url_is_rejected_before_enrollment_proof_or_challenge_is_consumed(self):
+        from fastapi.testclient import TestClient
+        proof=self.ticket('alice')
+        pending=len(self.security.pending)
+        client=TestClient(self.module.app,base_url='http://127.0.0.1:8001',cookies={SESSION_COOKIE:self.tokens['alice']})
+        self.addCleanup(client.close)
+        status=client.get('/api/auth/security')
+        self.assertFalse(status.json()['origin_matches'])
+        reply=client.post('/api/auth/passkey/options',json={'purpose':'register','verification_ticket':proof})
+        self.assertEqual(reply.status_code,409)
+        self.assertEqual(reply.json()['code'],'passkey_origin_mismatch')
+        self.assertIn('http://localhost:8001',reply.json()['detail'])
+        self.assertEqual(len(self.security.pending),pending)
+        options=self.clients['alice'].post('/api/auth/passkey/options',json={'purpose':'register','verification_ticket':proof})
+        self.assertEqual(options.status_code,200,options.text)
+        self.assertEqual(options.json()['publicKey']['rp']['id'],'localhost')
+
+    def test_ip_literal_is_never_used_as_a_relying_party_domain(self):
+        for origin in ('https://127.0.0.1','https://[::1]'):
+            with self.assertRaises(ValueError):
+                AccountSecurity(self.site,origin)

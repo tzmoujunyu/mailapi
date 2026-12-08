@@ -16,6 +16,7 @@
       if (abort.signal.aborted) return;
       node('security-retry').hidden = true;
       node('security-badge').textContent = state.limited ? '等待验证' : state.enforced ? '已启用强验证' : '密码登录';
+      node('security-badge').dataset.state = state.limited ? 'pending' : state.enforced ? 'active' : 'inactive';
       node('security-policy').textContent = state.limited === 'recovery' ? '当前仅能重新绑定验证方式。绑定成功后才恢复业务访问。' : state.limited === 'setup' ? '请先绑定通行密钥或验证器，完成后才能使用网站功能。建议再准备一种备用验证方式，并离线保存恢复码。' : state.required ? '管理员必须使用通行密钥，或密码加验证器登录。本人财务资料每次操作需确认身份；财务审核查看完整资料的复核有效期为 10 分钟。' : '建议绑定通行密钥或验证器，启用后登录将要求强验证。恢复码只用于找回验证方式。';
       node('security-pending').hidden = state.limited !== 'mfa';
       node('security-methods').hidden = state.limited === 'mfa';
@@ -46,28 +47,42 @@
         remove.addEventListener('click', () => manage('remove_passkey', key.id));
         row.append(text, remove); list.append(row);
       }
-      const unsupported = !identity.passkeyAvailable();
+      const mismatch = state.origin_matches === false;
+      const unsupported = !identity.passkeyAvailable() || mismatch;
       node('security-add-passkey').dataset.locked = String(unsupported);
-      node('security-passkey-support').textContent = unsupported ? `此浏览器无法使用通行密钥。请通过 ${state.origin} 打开，或先绑定验证器。` : '';
+      node('security-login-passkey').dataset.locked = String(unsupported);
+      node('security-passkey-support').textContent = mismatch ? `当前网址与通行密钥域名不一致。请通过 ${state.origin} 重新登录后添加，不能用 127.0.0.1 替代 localhost。` : unsupported ? '此浏览器暂不支持通行密钥，请改用完整版本的 Chrome、Edge 或 Safari，或先绑定验证器。' : '';
+      node('security-canonical-link').hidden = !mismatch;
+      if (mismatch) node('security-canonical-link').href = new URL('/account#security', state.origin).href;
       node('security-remove-totp').dataset.locked = String(!state.has_passkey);
       node('security-remove-totp').title = state.has_passkey ? '移除验证器' : '请先添加通行密钥，再移除验证器';
       controls(busy); status();
     } catch (error) { if (!abort.signal.aborted) { status(error.message, true); node('security-retry').hidden = false; } }
   }
-  function modal(title, markup) {
+  let dialogSequence = 0;
+  function modal(title, markup, {closable = true} = {}) {
     const element = document.createElement('dialog'); element.className = 'account-leave-dialog account-security-dialog';
-    const heading = document.createElement('h2'); heading.textContent = title; element.append(heading);
+    const heading = document.createElement('h2'); heading.textContent = title; heading.id = `account-dialog-title-${++dialogSequence}`; element.setAttribute('aria-labelledby',heading.id); element.append(heading);
     const content = document.createElement('div'); content.innerHTML = markup; element.append(content);
+    const description = content.querySelector('p');
+    if (description) { description.id = `account-dialog-description-${dialogSequence}`; element.setAttribute('aria-describedby',description.id); }
+    const previousFocus = document.activeElement;
+    if (closable) {
+      const close = document.createElement('button'); close.type = 'button'; close.className = 'account-dialog-close'; close.title = '关闭窗口'; close.setAttribute('aria-label','关闭窗口');
+      close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+      close.addEventListener('click', () => element.close()); element.append(close);
+    }
     element.addEventListener('close', () => {
       element.querySelectorAll('input,textarea').forEach(input => { input.value = ''; });
       element.querySelectorAll('img').forEach(image => { image.removeAttribute('src'); });
       element.replaceChildren(); element.remove(); if (dialog === element) dialog = null;
+      if (previousFocus?.isConnected) previousFocus.focus();
     }, {once:true});
     dialog = element; document.body.append(element); element.showModal(); return element;
   }
   function codes(values) {
     if (!values?.length) return;
-    const view = modal('请保存恢复码', '<p>恢复码只显示这一次。每个只能使用一次；使用时仍需先验证密码，且只能重新绑定验证方式。请保存在离线安全位置，不要发送给他人。</p><pre></pre><form><label><input type="checkbox" required>我已保存在安全位置</label><div class="account-profile-actions"><button type="submit">完成</button></div></form>');
+    const view = modal('请保存恢复码', '<p>恢复码只显示这一次。每个只能使用一次；使用时仍需先验证密码，且只能重新绑定验证方式。请保存在离线安全位置，不要发送给他人。</p><pre></pre><form><label><input type="checkbox" required>我已保存在安全位置</label><div class="account-profile-actions"><button type="submit">完成</button></div></form>', {closable:false});
     view.querySelector('pre').textContent = values.join('\n');
     view.addEventListener('cancel', event => event.preventDefault());
     view.querySelector('form').addEventListener('submit', event => { event.preventDefault(); view.close(); });
@@ -90,8 +105,8 @@
     }
   }
   node('security-add-passkey').addEventListener('click', () => run(async () => {
-    const verified = await proof(); if (!verified) return;
-    const view = modal('添加通行密钥', '<form><label>设备名称<input name="name" maxlength="64" value="我的设备" required autocomplete="off"></label><p>接下来请在设备提示中使用指纹、面容或 PIN。网站不会收到生物识别信息。</p><p role="status"></p><div class="account-profile-actions"><button type="button" data-cancel>取消</button><button type="submit">继续</button></div></form>');
+    let verified = await proof(); if (!verified) return;
+    const view = modal('添加通行密钥', '<form><p>保存到系统或密码管理器，以后使用指纹、面容或设备 PIN 登录。</p><label>设备名称<input name="name" maxlength="64" value="我的设备" required autocomplete="off" autofocus></label><div class="account-device-options"><span>macOS · Touch ID / 系统密码</span><span>Windows · Windows Hello</span><span>也可选择手机或安全密钥</span></div><p role="status" aria-live="polite"></p><div class="account-profile-actions"><button type="button" data-cancel>取消</button><button type="submit">继续</button></div></form>');
     const deviceAbort = new AbortController();
     view.addEventListener('close', () => deviceAbort.abort(), {once:true});
     view.querySelector('[data-cancel]').addEventListener('click', () => view.close());
@@ -99,15 +114,18 @@
       event.preventDefault(); const submit = view.querySelector('[type="submit"]'); if (submit.disabled) return;
       submit.disabled = true;
       try {
+        if (!verified) verified = await proof('请重新确认身份，再次添加通行密钥。');
+        if (!verified) return;
         const data = await identity.passkey({purpose:'register', ...verified, name:view.querySelector('input').value, signal:deviceAbort.signal});
         view.close(); await complete(data);
-      } catch (error) { if (view.open) { view.querySelector('[role="status"]').textContent = error.message + ' 请关闭后重新开始。'; } }
+      } catch (error) { if (view.open) { verified = null; view.querySelector('[role="status"]').textContent = error.message; submit.textContent = '重新验证并重试'; } }
+      finally { if (view.open) submit.disabled = false; }
     });
   }));
   node('security-add-totp').addEventListener('click', () => run(async () => {
     const verified = await proof(); if (!verified) return;
     const setup = await identity.api('/api/auth/security/totp/options', verified, abort.signal);
-    const view = modal('绑定验证器', '<form><p>用验证器扫描二维码，再输入验证码确认绑定。更换成功前原验证器仍有效。</p><img alt="验证器绑定二维码"><details><summary>无法扫码？查看设置密钥</summary><code></code></details><label>动态验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><p role="status"></p><div class="account-profile-actions"><button type="button" data-cancel>取消</button><button type="submit">确认绑定</button></div></form>');
+    const view = modal('绑定验证器', '<form><p>使用 Google Authenticator 或 Microsoft Authenticator 扫码，再输入 6 位验证码。更换成功前原验证器仍有效。</p><div class="account-qr-panel"><img alt="验证器绑定二维码"></div><details><summary>无法扫码？使用设置密钥</summary><p>在验证器中选择手动添加，类型选择“基于时间”。</p><code></code></details><label>动态验证码<input name="code" class="account-otp-input" placeholder="000000" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus aria-describedby="account-otp-hint"></label><p id="account-otp-hint" class="account-profile-hint">输入验证器中当前显示的 6 位数字。</p><p role="status" aria-live="polite"></p><div class="account-profile-actions"><button type="button" data-cancel>取消</button><button type="submit">确认绑定</button></div></form>');
     view.querySelector('img').src = setup.qr; view.querySelector('code').textContent = setup.secret;
     setup.qr = setup.secret = '';
     const setupAbort = new AbortController(); view.addEventListener('close', () => setupAbort.abort(), {once:true});

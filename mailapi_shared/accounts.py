@@ -32,7 +32,7 @@ def themed_page(page, request):
     preview = getattr(request.state, 'user_preview', None)
     if getattr(request.app.state.site_accounts, "account_security", None):
         page = page.replace('<html ', '<html data-account-security="enabled" ', 1)
-        page = page.replace('</head>', '<script src="/static/account-identity.js" defer></script></head>', 1)
+        page = page.replace('</head>', '<script src="/static/vendor/passkeys/passkeys.js" defer></script><script src="/static/account-identity.js" defer></script></head>', 1)
     if preview:
         page = page.replace('<html ', '<html data-user-preview-id="' + escape(preview['user_id'], quote=True)
                             + '" data-user-preview-name="' + escape(preview['username'], quote=True) + '" ', 1)

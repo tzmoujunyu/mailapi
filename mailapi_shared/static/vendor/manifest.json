@@ -54,5 +54,15 @@
       "dependencies.json": "3d5cba3a2216fb15eff487cb7e7de2d5129f9c43acfb1bd8f021b41ad1083acf",
       "LICENSES.txt": "cd70976a3e8a1d2fdf327bb21c1b0257ff9bb5e157b93c4769f735d6448aff8b"
     }
+  },
+  {
+    "package": "@simplewebauthn/browser",
+    "version": "14.0.0",
+    "license": "MIT",
+    "source": "frontend/passkey-browser.js",
+    "sha256": {
+      "passkeys.js": "3cdde19a729147c4026d8a941be66e5e522c46b146fbacc0bf5246ce4de2b5e5",
+      "LICENSE.md": "bd9e3f45696472076c7160c7f66e54b2d62d38bc2646c812d19be83ee4400c63"
+    }
   }
 ]

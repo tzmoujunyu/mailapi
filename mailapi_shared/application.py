@@ -2789,7 +2789,7 @@ async def access_guard(request: FastAPIRequest, call_next):
         "/static/test-header.js", "/static/test-header.css", "/static/test-notifications.js", "/static/test-navigation.svg",
     }
     security = getattr(request.app.state.site_accounts, "account_security", None)
-    security_public = security and path in {"/api/auth/passkey/options", "/api/auth/passkey/verify", "/static/account-identity.js"}
+    security_public = security and path in {"/api/auth/passkey/options", "/api/auth/passkey/verify", "/static/account-identity.js", "/static/vendor/passkeys/passkeys.js"}
     public = callback or workspace_api2api or workspace_ui_asset or security_public or path in {"/login", "/api/auth/login", "/static/theme.css", "/static/theme.js"}
     role = request_access_role(request)
     finance_management = (WORKSPACE_ENABLED and path.startswith("/api/admin/finance/")
@@ -2804,6 +2804,7 @@ async def access_guard(request: FastAPIRequest, call_next):
     security_only = path.startswith("/api/auth/security") or path.startswith("/api/auth/passkey/")
     security_only = security_only or path in {"/account", "/login", "/api/auth/login", "/logout", "/api/auth/logout", "/api/auth/me", "/api/auth/profile", "/api/auth/preferences"}
     security_only = security_only or path.startswith("/static/") or path.startswith("/api/test-ui/views/")
+    security_only = security_only or (path == "/api/test-ui/preferences" and request.method in {"GET", "PUT"})
     # A first-time administrator may change an initial password, but a password-only
     # MFA-pending session cannot reset credentials or reach business endpoints.
     if actor and actor.get("security_limited") == "setup" and actor.get("must_change_password") and path == "/api/auth/password":
@@ -2816,6 +2817,7 @@ async def access_guard(request: FastAPIRequest, call_next):
     change_only = change_only or (request.method == "GET" and path in {"/api/auth/me", "/api/auth/profile", "/api/auth/preferences"})
     change_only = change_only or path.startswith("/static/") or (path.startswith("/api/test-ui/views/") and path.endswith(".js"))
     change_only = change_only or (security and path.startswith(("/api/auth/security", "/api/auth/passkey/")))
+    change_only = change_only or (path == "/api/test-ui/preferences" and request.method in {"GET", "PUT"})
     if actor and actor.get("must_change_password") and not change_only:
         if path.startswith("/api/"):
             return JSONResponse({"detail": "请先修改初始密码", "code": "password_change_required"}, status_code=403)

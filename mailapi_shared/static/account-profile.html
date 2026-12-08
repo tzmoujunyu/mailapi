@@ -57,6 +57,7 @@
         <div class="account-security-heading"><h2 id="account-security-title">账户安全</h2><span id="security-badge"></span></div>
         <p id="security-policy" class="account-profile-hint"></p>
         <p id="security-status" role="status" aria-live="polite">正在加载账户安全设置…</p>
+        <p id="security-passkey-support" class="account-profile-hint"></p><a id="security-canonical-link" class="account-security-link" hidden>前往通行密钥安全页面 ↗</a>
         <button id="security-retry" type="button" hidden>重新加载安全设置</button>
         <div id="security-pending" hidden>
           <h3>完成登录验证</h3><p class="account-profile-hint">密码已验证，请继续使用通行密钥或验证器。此时业务数据仍受保护。</p>
@@ -65,7 +66,7 @@
           <details><summary>验证设备丢失？使用恢复码</summary><p class="account-profile-hint">恢复码只用于重新绑定验证方式，不能直接进入业务页面。需要刚刚验证过密码；密码也忘记时请联系 admin。</p><form id="security-recover" class="account-security-inline"><label>一次性恢复码<input name="code" autocomplete="off" maxlength="64" required></label><button type="submit">恢复验证方式</button></form></details>
         </div>
         <div id="security-methods" class="account-security-methods" hidden>
-          <section><h3>通行密钥 <span class="account-security-tag">推荐</span></h3><p class="account-profile-hint">使用指纹、面容或设备 PIN 登录，无需输入网站密码。可添加多台设备。</p><div id="security-passkeys"></div><button type="button" id="security-add-passkey" class="primary">添加通行密钥</button><p id="security-passkey-support" class="account-profile-hint"></p></section>
+          <section><h3>通行密钥 <span class="account-security-tag">推荐</span></h3><p class="account-profile-hint">使用指纹、面容或设备 PIN 登录，无需输入网站密码。可添加多台设备。</p><div id="security-passkeys"></div><button type="button" id="security-add-passkey" class="primary">添加通行密钥</button></section>
           <section><h3>验证器</h3><p id="security-totp-description" class="account-profile-hint"></p><div class="account-profile-actions"><button id="security-add-totp" type="button">绑定验证器</button><button id="security-remove-totp" type="button" hidden>移除验证器</button></div></section>
           <section id="security-recovery-section"><h3>恢复码</h3><p id="security-recovery-count" class="account-profile-hint"></p><button id="security-regenerate" type="button">生成新的恢复码</button></section>
           <section><h3>第三方账户登录</h3><p class="account-profile-hint">Google / Microsoft 登录尚未开放，需要管理员先完成应用配置；不会开放自助注册。</p></section>

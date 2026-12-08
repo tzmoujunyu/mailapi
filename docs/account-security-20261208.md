@@ -62,3 +62,20 @@ Client Secret 通过服务器私密环境配置或密钥文件提供，不发在
 本轮在本地 uv 环境通过全部 604 项 Python 测试；前端通过全部 301 项，另外共用及原页面检查通过 67 项、1 项既有跳过。覆盖加密轮换、备份恢复和缺少新会话列的历史快照。
 
 测试预览启用前已备份数据及匹配测试密钥，核对原有 11 个账户的存储行不变。另建明确标注的合成验收账户，只使用该账户实测登录进入受限页面、绑定前的密码复核、二维码展示/取消清理、受限导航提示及退出。正式环境未同步，未对真实用户绑定验证器或通行密钥。
+
+## 域名报错与组件改进（2026-12-08 后续调整）
+
+用户在 macOS Chrome/Edge 打开的地址为 `http://127.0.0.1:8001/account#security`，配置的 Origin 为 `http://localhost:8001`，RP ID 为 `localhost`。地址与凭据域名不一致，浏览器在创建凭据前返回域名错误。网站监听 127.0.0.1 不代表浏览器也应使用该 IP 作为通行密钥域名。
+
+- 安全页面提前检查请求 Origin，IP 地址访问时显示原因及正确域名链接，停用创建按钮；待第二步验证的页面同样显示链接。
+- 服务端在发放或验证 WebAuthn 挑战前检查固定 Origin，错误地址不会消耗绑定用的身份票据。配置不允许 IP 字面量作为 RP ID，不从请求 Host 自动生成新的凭据域名。
+- 前端使用锁定版本 `@simplewebauthn/browser` 14.0.0，随项目本地打包并保存许可证和文件校验信息。使用维护中的选项转换、响应序列化和取消处理，继续要求用户验证及可发现凭据；服务端沿用 Python `webauthn` 签名校验。
+- 网页统一通过浏览器 WebAuthn 使用 Windows Hello、macOS 的系统凭据提供程序及手机/安全密钥。原生 Windows 和 Apple SDK 用于原生应用或浏览器宿主，网站无需分别重写操作系统认证。嵌入式 WebView 可能另受宿主域名关联限制，换 JavaScript 库不能绕过系统策略。
+- 账户卡片、输入框、徽章、主次按钮、身份确认/密码弹窗参考 shadcn 的组件规范，保留原生页面与既有主题。验证器采用独立白底二维码区、完整验证码输入框、清晰页脚和带名称的关闭按钮；关闭仍清空秘密并恢复焦点。普通财务界面的身份确认也复用新的样式。
+- 未完成强验证的会话仍不能读取业务数据，但可修改自身外观偏好，避免主题面板显示加载失败。
+
+参考：[SimpleWebAuthn 浏览器文档](https://simplewebauthn.dev/docs/packages/browser)、[Microsoft WebAuthn API](https://learn.microsoft.com/en-us/windows/security/identity-protection/hello-for-business/webauthn-apis)、[Apple 浏览器通行密钥接口](https://developer.apple.com/documentation/authenticationservices/passkey-use-in-web-browsers)、[macOS WebView 限制](https://passkeys.dev/docs/reference/macos/)、[shadcn Dialog](https://ui.shadcn.com/docs/components/dialog)、[shadcn Input](https://ui.shadcn.com/docs/components/input)。
+
+新增回归覆盖 127.0.0.1 请求提前拒绝、票据未消耗、localhost RP ID 不变、IP 配置拒绝、实际客户端库的序列化与取消、错误提示、弹窗无障碍名称、关闭清理与焦点恢复。系统指纹/PIN 最终确认仍需用户在正确域名亲自完成；本轮没有宣称已经在 Windows 设备实测。
+
+本次调整在本地 uv 环境通过全部 606 项 Python 测试，前端 304 项通过，另 67 项原页面/共用检查通过、1 项既有跳过。实际浏览器核对了 IP 地址提示、正确域名下的绑定前确认、二维码弹窗、窄屏/双栏布局和浅色/深色主题；没有创建真实设备凭据或修改正式环境。

@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import io
+import ipaddress
 import json
 import secrets
 import threading
@@ -37,7 +38,13 @@ def digest(value):
 class AccountSecurity:
     def __init__(self, store, origin):
         parsed = urlsplit(origin)
+        try:
+            ipaddress.ip_address(parsed.hostname or "")
+            ip_literal = True
+        except ValueError:
+            ip_literal = False
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or ip_literal
                 or parsed.username or parsed.password or parsed.path not in {"", "/"}
                 or parsed.query or parsed.fragment
                 or (parsed.scheme != "https" and parsed.hostname != "localhost")):

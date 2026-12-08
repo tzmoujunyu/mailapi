@@ -2,13 +2,8 @@
 (() => {
   const security = window.SiteSecurity ||= {};
   const enabled = () => document.documentElement.dataset.accountSecurity === 'enabled';
-  const available = () => window.isSecureContext && window.PublicKeyCredential && navigator.credentials;
+  const available = () => Boolean(window.isSecureContext && window.SimpleWebAuthnBrowser?.browserSupportsWebAuthn() && navigator.credentials);
   let cancelCurrent, confirmationSequence = 0;
-  const encode = value => {
-    if (!value) return null;
-    return btoa(String.fromCharCode(...new Uint8Array(value))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-  };
-  const decode = value => Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
   async function api(url, body, signal) {
     const response = await fetch(url, {cache:'no-store', ...(body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), signal});
     const data = await response.json();
@@ -17,26 +12,27 @@
   }
   async function passkey({purpose = 'login', verification_ticket, name, target = '', signal} = {}) {
     if (!available()) throw new Error('当前浏览器暂不支持通行密钥。请使用 HTTPS 网站或 http://localhost，并改用验证器完成本次操作。');
+    if (signal?.aborted) throw new DOMException('验证已取消', 'AbortError');
     const options = await api('/api/auth/passkey/options', {purpose, verification_ticket, name, target}, signal);
-    const publicKey = options.publicKey;
-    publicKey.challenge = decode(publicKey.challenge);
-    if (publicKey.user) publicKey.user.id = decode(publicKey.user.id);
-    for (const field of ['allowCredentials', 'excludeCredentials']) {
-      for (const credential of publicKey[field] || []) credential.id = decode(credential.id);
-    }
+    const browser = window.SimpleWebAuthnBrowser;
+    const cancel = () => browser.WebAuthnAbortService.cancelCeremony();
+    signal?.addEventListener('abort', cancel, {once:true});
     let credential;
-    try { credential = await navigator.credentials[purpose === 'register' ? 'create' : 'get']({publicKey, signal}); }
+    try {
+      if (signal?.aborted) throw new DOMException('验证已取消', 'AbortError');
+      credential = await browser[purpose === 'register' ? 'startRegistration' : 'startAuthentication']({optionsJSON:options.publicKey});
+      if (signal?.aborted) throw new DOMException('验证已取消', 'AbortError');
+    }
     catch (error) {
+      if (error.code === 'ERROR_INVALID_DOMAIN' || error.code === 'ERROR_INVALID_RP_ID' || error.name === 'SecurityError') {
+        throw Object.assign(new Error(`通行密钥域名校验失败。请通过 ${options.origin || '网站设置中指定的域名'} 登录，不要用 IP 地址替代。地址正确时，请使用完整版本的 Chrome、Edge 或 Safari。`), {code:'passkey_origin_mismatch'});
+      }
       if (error.name === 'NotAllowedError') throw new Error('通行密钥验证已取消或超时，请重试，也可以改用验证器。');
+      if (error.name === 'InvalidStateError') throw new Error('此设备已保存相应通行密钥，请使用已有密钥或选择其他设备。');
+      if (error.name === 'ConstraintError') throw new Error('此设备尚未提供所需的安全验证，请先设置 Windows Hello、Touch ID 或设备 PIN，也可以使用手机或安全密钥。');
       throw error;
-    }
-    if (!credential) throw new Error('未收到通行密钥响应');
-    const response = {};
-    for (const key of ['clientDataJSON', 'attestationObject', 'authenticatorData', 'signature', 'userHandle']) {
-      if (credential.response[key] != null) response[key] = encode(credential.response[key]);
-    }
-    return api('/api/auth/passkey/verify', {challenge_id:options.challenge_id, credential:{id:credential.id, rawId:encode(credential.rawId), type:credential.type, response,
-      clientExtensionResults:credential.getClientExtensionResults?.() || {}}}, signal);
+    } finally { signal?.removeEventListener('abort', cancel); }
+    return api('/api/auth/passkey/verify', {challenge_id:options.challenge_id, credential}, signal);
   }
   async function confirmIdentity(purpose, message, {signal, target = ''} = {}) {
     if (signal?.aborted || window.SitePreview?.readOnly) return null;
@@ -67,6 +63,7 @@
       function choose(value) {
         if (busy) return;
         method = value; input.value = ''; status.textContent = '';
+        methods.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.method === value)));
         dialog.querySelector('[data-label]').hidden = false;
         dialog.querySelector('[data-submit]').hidden = false;
         dialog.querySelector('[data-label] span').textContent = value === 'totp' ? '验证器动态验证码' : '当前密码';
@@ -84,12 +81,16 @@
         } catch (error) { if (!finished) { status.textContent = error.message; input.value = ''; input.focus(); } }
         finally { busy = false; if (!finished) dialog.querySelectorAll('button').forEach(button => { button.disabled = false; }); }
       }
-      function button(label, action) { const node = document.createElement('button'); node.type = 'button'; node.textContent = label; node.addEventListener('click', action); methods.append(node); }
-      if (state.has_passkey && available()) button('使用通行密钥', () => run('passkey'));
-      if (state.totp) button('使用验证器', () => choose('totp'));
-      if (state.password_allowed) button('使用密码', () => choose('password'));
+      function button(label, action, method) { const node = document.createElement('button'); node.type = 'button'; node.textContent = label; node.dataset.method = method || ''; node.setAttribute('aria-pressed','false'); node.addEventListener('click', action); methods.append(node); }
+      if (state.has_passkey && available() && state.origin_matches !== false) button('使用通行密钥', () => run('passkey'));
+      if (state.totp) button('使用验证器', () => choose('totp'), 'totp');
+      if (state.password_allowed) button('使用密码', () => choose('password'), 'password');
       if (state.limited === 'recovery') button('继续重新绑定', () => run('recovery'));
-      if (!methods.children.length) status.textContent = '此设备暂时无法验证，请更换支持通行密钥的浏览器或重新登录后使用恢复码。';
+      if (state.origin_matches === false && state.has_passkey) {
+        const link = document.createElement('a'); link.href = new URL('/account#security',state.origin).href; link.textContent = '通过正确域名重新登录后使用通行密钥 ↗';
+        dialog.querySelector('[data-message]').after(link);
+      }
+      if (!methods.children.length) status.textContent = state.origin_matches === false ? '当前网址不匹配，请通过上方链接重新登录后验证。' : '此设备暂时无法验证，请更换支持通行密钥的浏览器或重新登录后使用恢复码。';
       dialog.querySelector('form').addEventListener('submit', event => { event.preventDefault(); if (method && input.value) run(method); });
       dialog.querySelector('[data-cancel]').addEventListener('click', cancel);
       dialog.addEventListener('cancel', event => { event.preventDefault(); cancel(); });
@@ -101,7 +102,7 @@
     });
   }
   Object.assign(security, {confirmIdentity, passkey, api, passkeyAvailable:available});
-  window.addEventListener('pagehide', () => cancelCurrent?.());
+  window.addEventListener('pagehide', () => { cancelCurrent?.(); window.SimpleWebAuthnBrowser?.WebAuthnAbortService.cancelCeremony(); });
   // The public login form keeps its ordinary password submission as a fallback.
   if (enabled() && document.getElementById('login-form')) {
     const form = document.getElementById('login-form'), button = document.createElement('button');

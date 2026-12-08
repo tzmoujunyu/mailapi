@@ -16,6 +16,7 @@ function setup(t, {enabled = true, state = {}, api} = {}) {
   Object.defineProperty(w, 'isSecureContext', {value:true});
   w.PublicKeyCredential = function () {};
   Object.defineProperty(w.navigator, 'credentials', {value:{}});
+  w.eval(read('vendor/passkeys/passkeys.js'));
   const status = {enabled:true, limited:null, required:false, enforced:false, passkeys:[], has_passkey:false, totp:false, password_allowed:true, recovery_remaining:0, origin:'http://localhost:8001', ...state};
   w.fetch = async (url, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : undefined;
@@ -72,13 +73,49 @@ test('native passkey exchange decodes options and never includes a website passw
   const {w,calls} = setup(t, {api:async url => url.endsWith('/options') ? {challenge_id:'challenge', publicKey:{challenge:'AQID', rpId:'localhost', userVerification:'required', allowCredentials:[{id:'BAUG', type:'public-key'}]}} : {verification_ticket:'signed-proof'}});
   w.navigator.credentials.get = async ({publicKey}) => {
     assert.equal(publicKey.userVerification, 'required');
-    assert.equal(publicKey.challenge.length, 3);
+    assert.equal(publicKey.challenge.byteLength, 3);
     return {id:'BAUG', rawId:new Uint8Array([4,5,6]).buffer, type:'public-key', response:{clientDataJSON:new Uint8Array([1]).buffer, authenticatorData:new Uint8Array([2]).buffer, signature:new Uint8Array([3]).buffer}, getClientExtensionResults:() => ({})};
   };
   assert.equal((await w.SiteSecurity.passkey({purpose:'finance'})).verification_ticket, 'signed-proof');
   assert.equal(calls[0].body.purpose, 'finance');
   assert.equal(calls[1].body.credential.response.signature, 'Aw');
   assert.equal(calls[1].body.password, undefined);
+});
+
+test('maintained browser adapter preserves registration requirements and cancellation', async t => {
+  const {w,calls} = setup(t, {api:async url => url.endsWith('/options') ? {challenge_id:'challenge', publicKey:{challenge:'AQID',rp:{id:'localhost',name:'MILVLG'},user:{id:'AQID',name:'alice',displayName:'alice'},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{userVerification:'required',residentKey:'required'}}} : {ok:true}});
+  let nativeSignal;
+  w.navigator.credentials.create = ({publicKey,signal}) => {
+    assert.equal(publicKey.authenticatorSelection.userVerification,'required');
+    assert.equal(publicKey.authenticatorSelection.residentKey,'required');
+    assert.equal(publicKey.user.id.byteLength,3);
+    nativeSignal = signal;
+    return new Promise((resolve,reject) => signal.addEventListener('abort',() => reject(new w.DOMException('cancelled','AbortError'))));
+  };
+  const abort = new w.AbortController();
+  const pending = w.SiteSecurity.passkey({purpose:'register',signal:abort.signal});
+  await tick(); abort.abort();
+  await assert.rejects(pending);
+  assert.ok(nativeSignal.aborted);
+  assert.equal(calls.filter(call => call.url.endsWith('/verify')).length,0);
+});
+
+test('domain errors are actionable and native verification failures never reach the server', async t => {
+  const {w,calls} = setup(t, {api:async () => ({challenge_id:'challenge',origin:'http://localhost:8001',publicKey:{challenge:'AQID',rpId:'localhost',userVerification:'required'}})});
+  w.navigator.credentials.get = async () => { throw new w.DOMException('This is an invalid domain.','SecurityError'); };
+  await assert.rejects(w.SiteSecurity.passkey(), /localhost:8001/);
+  assert.equal(calls.filter(call => call.url.endsWith('/verify')).length,0);
+});
+
+test('IP-based preview explains the canonical URL and prevents consuming an enrollment proof', async t => {
+  const {w,el,calls} = setup(t,{state:{origin_matches:false}});
+  const ready=[]; w.WorkspacePage={waitUntil:promise=>ready.push(promise)};
+  w.eval(read('account-security.js')); await Promise.all(ready);
+  assert.equal(el('security-add-passkey').disabled,true);
+  assert.match(el('security-passkey-support').textContent,/127\.0\.0\.1/);
+  assert.equal(el('security-canonical-link').href,'http://localhost:8001/account#security');
+  el('security-add-passkey').click();
+  assert.equal(calls.length,1);
 });
 
 test('unavailable passkey devices get an actionable fallback instead of starting a failed ceremony', async t => {
@@ -107,14 +144,18 @@ test('binding QR and setup secret disappear completely on closing, without chang
   const startup = []; w.WorkspacePage = {waitUntil:p => startup.push(p)};
   w.SiteSecurity.confirmIdentity = async () => ({verification_ticket:'proof'});
   w.eval(read('account-security.js')); await Promise.all(startup);
+  el('security-add-totp').focus();
   el('security-add-totp').click(); await tick();
   const view = d.querySelector('.account-security-dialog');
   assert.ok(view.open); assert.match(view.textContent, /FIXTURE-SETUP-SECRET/);
+  assert.equal(d.getElementById(view.getAttribute('aria-labelledby')).textContent,'绑定验证器');
+  assert.ok(d.getElementById(view.getAttribute('aria-describedby')));
   assert.equal(w.AccountSecurity.canLeave(), false);
-  view.querySelector('[data-cancel]').click();
+  view.querySelector('[aria-label="关闭窗口"]').click();
   assert.equal(d.querySelector('.account-security-dialog'), null);
   assert.doesNotMatch(d.body.textContent, /FIXTURE-SETUP-SECRET/);
   assert.equal(w.AccountSecurity.canLeave(), true);
+  assert.equal(d.activeElement,el('security-add-totp'));
   assert.ok(!calls.some(call => call.url.endsWith('/totp/verify')));
 });
 
