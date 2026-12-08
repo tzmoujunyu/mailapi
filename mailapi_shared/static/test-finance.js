@@ -83,6 +83,11 @@ const financeController = (() => {
     const label = kind === 'payment' ? '支付记录' : /\.pdf$/i.test(file.original_name) ? 'PDF 发票' : '图片发票';
     return `<a class="fin-file" title="${html(file.original_name)}" href="${url}"><span data-ui-text>${t(label)}</span> ↓</a>`;
   }
+  function emptyResults(title) {
+    const active = $('fin-search').value.trim() || $('fin-status').value !== (tab === 'review' ? 'pending' : 'all')
+      || $('fin-period').value !== 'all' || ['min','max','group','user','reviewer'].some(key => $('fin-'+key).value);
+    return `<div class="fin-empty-state"><strong>${html(t(title))}</strong><p>${t(active ? '调整筛选条件后重试。' : '新的记录会显示在这里。')}</p>${active ? `<button type="button" data-fin-reset-filters>${t('重置筛选')}</button>` : ''}</div>`;
+  }
   function tableRows(items, own) {
     return items.map(item => `<tr data-item-action="[data-history]" title="${html(t('查看申请详情'))}">
       <td><span class="fin-tag" data-i18n-skip title="${html(t('当前分组'))}: ${html((item.groups || []).join('、') || t('未分组'))}">${html(item.expense_group_name || t('未分组'))}</span></td>
@@ -93,7 +98,7 @@ const financeController = (() => {
       ${own && ['pending','rejected'].includes(item.status) ? `<button type="button" data-edit-finance="${html(item.id)}">${t(item.status === 'rejected' ? '修改并重提' : '编辑')}</button>` : ''}
       ${own && item.status === 'pending' ? `<button type="button" data-cancel-finance="${html(item.id)}">${t('撤销')}</button>` : ''}
       ${!own && item.status === 'pending' ? `<button type="button" data-review="${html(item.id)}" data-result="approved">${t('通过')}</button><button type="button" data-review="${html(item.id)}" data-result="rejected">${t('驳回')}</button>` : ''}
-      <button type="button" data-history="${html(item.id)}">${t('详情')}</button></div></td></tr>`).join('') || `<tr><td colspan="${own ? 7 : 8}" class="fin-secondary" data-ui-text>${t('没有匹配的申请。')}</td></tr>`;
+      <button type="button" data-history="${html(item.id)}">${t('详情')}</button></div></td></tr>`).join('') || `<tr><td colspan="${own ? 7 : 8}">${emptyResults('没有匹配的申请。')}</td></tr>`;
   }
   function historyRows(items) {
     const days = new Map();
@@ -107,7 +112,7 @@ const financeController = (() => {
         const event = item.event;
         return `<tr data-item-action="[data-history]" title="${html(t('查看申请详情'))}"><td>${event.action === 'approved' && event.is_current_review ? `<input class="fin-check" type="checkbox" aria-label="${html(t('选择审批记录'))}" data-select-event="${html(event.id)}" ${selected.has(event.id) ? 'checked' : ''} />` : '—'}</td>
           <td data-i18n-skip>${payer(item)}<span class="fin-date">${html(item.expense_group_name)}</span></td><td class="fin-project" data-i18n-skip>${html(item.project)}<span class="fin-date">${html(item.id.slice(0,8))} · v${event.version}</span></td><td class="fin-money">${html(currency(cents(item)))}</td><td>${pill(event.action)}${event.supersedes_event_id ? `<small data-ui-text>${t('再审核')} · ${t(names[event.previous_status])} → ${t(names[event.action])}</small>` : ''}${event.is_current_review === false ? `<small data-ui-text>${t('已被后续操作替代')}</small>` : ''}<small data-i18n-skip>${html(event.note)}</small></td><td data-i18n-skip>${html(event.actor_name)}<span class="fin-date">${html(date(event.created_at))}</span></td><td><div class="actions">${fileLink(item,'invoice',event)} ${fileLink(item,'payment',event)}${event.is_current_review ? `<button type="button" data-re-review="${html(event.id)}">${t('再审核')}</button>` : ''}<button type="button" data-history="${html(item.id)}">${t('详情')}</button></div></td></tr>`;
-      }).join('')}</tbody></table></div>`).join('') || `<p class="fin-secondary" data-ui-text>${t('暂无审批记录。')}</p>`;
+      }).join('')}</tbody></table></div>`).join('') || emptyResults('暂无审批记录。');
   }
   function stats(items) {
     const counted = items.filter(item => item.status !== 'cancelled');
@@ -153,7 +158,7 @@ const financeController = (() => {
     const target = $(tab==='mine' ? 'finance-rows' : tab==='review' ? 'admin-finance-rows' : 'fin-history-rows');
     target.innerHTML = tab==='history' ? historyRows(rows) : tableRows(rows,tab==='mine');
     const card = tab==='history' ? $('fin-panel-history') : target.closest('.card');card.querySelector('.fin-pager')?.remove();
-    if (pages>1) card.insertAdjacentHTML('beforeend',`<div class="fin-pager"><button type="button" data-fin-page="-1" ${page===1?'disabled':''}>${t('上一页')}</button><span>${page} / ${pages}</span><button type="button" data-fin-page="1" ${page===pages?'disabled':''}>${t('下一页')}</button></div>`);
+    if (pages>1) card.insertAdjacentHTML('beforeend',`<nav class="fin-pager" aria-label="${t('报销列表分页')}"><span class="fin-page-count" role="status" aria-live="polite">${(page-1)*25+1}–${Math.min(page*25,items.length)} / ${items.length} ${t('条记录')}</span><button type="button" data-fin-page="-1" ${page===1?'disabled':''}>${t('上一页')}</button><span aria-label="${t('当前页')}">${page} / ${pages}</span><button type="button" data-fin-page="1" ${page===pages?'disabled':''}>${t('下一页')}</button></nav>`);
     const eligible = items.filter(item=>item.event?.action==='approved' && item.event.is_current_review).map(item=>item.event.id);
     selected=new Set([...selected].filter(id=>eligible.includes(id)));
     $('fin-select-all').checked=eligible.length>0 && eligible.every(id=>selected.has(id));
@@ -184,7 +189,12 @@ const financeController = (() => {
     $('fin-export-menu').hidden=tab==='notices';$('fin-export-menu').open=false;
     $('fin-export-description').textContent=t(tab==='stats'?'导出当前筛选的分组统计':tab==='history'?'导出当前筛选的全部审批记录':'导出当前筛选的全部申请');
     for (const name of ['mine','review','stats','history','notices']) $('fin-panel-'+name).hidden = tab!==name;
-    for (const button of $('finance-tabs').querySelectorAll('button')) button.setAttribute('aria-pressed',String(button.dataset.finTab===tab));
+    for (const button of $('finance-tabs').querySelectorAll('button')) {
+      const selected = button.dataset.finTab === tab;
+      button.setAttribute('aria-pressed', String(selected));
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
     $('finance-filter-card').hidden=tab==='notices';
     $('fin-search').closest('label').hidden=tab==='notices';
     const destination=tab==='notices' ? $('fin-filter-parking') : $('fin-panel-'+tab).querySelector('.fin-filter-slot');
@@ -436,6 +446,16 @@ const financeController = (() => {
     $('fin-'+kind+'-name').title=name;
   });
   $('finance-tabs').addEventListener('click',event=>{const button=event.target.closest('[data-fin-tab]');if(button)selectTab(button.dataset.finTab);});
+  $('finance-tabs').addEventListener('keydown', event => {
+    const current = event.target.closest('[data-fin-tab]');
+    if (!current || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const buttons = [...$('finance-tabs').querySelectorAll('[data-fin-tab]')];
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+      : (buttons.indexOf(current) + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+    event.preventDefault();
+    buttons.forEach((button, index) => { button.tabIndex = index === next ? 0 : -1; });
+    buttons[next].focus();
+  });
   $('fin-reset').addEventListener('click',()=>{selectTab(tab,true,false);saveFinancePreferences();});
   $('fin-refresh').addEventListener('click',()=>load().catch(e=>error('finance-status',e.message)));
   $('fin-period').addEventListener('change',()=>{period();page=1;render();saveFinancePreferences();});
@@ -451,7 +471,13 @@ const financeController = (() => {
       if(button.dataset.finExport){await exportReport(button.dataset.finExport);return;}
       if(button.dataset.finPeriod){$('fin-period').value=button.dataset.finPeriod;period();page=1;render();saveFinancePreferences();}
       if(button.dataset.closeDialog)hide(button.dataset.closeDialog);
-      if(button.dataset.finPage){page+=Number(button.dataset.finPage);render();}
+      if(button.hasAttribute('data-fin-reset-filters')) { $('fin-reset').click(); $('fin-search').focus(); }
+      if(button.dataset.finPage){
+        const direction=button.dataset.finPage;
+        page+=Number(direction);render();
+        const pager=$('fin-panel-'+tab).querySelector('.fin-pager');
+        (pager?.querySelector(`[data-fin-page="${direction}"]:not(:disabled)`) || pager?.querySelector('button:not(:disabled)'))?.focus({preventScroll:true});
+      }
       if(button.dataset.history)await detail(button.dataset.history);
       if(button.dataset.editFinance)openApplication(mine.find(item=>item.id===button.dataset.editFinance));
       if(button.dataset.cancelFinance){const item=mine.find(item=>item.id===button.dataset.cancelFinance);if(confirm(t('撤销这条待审核申请？'))){await request(`/api/finance/applications/${encodeURIComponent(item.id)}/cancel?version=${item.version}`,{method:'POST'});await load();}}

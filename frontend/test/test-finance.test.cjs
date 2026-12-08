@@ -46,6 +46,45 @@ test('financial reviewers load the payers current details only on expansion and 
   assert.ok(!profile.textContent.includes('6222021234567890123'));
 });
 
+test('finance tabs support keyboard focus and empty-result reset preserves the review workflow', async t => {
+  const {w, el, requests} = await setup(t, {admin: true, all: [application()]});
+  const tabs = [...el('finance-tabs').querySelectorAll('[role="tab"]')];
+  tabs[0].focus();
+  tabs[0].dispatchEvent(new w.KeyboardEvent('keydown', {key: 'End', bubbles: true, cancelable: true}));
+  assert.equal(w.document.activeElement.dataset.finTab, 'mine');
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+  for (const button of tabs) assert.equal(el(button.getAttribute('aria-controls')).getAttribute('aria-labelledby'), button.id);
+  el('fin-search').value = 'no match';
+  el('fin-search').dispatchEvent(new w.Event('input'));
+  const reset = el('admin-finance-rows').querySelector('[data-fin-reset-filters]');
+  assert.ok(reset);
+  reset.click();
+  assert.equal(el('fin-search').value, '');
+  assert.equal(el('fin-status').value, 'pending');
+  assert.match(el('admin-finance-rows').textContent, /模型订阅/);
+  assert.equal(w.document.activeElement, el('fin-search'));
+  assert.equal(requests.some(([, options]) => options.method), false);
+});
+
+test('finance pagination shows the record range and retains a usable keyboard focus on the last page', async t => {
+  const all = Array.from({length: 26}, (_, i) => application({id: `row-${i}`, project: `报销项目${i}`}));
+  const {w, el} = await setup(t, {admin: true, all});
+  const region = el('fin-panel-review'), pager = () => region.querySelector('.fin-pager');
+  assert.equal(pager().getAttribute('aria-label'), '报销列表分页');
+  assert.equal(pager().querySelector('[role="status"]').textContent, '1–25 / 26 条记录');
+  assert.equal(pager().querySelector('[data-fin-page="-1"]').disabled, true);
+  const next = pager().querySelector('[data-fin-page="1"]');
+  next.focus(); next.click();
+  assert.equal(el('admin-finance-rows').querySelectorAll('tr').length, 1);
+  assert.match(el('admin-finance-rows').textContent, /报销项目25/);
+  assert.equal(pager().querySelector('[role="status"]').textContent, '26–26 / 26 条记录');
+  assert.equal(pager().querySelector('[data-fin-page="1"]').disabled, true);
+  assert.equal(w.document.activeElement, pager().querySelector('[data-fin-page="-1"]'));
+  w.document.activeElement.click();
+  assert.equal(el('admin-finance-rows').querySelectorAll('tr').length, 25);
+  assert.equal(w.document.activeElement, pager().querySelector('[data-fin-page="1"]'));
+});
+
 test('payer details request a password only when the server says the current session needs verification',async t=>{
   const item=application({payer_user_id:'payer-id'}),{w,el,requests}=await setup(t,{admin:true,all:[item]});
   let verified=false,prompts=0,noticeRefreshes=0;
