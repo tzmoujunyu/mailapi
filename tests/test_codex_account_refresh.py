@@ -112,6 +112,8 @@ class CodexAccountRefreshTests(unittest.TestCase):
         with patch("mailapi_shared.site_accounts.time.time", return_value=earlier):
             cls.admin_token, admin = seed.login("admin", ADMIN_PASSWORD, ADMIN_TOTP.at(int(earlier)))
         cls.user_id = seed.create_user(admin["id"], "reader", USER_PASSWORD)["id"]
+        with seed._edit() as data:
+            data["users"][cls.user_id]["must_change_password"] = False
         cls.user_token, _ = seed.login("reader", USER_PASSWORD)
         resources = ["gpt:email:user@example.com", "gpt:email:only@example.com"]
         seed.save_group(admin["id"], None, {
@@ -190,7 +192,7 @@ class CodexAccountRefreshTests(unittest.TestCase):
             store_account = client.put(admin_path, json={"password": "before-password"}).json()["item"]
             revision = store_account["revision"]
             self.assertTrue(revision)
-            self.assertEqual(client.put(edit_path + "?preview=1", json={"revision": revision, "login": "blocked"}).status_code, 404)
+            self.assertEqual(client.put(edit_path + "?preview=1&user_id=" + self.user_id, json={"revision": revision, "login": "blocked"}).status_code, 403)
             unassigned = client.post("/api/admin/gpt/accounts", json={"login": "other@example.com"}).json()["item"]
             self.use_session(client, self.user_token)
             self.assertEqual(client.put(f"/api/accounts/gpt/{unassigned['key']}/info", json={"revision": unassigned["revision"], "login": "blocked"}).status_code, 404)
@@ -246,7 +248,7 @@ class CodexAccountRefreshTests(unittest.TestCase):
             self.use_session(client, self.user_token)
             self.assertEqual(client.post(restore, json={"field": "password"}).status_code, 403)
             self.use_session(client, self.admin_token)
-            self.assertEqual(client.post(restore + "?preview=1", json={"field": "password"}).status_code, 403)
+            self.assertEqual(client.post(restore + "?preview=1&user_id=" + self.user_id, json={"field": "password"}).status_code, 403)
             self.assertEqual(client.post(restore, json={"field": "mailbox_ids"}).status_code, 400)
             self.assertEqual(client.post(restore, json={"field": "password"}).status_code, 200)
             self.assertEqual(client.post(restore, json={"field": "password"}).status_code, 409)
@@ -451,7 +453,7 @@ class CodexAccountRefreshTests(unittest.TestCase):
             self.assertEqual(client.get('/api/accounts').status_code, 401)
             self.assertEqual(client.post('/api/accounts/email:only@example.com/totp-secret').status_code, 401)
 
-    def test_admin_role_gates_console_and_homepage_link(self):
+    def test_shared_console_does_not_grant_public_administration(self):
         with self.account_client() as (client, _):
             self.use_session(client, self.user_token)
             self.assertEqual(client.get("/api/accounts").status_code, 200)
@@ -459,10 +461,10 @@ class CodexAccountRefreshTests(unittest.TestCase):
             self.assertEqual(client.get("/api/codex/accounts").status_code, 403)
             homepage = client.get("/")
             self.assertEqual(homepage.status_code, 200)
-            self.assertNotIn("/admin", homepage.text)
+            self.assertIn('href="/admin"', homepage.text)
             console = client.get("/admin", follow_redirects=False)
-            self.assertEqual(console.status_code, 303)
-            self.assertEqual(console.headers["location"], "/")
+            self.assertEqual(console.status_code, 200)
+            self.assertEqual(client.get('/api/admin/users').status_code, 403)
 
             self.use_session(client, self.admin_token)
             self.assertEqual(client.get("/api/admin/mail/accounts").status_code, 200)
@@ -482,11 +484,10 @@ class CodexAccountRefreshTests(unittest.TestCase):
             preview_items = client.get('/api/accounts' + suffix).json()['items']
             self.assertEqual(len(admin_items), 2)
             self.assertEqual([item['email'] for item in preview_items], ['only@example.com'])
-            self.assertEqual(client.post('/api/accounts/email:user@example.com/gpt-password' + suffix).status_code, 404)
+            self.assertEqual(client.post('/api/accounts/email:user@example.com/gpt-password' + suffix).status_code, 403)
             self.assertEqual(client.get('/api/history/account-1' + suffix).status_code, 404)
             self.use_session(client, self.user_token)
-            self.assertEqual(client.get('/preview', follow_redirects=False).status_code, 303)
-            self.assertEqual(client.get('/preview', follow_redirects=False).headers['location'], '/')
+            self.assertEqual(client.get('/preview', follow_redirects=False).status_code, 403)
 
     def test_login_form_accepts_both_roles(self):
         with self.account_client() as (client, _):
@@ -668,7 +669,7 @@ class CodexAccountRefreshTests(unittest.TestCase):
             self.assertIn('Outlook 配置未完成', response.text)
             self.assertIn('OUTLOOK_CLIENT_SECRET=', response.text)
             self.assertIn('Mail.ReadWrite', response.text)
-            self.assertIn('返回账号控制台', response.text)
+            self.assertIn('返回控制台', response.text)
             self.assertIn('no-store', response.headers['cache-control'])
             authorization.assert_not_called()
 

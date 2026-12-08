@@ -22,6 +22,7 @@ import pyotp
 
 
 SESSION_SECONDS = 86400
+FINANCE_REAUTH_SECONDS = 600
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 128
 PASSWORD_HASHER = PasswordHasher(memory_cost=19456, time_cost=2, parallelism=1, type=Type.ID)
@@ -47,9 +48,10 @@ def timestamp_iso():
 
 
 class SiteAccountError(ValueError):
-    def __init__(self, message, status_code=400):
+    def __init__(self, message, status_code=400, *, code=None):
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
 
 
 def validate_password_length(password):
@@ -324,7 +326,7 @@ class SiteAccountStore:
                 result["bank_card_number"] = card
             return result
 
-    def save_finance_profile(self, user_id, payload):
+    def save_finance_profile(self, user_id, payload, *, password_version=None):
         if not getattr(self, "_keyring", None):
             raise SiteAccountError("当前无法安全保存财务资料，请联系管理员", 503)
         fields = {"student_number": ("学号", 64), "bank_card_number": ("银行卡号", 30), "bank_name": ("开户行", 120)}
@@ -352,6 +354,8 @@ class SiteAccountStore:
             user = data["users"].get(user_id)
             if not user or user.get("status", "active") != "active":
                 raise SiteAccountError("账户权限已变化，请重新登录", 401)
+            if password_version is not None and user.get("password_version", 1) != password_version:
+                raise SiteAccountError("账户凭据已变化，请重新登录", 401)
             previous = user.get("finance_profile", {})
             if revision != previous.get("revision", 0):
                 raise SiteAccountError("财务信息已在其他页面更新，请重新加载后再修改", 409)
@@ -507,6 +511,48 @@ class SiteAccountStore:
                 else:
                     user.pop("note", None)
         return self._public(user, include_note=True)
+
+    def _sensitive_session(self, data, token, user_id, *, finance=False):
+        digest = hashlib.sha256(token.encode()).hexdigest() if isinstance(token, str) and len(token) <= 256 else ""
+        session = data["sessions"].get(digest)
+        user = data["users"].get(user_id)
+        if (not session or session["user_id"] != user_id or session["expires_at"] <= time.time()
+                or not user or user.get("status", "active") != "active"
+                or (self._needs_mfa(user) and not session.get("mfa_verified"))):
+            raise SiteAccountError("请重新登录", 401)
+        if user.get("must_change_password"):
+            raise SiteAccountError("请先修改初始密码", 403, code="password_change_required")
+        if finance and user["role"] not in FINANCE_ADMIN_ROLES:
+            raise SiteAccountError("需要财务管理权限", 403)
+        return digest, session, user
+
+    def verify_sensitive_password(self, token, user_id, password, *, finance=False):
+        with self._lock:
+            _, _, user = self._sensitive_session(self._data, token, user_id, finance=finance)
+            expected = user["password_hash"]
+        if not password_matches(password, expected):
+            raise SiteAccountError("当前密码错误", 403, code="password_mismatch")
+        with self._lock:
+            _, _, user = self._sensitive_session(self._data, token, user_id, finance=finance)
+            if user["password_hash"] != expected:
+                raise SiteAccountError("账户凭据已变化，请重新登录", 401)
+            version = user.get("password_version", 1)
+            if finance:
+                with self._edit() as data:
+                    digest, session, _ = self._sensitive_session(data, token, user_id, finance=True)
+                    data["sessions"][digest] = {**session, "finance_reauth_at": time.time(),
+                                               "finance_password_version": version}
+            return version
+
+    def finance_reauth_expiry(self, token, user_id):
+        with self._lock:
+            _, session, user = self._sensitive_session(self._data, token, user_id, finance=True)
+            verified = session.get("finance_reauth_at")
+            now = time.time()
+            if (type(verified) not in {int, float} or not 0 <= now - verified < FINANCE_REAUTH_SECONDS
+                    or session.get("finance_password_version") != user.get("password_version", 1)):
+                return None
+            return min(verified + FINANCE_REAUTH_SECONDS, session["expires_at"])
 
     def change_password(self, user_id, current_password, new_password):
         validate_password_length(new_password)

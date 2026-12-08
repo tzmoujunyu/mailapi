@@ -7,7 +7,7 @@ const read = name => fs.readFileSync(path.join(__dirname, '../../mailapi_shared/
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const cardNumber = '6222021234567890123';
 
-async function setup(t, {finance = {}, readOnly = false, fetcher} = {}) {
+async function setup(t, {finance = {}, readOnly = false, fetcher, confirmPassword = async () => 'fixture-current-password'} = {}) {
   const dom = new JSDOM(read('account-profile.html'), {url:'http://localhost/account', runScripts:'outside-only'});
   const w = dom.window, d = w.document, calls = [], startup = [];
   t.after(() => w.close());
@@ -15,6 +15,7 @@ async function setup(t, {finance = {}, readOnly = false, fetcher} = {}) {
   w.HTMLDialogElement.prototype.close = function (value = '') { this.open = false; this.returnValue = value; this.dispatchEvent(new w.Event('close')); };
   let current = {student_number:'0012345', bank_name:'测试银行支行', has_bank_card:true, bank_card_masked:'•••• 0123', revision:1, editable:true, ...finance};
   w.WorkspacePage = {waitUntil: promise => startup.push(promise)};
+  w.SiteSecurity = {confirmPassword};
   w.fetch = async (url, options = {}) => {
     calls.push([url, options]);
     if (fetcher) return fetcher(url, options);
@@ -46,6 +47,9 @@ test('personal information loads before page readiness and the card stays absent
   assert.equal(el('profile-save').disabled, true);
   assert.equal(calls.length, 1);
   el('profile-card-reveal').click(); await tick();
+  const revealCall = calls.find(([url]) => url.endsWith('/bank-card'));
+  assert.equal(revealCall[1].method, 'POST');
+  assert.equal(JSON.parse(revealCall[1].body).current_password, 'fixture-current-password');
   assert.equal(el('profile-card').value, cardNumber);
   assert.equal(el('profile-card').type, 'text');
   assert.equal(el('profile-card-reveal').getAttribute('aria-label'), '隐藏银行卡号');
@@ -65,6 +69,7 @@ test('editing other fields omits the unchanged card while clear is an explicit s
   let payload = JSON.parse(calls.find(([,options]) => options.method === 'PUT')[1].body);
   assert.equal(payload.bank_name, '新支行');
   assert.equal(payload.student_number, '0012345');
+  assert.equal(payload.current_password, 'fixture-current-password');
   assert.ok(!('bank_card_number' in payload));
   assert.equal(el('profile-status').textContent, '已保存');
   el('profile-card-clear').click();
@@ -72,6 +77,28 @@ test('editing other fields omits the unchanged card while clear is an explicit s
   submit(); await tick();
   payload = JSON.parse(calls.filter(([,options]) => options.method === 'PUT').at(-1)[1].body);
   assert.equal(payload.bank_card_number, '');
+});
+
+test('each save asks for a fresh password and cancelling preserves unsaved changes without a request', async t => {
+  let confirmations = 0, accept = false;
+  const {set,submit,calls,el} = await setup(t, {confirmPassword:async () => { confirmations++; return accept ? 'fixture-password' : null; }});
+  set('profile-bank', '修改的支行'); submit(); await tick();
+  assert.equal(confirmations, 1);
+  assert.equal(calls.filter(([,options]) => options.method === 'PUT').length, 0);
+  assert.equal(el('profile-bank').value, '修改的支行');
+  assert.equal(el('profile-save').disabled, false);
+  accept = true; submit(); await tick();
+  set('profile-bank', '再次修改'); submit(); await tick();
+  assert.equal(confirmations, 3);
+  assert.equal(calls.filter(([,options]) => options.method === 'PUT').length, 2);
+});
+
+test('cancelled reveal does not fetch or display the stored card', async t => {
+  const {el,calls} = await setup(t, {confirmPassword:async () => null});
+  el('profile-card-reveal').click(); await tick();
+  assert.equal(calls.filter(([url]) => url.endsWith('/bank-card')).length, 0);
+  assert.equal(el('profile-card').value, '');
+  assert.equal(el('profile-card').type, 'password');
 });
 
 test('a changed card is masked while typing and saved only once during a slow request', async t => {

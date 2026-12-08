@@ -18,7 +18,6 @@ import hashlib
 import io
 import ipaddress
 import json
-import mimetypes
 import os
 from pathlib import Path
 import re
@@ -46,12 +45,6 @@ MAX_FINANCE_PROJECT = 20
 MAX_FINANCE_NOTE = 500
 MAX_FINANCE_FILE_BYTES = 10 * 1024 * 1024
 MAX_FINANCE_AMOUNT_CENTS = 100_000_000
-ALLOWED_FINANCE_TYPES = {
-    "application/pdf": ".pdf",
-    "image/jpeg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-}
 API_KEY_PATTERN = re.compile(r"^(?:mk_|sk-)[A-Za-z0-9_-]{24,256}$")
 
 
@@ -931,6 +924,8 @@ class _StreamUsage:
 
 def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optional[CredentialKeyring]):
     store = TestFeatureStore(data_dir, keyring)
+    from .finance_audit import install_finance_audit
+    install_finance_audit(app, data_dir)
     # Keep WAL alive across short request connections; otherwise each last
     # connection close checkpoints and recreates it on the next request.
     wal_keeper = sqlite3.connect(store.path, check_same_thread=False)
@@ -1074,23 +1069,23 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         return group["id"], group["name"]
 
     async def save_finance_uploads(uploads: list[tuple[str, UploadFile]]) -> list[dict[str, Any]]:
+        from .finance_uploads import validated_type
+        import subprocess
         saved = []
         try:
             for kind, upload in uploads:
-                content_type = (upload.content_type or "").lower()
-                suffix = ALLOWED_FINANCE_TYPES.get(content_type)
-                if not suffix:
-                    guessed_type = mimetypes.guess_type(upload.filename or "")[0] or ""
-                    suffix = ALLOWED_FINANCE_TYPES.get(guessed_type)
-                    if suffix:
-                        content_type = guessed_type
-                if not suffix:
-                    raise TestFeatureError("仅支持 PDF、JPG、PNG 或 WebP 文件")
                 content = await upload.read(MAX_FINANCE_FILE_BYTES + 1)
                 if len(content) > MAX_FINANCE_FILE_BYTES:
                     raise TestFeatureError("单个报销文件不能超过 10 MB")
                 if kind == 'payment' and not content:
                     raise TestFeatureError('支付记录文件不能为空')
+                try:
+                    async with preview_limiter:
+                        content_type, suffix = await anyio.to_thread.run_sync(validated_type, content, store.root)
+                except (ValueError, subprocess.SubprocessError):
+                    raise TestFeatureError('附件内容无效，仅支持可解析的 PDF（最多 5 页）、JPG、PNG 或 WebP 文件', 422) from None
+                except OSError:
+                    raise TestFeatureError('暂时无法安全检查附件，请稍后重试', 503) from None
                 file_id = secrets.token_hex(12)
                 stored = f"{file_id}{suffix}"
                 path = store.files / stored
@@ -1523,6 +1518,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         owner = request.app.state.site_accounts.get_user(key['user_id'],include_status=True)
         if not owner or owner.get('status','active') != 'active':
             return JSONResponse({'error':{'message':'API owner is unavailable','type':'authentication_error'}},status_code=401)
+        if owner.get('must_change_password'):
+            return JSONResponse({'error':{'message':'请先登录网站修改初始密码','code':'password_change_required'}},status_code=403)
         config = await anyio.to_thread.run_sync(store.api2api_config_public)
         if not config.get('configured') or not config['enabled'] or config.get('engine') != 'newapi':
             return JSONResponse({"error": {"message": "API2API is not configured", "type": "configuration_error"}}, status_code=503)
@@ -1530,7 +1527,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
             return JSONResponse({'error':{'message':'API key does not belong to the active gateway','type':'authentication_error'}},status_code=401)
         # request.client is the socket peer, or the address accepted by the
         # existing trusted-proxy boundary. Never read caller-supplied IP headers.
-        if not store.api_key_ip_allowed(key,request.client.host if request.client else None):
+        from .web_security import client_ip
+        if not store.api_key_ip_allowed(key,client_ip(request.scope)):
             return JSONResponse({'error':{'message':'This API key is not allowed from your IP address',
                 'type':'permission_error','code':'ip_not_allowed'}},status_code=403)
         if '\\' in proxy_path or any(part in {'.','..'} for part in proxy_path.split('/')):
@@ -1711,6 +1709,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
             title, headers, rows = report_rows(selected, report)
         except ValueError as error:
             raise HTTPException(400, str(error)) from None
+        await anyio.to_thread.run_sync(partial(request.app.state.finance_audit.record, request, 'report.export',
+            report=report, format=format, scope=scope, count=len(rows)))
         directory = store.root / 'finance_exports'
         directory.mkdir(mode=0o700, exist_ok=True)
         descriptor, filename = tempfile.mkstemp(prefix='report-', suffix='.'+format, dir=directory)

@@ -32,6 +32,8 @@ class SiteAccountHTTPTests(unittest.TestCase):
         cls.tokens = {"admin": admin_token}
         for name, role in (("manager", "manager"), ("alice", "user"), ("bob", "user")):
             user = seed.create_user(admin["id"], name, "fixture-entry-1673", role)
+            with seed._edit() as data:
+                data["users"][user["id"]]["must_change_password"] = False
             cls.identities[name] = user
             cls.tokens[name] = seed.login(name, "fixture-entry-1673")[0]
         cls.seed_data = seed_path.read_text(encoding="utf-8")
@@ -347,6 +349,13 @@ class SiteAccountHTTPTests(unittest.TestCase):
         self.assertEqual(client.get("/").headers["location"], "/login")
         self.assertEqual(client.get("/static/access.html").headers["location"], "/login")
 
+    def test_test_mode_keeps_documentation_but_requires_login(self):
+        anonymous=TestClient(self.module.app,follow_redirects=False)
+        self.addCleanup(anonymous.close)
+        for path in ("/docs","/redoc","/openapi.json"):
+            self.assertEqual(self.alice.get(path).status_code,200,path)
+            self.assertEqual(anonymous.get(path).status_code,303,path)
+
     def test_both_admin_roles_create_users_but_only_admin_deletes(self):
         for role in ("user", "manager"):
             response = self.manager.post("/api/admin/users", json={"username": "new-" + role, "password": "temporary-entry-8642", "role": role})
@@ -398,6 +407,8 @@ class SiteAccountHTTPTests(unittest.TestCase):
         created = self.admin.post("/api/admin/users", json={"username": "finance", "password": "fixture-entry-1673", "role": "finance_manager"})
         self.assertEqual(created.status_code, 201, created.text)
         user = next(item for item in self.store._data["users"].values() if item["username"] == "finance")
+        with self.store._edit() as data:
+            data["users"][user["id"]]["must_change_password"] = False
         token, _ = self.store.login("finance", "fixture-entry-1673")
         client = TestClient(self.module.app, cookies={SESSION_COOKIE: token}, follow_redirects=False)
         self.addCleanup(client.close)
@@ -608,6 +619,8 @@ class SiteAccountHTTPTests(unittest.TestCase):
         self.assertEqual(created.json()["item"]["note"], "新人")
 
     def test_self_password_change_requires_current_password_and_revokes_sessions(self):
+        with self.store._edit() as data:
+            data["users"][self.identities["alice"]["id"]]["must_change_password"] = True
         self.assertTrue(self.alice.get("/api/auth/me").json()["user"]["must_change_password"])
         self.assertEqual(self.alice.post("/api/auth/password", json={
             "current_password": "fixture-entry-1673", "new_password": "fixture-entry-1673",

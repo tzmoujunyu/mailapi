@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from mailapi_shared.accounts import SESSION_COOKIE
 from mailapi_shared.credential_crypto import CredentialCryptoError, CredentialKeyring
+from mailapi_shared.finance_audit import FinanceAudit
 from mailapi_shared.site_accounts import SiteAccountError, SiteAccountStore
 from mailapi_shared.site_database import open_site_accounts, write_site_database
 
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CARD = "6222021234567890123"
 
 
-class AccountProfileTests(unittest.TestCase):
+class AccountProfileFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.runtime = tempfile.TemporaryDirectory()
@@ -58,6 +59,8 @@ class AccountProfileTests(unittest.TestCase):
         self.users = {"admin": next(iter(seed._data["users"].values()))}
         for name, role in [("alice", "user"), ("bob", "user"), ("manager", "manager"), ("finance", "finance_manager")]:
             self.users[name] = seed.create_user(self.users["admin"]["id"], name, "fixture-entry-1673", role)
+            with seed._edit() as snapshot:
+                snapshot["users"][self.users[name]["id"]]["must_change_password"] = False
             self.tokens[name] = seed.login(name, "fixture-entry-1673")[0]
         seed.save_group(self.users["admin"]["id"], None, {"name": "A组", "member_ids": [self.users["alice"]["id"]]}, set())
         key = self.root / "key.json"
@@ -68,6 +71,8 @@ class AccountProfileTests(unittest.TestCase):
         write_site_database(data / "site_accounts.sqlite3", seed._data, keyring=self.ring)
         self.site = open_site_accounts(data, backend="sqlite", keyring=self.ring)
         self.enterContext(patch.object(self.module.app.state, "site_accounts", self.site))
+        self.audit = FinanceAudit(data)
+        self.enterContext(patch.object(self.module.app.state, "finance_audit", self.audit))
         self.clients = {}
         for name, token in self.tokens.items():
             self.clients[name] = TestClient(self.module.app, cookies={SESSION_COOKIE: token}, follow_redirects=False)
@@ -75,7 +80,11 @@ class AccountProfileTests(unittest.TestCase):
 
     def save(self, name="alice", **fields):
         return self.clients[name].put("/api/auth/profile", json={"revision": 0, "student_number": "0012345",
-            "bank_card_number": CARD, "bank_name": "中国工商银行杭州测试支行", **fields})
+            "bank_card_number": CARD, "bank_name": "中国工商银行杭州测试支行",
+            "current_password": "fixture-entry-8642" if name == "admin" else "fixture-entry-1673", **fields})
+
+
+class AccountProfileTests(AccountProfileFixture):
 
     def test_page_and_masked_profile_are_owned_by_the_logged_in_user(self):
         self.assertEqual(self.save().status_code, 200)
@@ -94,11 +103,12 @@ class AccountProfileTests(unittest.TestCase):
 
     def test_only_owner_and_finance_review_roles_can_explicitly_read_the_full_card(self):
         self.save()
-        self.assertEqual(self.clients["alice"].get("/api/auth/profile/bank-card").json()["bank_card_number"], CARD)
+        self.assertEqual(self.clients["alice"].post("/api/auth/profile/bank-card", json={"current_password":"fixture-entry-1673"}).json()["bank_card_number"], CARD)
         target = self.users["alice"]["id"]
         url = f"/api/admin/finance/users/{target}/profile"
         for role in ("admin", "manager", "finance"):
-            response = self.clients[role].get(url)
+            self.assertNotIn("bank_card_number", self.clients[role].get(url).json()["finance"])
+            response = self.clients[role].post(url, json={"current_password":"fixture-entry-8642" if role == "admin" else "fixture-entry-1673"})
             self.assertEqual(response.status_code, 200, role)
             self.assertEqual(response.json()["finance"]["bank_card_number"], CARD)
             self.assertFalse(response.json()["finance"]["editable"])
@@ -121,7 +131,8 @@ class AccountProfileTests(unittest.TestCase):
             current = self.clients[name].get(url).json()["item"]
             self.assertEqual(current["payer_user_id"], alice["id"])
             self.assertNotIn("bank_card_number", current)
-            response = self.clients[name].get(f"/api/admin/finance/users/{current['payer_user_id']}/profile")
+            response = self.clients[name].post(f"/api/admin/finance/users/{current['payer_user_id']}/profile",
+                                             json={"current_password":"fixture-entry-8642" if name == "admin" else "fixture-entry-1673"})
             self.assertEqual(response.json()["finance"]["bank_card_number"], CARD)
         own = self.clients["alice"].get(url).json()["item"]
         self.assertNotIn("payer_user_id", own)
@@ -129,10 +140,10 @@ class AccountProfileTests(unittest.TestCase):
 
     def test_card_omission_keeps_it_and_explicit_clear_removes_it(self):
         self.save()
-        response = self.clients["alice"].put("/api/auth/profile", json={"revision": 1, "bank_name": "新开户行"})
+        response = self.clients["alice"].put("/api/auth/profile", json={"revision": 1, "bank_name": "新开户行", "current_password":"fixture-entry-1673"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.site.finance_profile(self.users["alice"]["id"], full=True)["bank_card_number"], CARD)
-        response = self.clients["alice"].put("/api/auth/profile", json={"revision": 2, "bank_card_number": ""})
+        response = self.clients["alice"].put("/api/auth/profile", json={"revision": 2, "bank_card_number": "", "current_password":"fixture-entry-1673"})
         self.assertFalse(response.json()["finance"]["has_bank_card"])
 
     def test_invalid_or_stale_updates_never_overwrite_existing_information(self):

@@ -153,8 +153,11 @@ class FinanceRolePermissionTests(unittest.TestCase):
                 files={'image': ('announcement.png', data.getvalue(), 'image/png')})
             self.assertEqual(result.status_code, expected, result.text)
         for path in ('/api/admin/api2api/audit', '/api/admin/api2api/config', '/api/admin/api2api/keys',
-                     '/api/test-ui/views/admin.js', '/api/test-ui/views/editor.js', '/api/test-ui/views/access.js'):
+                     '/api/test-ui/views/editor.js', '/api/test-ui/views/access.js'):
             self.assertEqual(self.client.get(path, headers=self.finance).status_code, 403, path)
+        # The shared console controller is available to group members; public
+        # management still requires independently checked backend permissions.
+        self.assertEqual(self.client.get('/api/test-ui/views/admin.js', headers=self.finance).status_code, 200)
         self.assertEqual(self.client.post('/api/admin/site-announcements', headers=self.finance,
             json={'title': '禁止', 'body': '禁止'}).status_code, 403)
         other = self.store.create_api_key('alice-id', 'private-key')

@@ -35,7 +35,8 @@ CREATE TABLE group_resources (
 );
 CREATE TABLE sessions (
     digest TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    expires_at INTEGER NOT NULL, mfa_verified INTEGER
+    expires_at INTEGER NOT NULL, mfa_verified INTEGER,
+    finance_reauth_at REAL, finance_password_version INTEGER
 );
 """
 
@@ -56,6 +57,14 @@ class SQLiteSiteAccountStore(SiteAccountStore):
 
     def _read_snapshot(self):
         with closing(self._connect()) as db:
+            with db:
+                # user_version identifies the encryption format, not session
+                # columns. Verify it before migration and never overwrite it.
+                check_database_crypto(db, self._keyring, "site")
+                columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+                for name, definition in (("finance_reauth_at", "REAL"), ("finance_password_version", "INTEGER")):
+                    if name not in columns:
+                        db.execute(f"ALTER TABLE sessions ADD COLUMN {name} {definition}")
             return read_site_snapshot(db, keyring=self._keyring)
 
     def _write_snapshot(self, data):
@@ -99,10 +108,13 @@ class SQLiteSiteAccountStore(SiteAccountStore):
         for digest, session in new["sessions"].items():
             if old["sessions"].get(digest) == session:
                 continue
-            db.execute("""INSERT INTO sessions VALUES (?, ?, ?, ?)
+            db.execute("""INSERT INTO sessions(digest,user_id,expires_at,mfa_verified,finance_reauth_at,finance_password_version)
+                          VALUES (?, ?, ?, ?, ?, ?)
                           ON CONFLICT(digest) DO UPDATE SET user_id=excluded.user_id,
-                          expires_at=excluded.expires_at, mfa_verified=excluded.mfa_verified""",
-                       (digest, session["user_id"], session["expires_at"], session.get("mfa_verified")))
+                          expires_at=excluded.expires_at, mfa_verified=excluded.mfa_verified,
+                          finance_reauth_at=excluded.finance_reauth_at,finance_password_version=excluded.finance_password_version""",
+                       (digest, session["user_id"], session["expires_at"], session.get("mfa_verified"),
+                        session.get("finance_reauth_at"), session.get("finance_password_version")))
 
 
 def read_site_snapshot(db, *, keyring=None):
@@ -126,10 +138,15 @@ def read_site_snapshot(db, *, keyring=None):
             for group_id, value in db.execute(f"SELECT group_id, {column} FROM {table} ORDER BY position"):
                 groups[group_id][field].append(value)
         sessions = {}
-        for digest, user_id, expiry, mfa in db.execute("SELECT digest, user_id, expires_at, mfa_verified FROM sessions"):
+        for digest, user_id, expiry, mfa, verified, version in db.execute(
+                "SELECT digest,user_id,expires_at,mfa_verified,finance_reauth_at,finance_password_version FROM sessions"):
             sessions[digest] = {"user_id": user_id, "expires_at": expiry}
             if mfa is not None:
                 sessions[digest]["mfa_verified"] = bool(mfa)
+            if verified is not None:
+                sessions[digest]["finance_reauth_at"] = verified
+            if version is not None:
+                sessions[digest]["finance_password_version"] = version
         return {"version": 1, "users": users, "groups": groups, "sessions": sessions}
 
 

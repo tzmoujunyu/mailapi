@@ -46,6 +46,62 @@ test('financial reviewers load the payers current details only on expansion and 
   assert.ok(!profile.textContent.includes('6222021234567890123'));
 });
 
+test('payer details request a password only when the server says the current session needs verification',async t=>{
+  const item=application({payer_user_id:'payer-id'}),{w,el,requests}=await setup(t,{admin:true,all:[item]});
+  let verified=false,prompts=0,noticeRefreshes=0;
+  w.document.addEventListener('finance:notifications-changed',()=>noticeRefreshes++);
+  w.SiteSecurity={confirmPassword:async()=>{prompts++;return 'synthetic-verification';}};
+  const original=w.fetch;
+  w.fetch=async(url,options={})=>{
+    if(url.endsWith('/history'))return {ok:true,json:async()=>({item,items:[]})};
+    if(url==='/api/admin/finance/users/payer-id/profile'){
+      requests.push([url,options]);
+      assert.equal(options.method,'POST');
+      const body=JSON.parse(options.body);
+      if(body.current_password==='synthetic-verification')verified=true;
+      if(!verified)return {ok:false,status:403,json:async()=>({code:'finance_reauth_required',detail:'请验证当前密码后继续'})};
+      return {ok:true,json:async()=>({finance:{student_number:'001',bank_card_number:'6222021234567890123',bank_name:'测试银行'},reauth_expires_at:Date.now()/1000+600})};
+    }
+    return original(url,options);
+  };
+  el('admin-finance-rows').querySelector('[data-history]').click();await tick();
+  const profile=el('fin-detail-content').querySelector('.fin-payer-profile');
+  profile.open=true;await new Promise(resolve=>setTimeout(resolve,15));
+  assert.equal(prompts,1);
+  assert.match(profile.textContent,/6222021234567890123/);
+  profile.open=false;await new Promise(resolve=>setTimeout(resolve,10));
+  assert.doesNotMatch(profile.textContent,/6222021234567890123/);
+  profile.open=true;await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(prompts,1);
+  assert.match(profile.textContent,/6222021234567890123/);
+  assert.equal(noticeRefreshes,0);
+  assert.equal(requests.filter(([url])=>url.includes('/users/payer-id/profile')).length,3);
+  verified=false;
+  profile.open=false;await new Promise(resolve=>setTimeout(resolve,10));
+  profile.open=true;await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(prompts,2);
+});
+
+test('cancelling payer verification never displays details or submits a password',async t=>{
+  const item=application({payer_user_id:'payer-id'}),{w,el}=await setup(t,{admin:true,all:[item]});
+  let submits=0;
+  w.SiteSecurity={confirmPassword:async()=>null};
+  const original=w.fetch;
+  w.fetch=async(url,options={})=>{
+    if(url.endsWith('/history'))return {ok:true,json:async()=>({item,items:[]})};
+    if(url.includes('/users/payer-id/profile')){
+      submits++;assert.deepEqual(JSON.parse(options.body),{});
+      return {ok:false,status:403,json:async()=>({code:'finance_reauth_required'})};
+    }
+    return original(url,options);
+  };
+  el('admin-finance-rows').querySelector('[data-history]').click();await tick();
+  const profile=el('fin-detail-content').querySelector('.fin-payer-profile');
+  profile.open=true;await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(submits,1);assert.match(profile.textContent,/已取消验证/);
+  assert.equal(profile.querySelector('dl'),null);
+});
+
 test('ordinary applicants and read-only preview never offer the financial detail reveal',async t=>{
   for(const preview of [false,true]){
     const item=application({payer_user_id:'payer-id'}),{w,el,requests}=await setup(t,{admin:preview,mine:[item],all:[item]});

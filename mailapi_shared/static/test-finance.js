@@ -25,8 +25,8 @@ const financeController = (() => {
   const request = async (url, options={}) => {
     const response = await fetch(url, {cache:'no-store', ...options});
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(t(data.detail || '请求失败'));
-    if(options.method&&options.method!=='GET')document.dispatchEvent(new CustomEvent('finance:notifications-changed'));
+    if (!response.ok) throw Object.assign(new Error(t(data.detail || '请求失败')), {code:data.code,status:response.status});
+    if(options.method&&options.method!=='GET'&&!/^\/api\/admin\/finance\/users\/[^/]+\/profile$/.test(url))document.dispatchEvent(new CustomEvent('finance:notifications-changed'));
     return data;
   };
   const json = (method, body) => ({method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -288,7 +288,7 @@ const financeController = (() => {
     $('fin-invoice-label').textContent=t(item?'发票（不选则保留原文件）':'发票（必选）');
     $('finance-dialog-title').textContent=t(item ? item.status==='rejected'?'修改并重提':'编辑报销申请':proxyActive?'替用户提交申请':'提交报销申请');
     $('finance-submit').textContent=t(item ? item.status==='rejected'?'修改并重提':'保存修改':'提交申请');
-    $('finance-file-hint').textContent=t(item?'支持 PDF、JPG、PNG、WebP，单个文件不超过 10 MB。不选择文件则保留原文件。':'支持 PDF、JPG、PNG、WebP，单个文件不超过 10 MB。');
+    $('finance-file-hint').textContent=t(item?'支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。不选择文件则保留原文件。':'支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。');
     for(const kind of ['invoice','payment']) {
       const existing=item?.files?.find(file=>file.kind===kind);
       $('fin-'+kind+'-name').textContent=existing?.original_name || '';
@@ -353,7 +353,7 @@ const financeController = (() => {
       $('fin-detail-content').innerHTML=`<div class="fin-detail-information">${summary}<section class="fin-detail-history"><h4>${t('操作历史')}</h4>${events}</section></div><section id="fin-detail-previews" aria-label="${t('申请附件')}"></section>`;
       if(admin&&!window.SitePreview?.readOnly&&item?.payer_user_id){
         const profile=document.createElement('details');profile.className='fin-payer-profile';
-        profile.innerHTML=`<summary>${t('付款人财务个人信息')}</summary><p class="fin-secondary">${t('显示付款人当前保存的信息，不改写申请历史。')}</p><div role="status"></div>`;
+        profile.innerHTML=`<summary>${t('付款人财务个人信息')}</summary><p class="fin-secondary">${t('显示付款人当前保存的信息；密码复核对本次会话有效 10 分钟。')}</p><div role="status"></div>`;
         $('fin-detail-content').querySelector('.fin-detail-summary').append(profile);
         let profileAbort;
         profile.addEventListener('toggle',async()=>{
@@ -363,7 +363,15 @@ const financeController = (() => {
           abort.signal.addEventListener('abort',()=>current.abort(),{once:true});
           content.textContent=t('加载中…');
           try{
-            const data=await request(`/api/admin/finance/users/${encodeURIComponent(item.payer_user_id)}/profile`,{signal:current.signal});
+            const url=`/api/admin/finance/users/${encodeURIComponent(item.payer_user_id)}/profile`;
+            let data;
+            try { data=await request(url,{...json('POST',{}),signal:current.signal}); }
+            catch(error) {
+              if(error.code!=='finance_reauth_required')throw error;
+              const password=await window.SiteSecurity.confirmPassword('查看付款人完整资料需要确认密码，验证后 10 分钟内无需重复输入。',{signal:current.signal});
+              if(password===null||current.signal.aborted||!profile.open||seq!==detailSequence){if(!current.signal.aborted)content.textContent=t('已取消验证，可收起后重新展开。');return;}
+              data=await request(url,{...json('POST',{current_password:password}),signal:current.signal});
+            }
             if(current.signal.aborted||!profile.open||seq!==detailSequence)return;
             content.innerHTML=`<dl>${[['学号',data.finance.student_number],['银行卡号',data.finance.bank_card_number],['开户行',data.finance.bank_name]].map(([label,value])=>`<div><dt>${t(label)}</dt><dd data-i18n-skip>${html(value||t('未填写'))}</dd></div>`).join('')}</dl>`;
           }catch(error){if(!current.signal.aborted)content.textContent=t(error.message);}

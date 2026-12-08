@@ -43,6 +43,17 @@ class FinanceFeatureHttpTests(unittest.TestCase):
         self.directory = self.enterContext(tempfile.TemporaryDirectory())
         self.site = FakeSiteAccounts()
         self.invoice_counter = 0
+        # These lifecycle tests deliberately use opaque byte labels. Real decoding
+        # and spoofed-upload rejection are covered by test_finance_security.
+        from mailapi_shared.finance_uploads import actual_type
+        def fixture_type(content, directory):
+            try:
+                return actual_type(content)
+            except ValueError:
+                return ("image/png", ".png") if b"payment" in content else ("application/pdf", ".pdf")
+        self.validation_patcher = patch("mailapi_shared.finance_uploads.validated_type", side_effect=fixture_type)
+        self.validation_patcher.start()
+        self.addCleanup(self.validation_patcher.stop)
         self.app = FastAPI()
         self.app.state.site_accounts = self.site
 
@@ -199,7 +210,8 @@ class FinanceFeatureHttpTests(unittest.TestCase):
         response=self.save_draft(files=self.upload(content=b'x'*(1024*1024+10)))
         self.assertEqual(response.status_code,200,response.text)
         self.assertEqual(self.save_draft(revision=1,files=self.upload(content=b'x'*(10*1024*1024+1))).status_code,400)
-        self.assertEqual(self.save_draft(revision=1,files=self.upload('test.txt',b'x','text/plain')).status_code,400)
+        self.validation_patcher.stop()
+        self.assertEqual(self.save_draft(revision=1,files=self.upload('test.txt',b'x','text/plain')).status_code,422)
         self.assertEqual(len(list(self.store.files.iterdir())),1)
 
     def test_upload_limit_project_validation_and_current_metadata(self):
@@ -276,7 +288,7 @@ class FinanceFeatureHttpTests(unittest.TestCase):
             data={'project':'清除备注','version':'3','application_note':''})
         self.assertEqual(cleared.status_code,200,cleared.text)
         self.assertEqual(cleared.json()['item']['application_note'],'')
-        events = self.client.get(f'/api/finance/applications/{app_id}/history').json()['items']
+        events = self.client.get(f'/api/finance/applications/{app_id}/history', headers=headers).json()['items']
         self.assertEqual(events[-1]['snapshot'],original)
         self.assertEqual(next(event for event in events if event['action']=='resubmitted')['snapshot']['application_note'],'新的用途说明')
         self.assertEqual(events[0]['snapshot']['application_note'],'')

@@ -188,9 +188,10 @@ class FinanceInvoiceHttpTests(unittest.TestCase):
                 ('alice-id',b'invoice-one','image/png')]:
             response=self.analyze(content,user,content_type)
             self.assertEqual(response.status_code,200,response.text)
-        self.assertEqual(self.recognizer.call_count,4)
+        # A caller-supplied MIME no longer changes the authoritative parser type.
+        self.assertEqual(self.recognizer.call_count,3)
         self.assertEqual(self.create().status_code,201)
-        self.assertEqual(self.recognizer.call_count,4)
+        self.assertEqual(self.recognizer.call_count,3)
 
     def test_recognition_cache_expires_and_has_a_bounded_number_of_results(self):
         with patch('mailapi_shared.test_features.time.monotonic',return_value=100):

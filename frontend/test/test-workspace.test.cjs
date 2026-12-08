@@ -163,7 +163,7 @@ test('avatar links to personal information and account page actions retain the p
     w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
     w.HTMLDialogElement.prototype.close = function () { this.open = false; };
     w.SiteTheme = {mount: () => {}};
-    w.fetch = async () => ({ok: true, json: async () => ({user: {username: 'alice', role: 'user', must_change_password: true}, groups: []})});
+    w.fetch = async () => ({ok: true, json: async () => ({user: {username: 'alice', role: 'user', must_change_password: false}, groups: []})});
     w.eval(read('session.js'));
     await new Promise(resolve => setImmediate(resolve));
     const dialog = w.document.querySelector('dialog');
@@ -182,7 +182,7 @@ test('avatar links to personal information and account page actions retain the p
   }
 });
 
-test('the initial password reminder follows single-document navigation and appears only once on the overview', async t => {
+test('initial password change is mandatory on every page and cannot be dismissed by navigation or Escape', async t => {
   const dom = new JSDOM('<body class="test-ui-page"><aside class="test-ui-sidebar"><div class="test-ui-sidebar-footer"></div></aside></body>', {url: 'http://localhost/test-features#view-api2api', runScripts: 'outside-only'});
   const w = dom.window;
   t.after(() => w.close());
@@ -193,13 +193,17 @@ test('the initial password reminder follows single-document navigation and appea
   w.eval(read('session.js'));
   await new Promise(resolve => setImmediate(resolve));
   const dialog = w.document.querySelector('.site-password');
-  assert.equal(dialog.open, false);
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.querySelector('[data-cancel]').hidden, true);
+  assert.ok(dialog.querySelector('[data-logout]'));
+  const cancel = new w.Event('cancel', {cancelable:true});
+  assert.equal(dialog.dispatchEvent(cancel), false);
   w.history.pushState(null, '', '/test-features#view-overview');
   w.dispatchEvent(new w.CustomEvent('test:navigation'));
   assert.equal(dialog.open, true);
   w.history.pushState(null, '', '/');
   w.dispatchEvent(new w.CustomEvent('test:navigation'));
-  assert.equal(dialog.open, false);
+  assert.equal(dialog.open, true);
   w.history.pushState(null, '', '/test-features#view-overview');
   w.dispatchEvent(new w.CustomEvent('test:navigation'));
   assert.equal(prompts, 1);

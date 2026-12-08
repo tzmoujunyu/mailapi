@@ -50,6 +50,9 @@ class FullUserPreviewTests(unittest.TestCase):
         self.stack = ExitStack(); self.addCleanup(self.stack.close)
         self.temp = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         self.stack.enter_context(patch('mailapi_shared.site_accounts.password_is_pwned', return_value=False))
+        # This suite checks preview isolation, using byte labels rather than real
+        # documents; actual attachment parsing is exercised by the security suite.
+        self.stack.enter_context(patch('mailapi_shared.finance_uploads.validated_type', return_value=('application/pdf','.pdf')))
         self.site = SiteAccountStore(self.temp / 'site.json')
         self.site.ensure_admin('fixture-password-72843')
         token, self.admin = self.site.login('admin', 'fixture-password-72843')
@@ -59,6 +62,8 @@ class FullUserPreviewTests(unittest.TestCase):
         for name, role in [('alice', 'user'), ('bob', 'user'), ('manager', 'manager'), ('finance', 'finance_manager')]:
             user = self.site.create_user(self.admin['id'], name, 'fixture-password-39651', role)
             self.users[name] = user
+            with self.site._edit() as data:
+                data['users'][user['id']]['must_change_password'] = False
             session, _ = self.site.login(name, 'fixture-password-39651')
             self.clients[name] = TestClient(self.module.app, cookies={SESSION_COOKIE: session}, follow_redirects=False)
             self.addCleanup(self.clients[name].close)

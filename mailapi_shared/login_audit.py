@@ -10,6 +10,7 @@ from logging.handlers import RotatingFileHandler
 from starlette.datastructures import MutableHeaders
 
 from .auth_storage import ensure_private_directory
+from .web_security import client_ip
 
 
 class PrivateLoginHandler(RotatingFileHandler):
@@ -64,7 +65,7 @@ class LoginAuditMiddleware:
             outcome = "success" if status in {200, 303} else "limited" if status == 429 else "error" if status >= 500 else "failure"
             event = {
                 "at": datetime.now(timezone.utc).isoformat(), "request_id": state["login_request_id"],
-                "path": scope["path"], "ip": scope["client"][0] if scope.get("client") else "",
+                "path": scope["path"], "ip": client_ip(scope),
                 "scheme": scope["scheme"], "username": state.get("login_username", ""),
                 "user_id": state.get("login_user_id"), "outcome": outcome, "reason": reason,
                 "status": status, "duration_ms": round((time.perf_counter() - started) * 1000, 2),

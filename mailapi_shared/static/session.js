@@ -1,9 +1,44 @@
 (() => {
+  let cancelVerification;
+  window.SiteSecurity = {
+    confirmPassword(message, {signal} = {}) {
+      if (signal?.aborted) return Promise.resolve(null);
+      cancelVerification?.();
+      return new Promise(resolve => {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'site-password';
+        dialog.setAttribute('aria-label', '确认身份');
+        dialog.innerHTML = '<form><h2>确认身份</h2><p data-message></p><label>当前密码<input name="current_password" type="password" autocomplete="current-password" maxlength="128" required></label><div class="site-password-actions"><button type="button" data-cancel>取消</button><button type="submit">确认</button></div></form>';
+        dialog.querySelector('[data-message]').textContent = window.SiteLanguage?.t(message) || message;
+        const input = dialog.querySelector('input');
+        let finished = false;
+        const finish = value => {
+          if (finished) return;
+          finished = true; input.value = '';
+          signal?.removeEventListener('abort', cancel);
+          if (cancelVerification === cancel) cancelVerification = null;
+          dialog.close(); dialog.remove(); resolve(value);
+        };
+        const cancel = () => finish(null);
+        cancelVerification = cancel;
+        dialog.querySelector('form').addEventListener('submit', event => { event.preventDefault(); finish(input.value); });
+        dialog.querySelector('[data-cancel]').addEventListener('click', cancel);
+        dialog.addEventListener('cancel', event => { event.preventDefault(); cancel(); });
+        dialog.addEventListener('close', cancel);
+        signal?.addEventListener('abort', cancel, {once:true});
+        document.body.append(dialog); dialog.showModal(); input.focus();
+      });
+    },
+  };
   const roleNames = { user: '用户', manager: '普通管理员', finance_manager: '财务管理员', admin: 'admin' };
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (...args) => {
     const response = await nativeFetch(...args);
     if (response.status === 401) window.location.assign('/login');
+    if (response.status === 403 && typeof response.clone === 'function') {
+      const data = await response.clone().json().catch(() => ({}));
+      if (data.code === 'password_change_required' && location.pathname !== '/account') window.location.assign('/account?change_password=1');
+    }
     return response;
   };
 
@@ -81,7 +116,14 @@
       const button = event.target.closest('[data-password]');
       if (button && !button.disabled && !event.defaultPrevented && await mayExit()) openPasswordDialog();
     });
+    dialog.querySelector('[data-cancel]').hidden = Boolean(user.must_change_password);
+    if (user.must_change_password) {
+      const logout = document.createElement('button');
+      logout.type = 'button'; logout.dataset.logout = ''; logout.textContent = '退出登录';
+      dialog.querySelector('.site-password-actions').prepend(logout);
+    }
     dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('cancel', event => { if (user.must_change_password) event.preventDefault(); });
     dialog.addEventListener('close', () => dialog.querySelector('form').reset());
     dialog.querySelector('form').addEventListener('submit', async event => {
       event.preventDefault();
@@ -101,11 +143,7 @@
     let initialPasswordPrompted = false;
     function promptInitialPassword() {
       if (window.SitePreview?.readOnly) return;
-      const passwordLanding = document.body.classList.contains('test-ui-page')
-        ? location.pathname === '/test-features' && ['', '#view-overview'].includes(location.hash)
-        : location.pathname === '/';
-      if (!passwordLanding && document.body.classList.contains('test-ui-page') && dialog.open) dialog.close();
-      if (user.must_change_password && passwordLanding && !initialPasswordPrompted) {
+      if (user.must_change_password && !initialPasswordPrompted) {
         initialPasswordPrompted = true;
         openPasswordDialog();
       }

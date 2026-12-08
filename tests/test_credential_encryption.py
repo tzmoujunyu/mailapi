@@ -84,6 +84,8 @@ class EncryptedCredentialTests(unittest.TestCase):
             site.create_user(admin_user["id"], "bob", PASSWORD)
         # Preserve a legacy encoded verifier through migration as well.
         with site._edit() as data:
+            for user in data["users"].values():
+                user["must_change_password"] = False
             self.timestamp = (data["users"][admin_user["id"]]["totp_last_step"] + 2) * 30
             salt = "legacy-fixture-salt"
             digest = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), salt.encode(), 600000).hex()

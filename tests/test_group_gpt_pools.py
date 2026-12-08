@@ -62,6 +62,9 @@ class GroupGPTPoolsTests(unittest.TestCase):
         self.reader = site.create_user(self.admin["id"], "reader", PASSWORD)
         self.other = site.create_user(self.admin["id"], "other", PASSWORD)
         self.manager = site.create_user(self.admin["id"], "manager", PASSWORD, "manager")
+        with site._edit() as data:
+            for user in (self.reader, self.other, self.manager):
+                data["users"][user["id"]]["must_change_password"] = False
         self.reader_token, _ = site.login("reader", PASSWORD)
         self.other_token, _ = site.login("other", PASSWORD)
         self.manager_token, _ = site.login("manager", PASSWORD)

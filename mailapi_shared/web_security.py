@@ -21,6 +21,16 @@ BODY_LIMIT = 1024 * 1024
 FINANCE_BODY_LIMIT = 22 * 1024 * 1024
 
 
+def client_ip(scope):
+    """Use the ASGI address verified by ProxyIngress/ProxyHeadersMiddleware.
+
+    Direct connections use their socket peer. Forwarded headers are never
+    interpreted here, so untrusted clients cannot choose audit/throttle IPs.
+    """
+    client = scope.get("client")
+    return client[0] if client else ""
+
+
 def is_ui_asset(path):
     return (path.startswith('/static/') and path.endswith(('.js', '.css', '.svg', '.woff', '.woff2'))) or path in {
         '/api/test-ui/views/home.js', '/api/test-ui/views/features.js', '/api/test-ui/views/access.js',

@@ -335,6 +335,17 @@ class GatewayHttpTests(unittest.TestCase):
         self.assertEqual(response.status_code,201,response.text)
         return response.json()['item']
 
+    def test_initial_password_blocks_every_public_relay_alias_before_upstream_access(self):
+        key=self.create()
+        self.users['alice']['must_change_password']=True
+        before=len(self.engine.calls)
+        for prefix in ('/api/v1','/v1','/api2api/v1'):
+            response=self.client.post(prefix+'/chat/completions',headers={'Authorization':'Bearer '+key['api_key']},
+                json={'model':'gpt-4o-mini','messages':[]})
+            self.assertEqual(response.status_code,403,response.text)
+            self.assertEqual(response.json()['error']['code'],'password_change_required')
+        self.assertEqual(len(self.engine.calls),before)
+
     def test_key_audit_is_admin_only_and_contains_no_credentials(self):
         item=self.create()
         path='/api/api2api/keys/'+item['id']

@@ -432,7 +432,10 @@ class AccountConfig(TypedDict, total=False):
     note: str
 
 
-app = FastAPI(title="MailAPI 测试版" if IS_TEST else "MailAPI")
+app = FastAPI(title="MailAPI 测试版" if IS_TEST else "MailAPI", debug=False,
+              docs_url="/docs" if IS_TEST else None,
+              redoc_url="/redoc" if IS_TEST else None,
+              openapi_url="/openapi.json" if IS_TEST else None)
 app.add_middleware(BodyLimitMiddleware)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -2454,6 +2457,8 @@ def next_outlook_account_config() -> AccountConfig:
 app.state.site_accounts = open_site_accounts(
     DATA_DIR, backend=SITE_BACKEND, require_admin_mfa=not IS_TEST, keyring=CREDENTIAL_KEYRING,
 )
+from .finance_audit import install_finance_audit
+install_finance_audit(app, DATA_DIR)
 app.state.auth_artifact_versions = AuthArtifactVersionStore(
     AUTH_ARTIFACT_VERSIONS_FILE, AUTH_ARTIFACT_ARCHIVE_DIR, oauth_files=OAUTH_FILES
 )
@@ -2747,7 +2752,7 @@ async def error_log_guard(request: FastAPIRequest, call_next):
 
 @app.exception_handler(SiteAccountError)
 async def site_account_error(request: FastAPIRequest, error: SiteAccountError):
-    return JSONResponse({"detail": str(error)}, status_code=error.status_code,
+    return JSONResponse({"detail": str(error), **({"code": error.code} if error.code else {})}, status_code=error.status_code,
                         headers={"Cache-Control": "no-store, private"})
 
 
@@ -2789,6 +2794,14 @@ async def access_guard(request: FastAPIRequest, call_next):
         if role:
             return RedirectResponse(scoped_url(request, "/"), status_code=303)
         return RedirectResponse("/login", status_code=303)
+    actor = getattr(request.state, "site_actor", None)
+    change_only = path in {"/login", "/api/auth/login", "/api/auth/logout", "/logout", "/api/auth/password", "/account"}
+    change_only = change_only or (request.method == "GET" and path in {"/api/auth/me", "/api/auth/profile", "/api/auth/preferences"})
+    change_only = change_only or path.startswith("/static/") or (path.startswith("/api/test-ui/views/") and path.endswith(".js"))
+    if actor and actor.get("must_change_password") and not change_only:
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "请先修改初始密码", "code": "password_change_required"}, status_code=403)
+        return RedirectResponse("/account?change_password=1", status_code=303)
     token = READ_ONLY.set(is_preview(request))
     try:
         response = await call_next(request)
