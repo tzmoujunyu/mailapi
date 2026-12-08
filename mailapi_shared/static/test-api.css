@@ -36,9 +36,14 @@ body.test-ui-features:has(#view-api2api.active) .content { max-width:none; }
 #view-api2api .api-feedback:empty { display:none; }
 #view-api2api .api-feedback:not(:empty) { margin:10px 0; padding:9px 12px; background:light-dark(#fff3f3,#39272c); border-radius:9px; }
 #view-api2api .api-feedback.success { color:light-dark(#147746,#78d6a4); background:light-dark(#effaf4,#20372d); }
-#view-api2api .api-tabs { display:flex; align-items:center; gap:5px; flex-wrap:wrap; padding:0 0 8px; margin:18px 0; border-bottom:1px solid var(--api-line); }
-#view-api2api .api-tabs button { min-height:37px; padding:8px 12px; border:0; border-radius:8px; background:transparent; color:var(--api-muted); }
-#view-api2api .api-tabs button[aria-pressed="true"] { background:var(--api-tint); color:var(--api-accent); font-weight:600; }
+#view-api2api .api-tabs { display:flex; align-items:center; gap:4px; flex-wrap:nowrap; width:fit-content; max-width:100%; padding:4px; margin:18px 0; border:1px solid var(--api-line); border-radius:11px; background:var(--api-soft); overflow-x:auto; scrollbar-width:thin; }
+#view-api2api .api-tabs button { flex-shrink:0; min-height:35px; padding:7px 12px; border:1px solid transparent; border-radius:7px; background:transparent; color:var(--api-muted); }
+#view-api2api .api-tabs button[aria-selected="true"] { background:var(--api-panel); border-color:var(--api-line); color:var(--api-text); font-weight:600; box-shadow:0 1px 3px #0f172a0a; }
+#view-api2api .api-tabs button:focus-visible { outline-offset:-2px; }
+#view-api2api :is([role="tabpanel"],.api-table-wrap):focus-visible { outline:2px solid var(--api-accent); outline-offset:3px; }
+#view-api2api .api-empty-state { display:grid; justify-items:center; gap:9px; padding:30px 16px; border:1px dashed var(--api-line); border-radius:10px; color:var(--api-muted); text-align:center; }
+#view-api2api .api-empty-state strong { color:var(--api-text); font-size:14px; }
+#view-api2api .api-empty-state p { font-size:12px; }
 #view-api2api .api-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:11px; margin-bottom:18px; }
 #view-api2api .api-metric { padding:15px; min-width:0; border:1px solid var(--api-line); border-radius:12px; background:var(--api-panel); }
 #view-api2api .api-metric > span { display:flex; align-items:center; gap:7px; color:var(--api-muted); font-size:12px; min-height:23px; }

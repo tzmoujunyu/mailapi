@@ -68,6 +68,44 @@ test('slow gateway settings stay hidden until ready and cannot replace a later t
   assert.equal(el('api-key-status').textContent,'');
 });
 
+test('API tabs have linked panels and keyboard navigation skips administrator tabs without fetching them', async t => {
+  const {w, calls} = setup(t);
+  const d = w.document, tabs = [...d.querySelectorAll('[data-api-tab]')];
+  tabs[0].focus();
+  tabs[0].dispatchEvent(new w.KeyboardEvent('keydown', {key: 'End', bubbles: true, cancelable: true}));
+  assert.equal(d.activeElement.dataset.apiTab, 'models');
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true', 'arrow keys move focus; Enter or click activates');
+  d.activeElement.click();
+  await tick(); await tick();
+  assert.equal(tabs[3].getAttribute('aria-selected'), 'true');
+  assert.equal(d.getElementById(tabs[3].getAttribute('aria-controls')).hidden, false);
+  assert.equal(d.getElementById(tabs[3].getAttribute('aria-controls')).getAttribute('aria-labelledby'), tabs[3].id);
+  tabs[3].dispatchEvent(new w.KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+  assert.equal(d.activeElement, tabs[0]);
+  assert.equal(calls.some(([url]) => url.includes('/api/admin/')), false);
+  for (const trigger of tabs) {
+    const panel = d.getElementById(trigger.getAttribute('aria-controls'));
+    assert.equal(panel?.getAttribute('aria-labelledby'), trigger.id);
+  }
+});
+
+test('empty key search can reset its filters without changing or revealing credentials', async t => {
+  const {w, el, calls} = setup(t, url => url === '/api/api2api/keys' ? {items: [
+    {id: 'fixture', name: 'Development', key_prefix: 'sk-test', enabled: true, can_edit: true},
+  ]} : null);
+  await w.apiUnderTest.load();
+  el('api-key-search').value = 'no match';
+  el('api-key-filter').value = 'paused';
+  el('api-key-search').dispatchEvent(new w.Event('input'));
+  assert.match(el('api-key-list').textContent, /没有符合条件/);
+  el('api-key-list').querySelector('[data-reset-key-filters]').click();
+  assert.equal(el('api-key-search').value, '');
+  assert.equal(el('api-key-filter').value, 'all');
+  assert.match(el('api-key-list').textContent, /Development/);
+  assert.equal(w.document.activeElement, el('api-key-search'));
+  assert.equal(calls.some(([, options]) => options.method), false);
+});
+
 test('native key is shown once and cleared when its dialog closes; user never requests admin data',async t => {
   const key = 'sk-fixture-only-never-persist';
   const {w,el,calls,submit} = setup(t,(url,options) => options.method==='POST' ? {item:{id:'new-key',api_key:key}} : null);
