@@ -111,6 +111,15 @@
     button.disabled = !available();
     if (!available()) button.title = '请使用支持通行密钥的浏览器及安全网站地址';
     form.append(button);
+    const canonicalOrigin = document.documentElement.dataset.passkeyOrigin;
+    if (canonicalOrigin && new URL(canonicalOrigin).origin !== location.origin) {
+      button.disabled = true; button.title = '请通过配置的域名使用通行密钥';
+      const hint = document.createElement('p'), link = document.createElement('a');
+      hint.className = 'passkey-domain-hint'; hint.setAttribute('role','status');
+      hint.append('当前地址可用密码登录；通行密钥请通过正确域名打开。');
+      link.href = new URL('/login',canonicalOrigin).href; link.textContent = '打开通行密钥登录页 ↗';
+      hint.append(document.createElement('br'),link); form.append(hint);
+    }
     button.addEventListener('click', async () => {
       if (button.disabled) return;
       button.disabled = true;

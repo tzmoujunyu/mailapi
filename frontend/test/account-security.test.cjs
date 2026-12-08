@@ -202,3 +202,20 @@ test('only the latest concurrent confirmation may open a credential dialog', asy
   d.querySelector('.account-identity-dialog [data-cancel]').click();
   assert.equal(await second, null);
 });
+
+test('IP login page gives a canonical link without opening the device or consuming a challenge', async t => {
+  const dom=new JSDOM(read('login.html'),{url:'http://127.0.0.1:8001/login',runScripts:'outside-only'});
+  const w=dom.window;
+  t.after(()=>w.close());
+  w.document.documentElement.dataset.accountSecurity='enabled';
+  w.document.documentElement.dataset.passkeyOrigin='http://localhost:8001';
+  Object.defineProperty(w,'isSecureContext',{value:true});
+  w.PublicKeyCredential=function(){};
+  Object.defineProperty(w.navigator,'credentials',{value:{}});
+  w.fetch=()=>{throw new Error('Domain guidance must not allocate a challenge');};
+  w.eval(read('vendor/passkeys/passkeys.js'));
+  w.eval(read('account-identity.js'));
+  const button=[...w.document.querySelectorAll('button')].find(node=>node.textContent==='使用通行密钥登录');
+  assert.equal(button.disabled,true);
+  assert.equal(w.document.querySelector('.passkey-domain-hint a').href,'http://localhost:8001/login');
+});
