@@ -2,7 +2,7 @@
 export function createWorkspaceRouter({loadController = name => import(window.SitePreview?.url(`/api/test-ui/views/${name}.js`) || `/api/test-ui/views/${name}.js`), navigateDocument = url => location.assign(url)} = {}) {
   const initialRoot = document.querySelector('[data-test-view]');
   if (!initialRoot) return null;
-  const routes = {'/': 'home', '/preview': 'home', '/admin': 'admin', '/admin/access': 'access', '/test-features': 'features'};
+  const routes = {'/': 'home', '/preview': 'home', '/admin': 'admin', '/admin/access': 'access', '/test-features': 'features', '/account': 'profile'};
   const previewUser = initialRoot.dataset.testPreviewUser || '';
   function scoped(input) {
     const url = new URL(input, location.href);
@@ -176,7 +176,7 @@ export function createWorkspaceRouter({loadController = name => import(window.Si
     }
     if (!sameView) {
       enableStyles(view, true);
-      document.body.classList.remove('home-page', 'test-ui-home', 'test-ui-features', 'test-ui-access', 'test-ui-admin');
+      document.body.classList.remove('home-page', 'test-ui-home', 'test-ui-features', 'test-ui-access', 'test-ui-admin', 'test-ui-profile');
       document.body.classList.add('test-ui-' + view.page);
       if (view.page === 'home') document.body.classList.add('home-page');
       document.body.append(view.root);
@@ -199,7 +199,7 @@ export function createWorkspaceRouter({loadController = name => import(window.Si
 
   async function mayLeave(url, push) {
     const local = current.context.window;
-    if(url.href!==current.url) for (const editor of [window.SiteAnnouncementEditor,local.FinanceAnnouncementEditor,local.FinanceDrafts,local.CodexTipEditor,local.ApiOperationsView,local.ConsolePrivate]) {
+    if(url.href!==current.url) for (const editor of [window.SiteAnnouncementEditor,local.FinanceAnnouncementEditor,local.FinanceDrafts,local.CodexTipEditor,local.ApiOperationsView,local.ConsolePrivate,local.AccountProfile]) {
       if(editor?.canLeave && !await editor.canLeave()) {
         if(!push)history.replaceState(null,'',current.url);
         return false;
@@ -345,7 +345,7 @@ export function createWorkspaceRouter({loadController = name => import(window.Si
     navigate(url);
   });
   window.addEventListener('popstate', () => { navigate(location.href, {push: false, restore: true}); });
-  const router = {navigate, ready};
+  const router = {navigate, ready, canLeave: input => mayLeave(new URL(input, location.href), true)};
   window.TestNavigation = router;
   return router;
 }

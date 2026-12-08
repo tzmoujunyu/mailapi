@@ -155,9 +155,9 @@ test('workspace resources use permission-filtered endpoints and fetch secrets on
   assert.equal(byId('workspace-gpt-items').firstElementChild.hidden, false);
 });
 
-test('test avatar opens account actions and the password dialog while production retains its session bar', async t => {
+test('avatar links to personal information and account page actions retain the password dialog', async t => {
   for (const testUi of [true, false]) {
-    const dom = new JSDOM(`<html data-theme="system"><body class="${testUi ? 'test-ui-page' : ''}"><aside class="test-ui-sidebar"><div class="test-ui-sidebar-footer"></div></aside></body></html>`, {url: 'http://localhost/test-features#view-api2api', runScripts: 'outside-only'});
+    const dom = new JSDOM(`<html data-theme="system"><body class="${testUi ? 'test-ui-page' : ''}"><aside class="test-ui-sidebar"><div class="test-ui-sidebar-footer"></div></aside>${testUi ? '<button data-password>修改密码</button>' : ''}</body></html>`, {url: 'http://localhost/test-features#view-api2api', runScripts: 'outside-only'});
     const w = dom.window;
     t.after(() => w.close());
     w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -172,15 +172,12 @@ test('test avatar opens account actions and the password dialog while production
       assert.equal(w.document.querySelector('.site-session'), null);
       const avatar = w.document.querySelector('.test-ui-avatar-button');
       assert.equal(avatar.firstElementChild.textContent, 'AL');
-      avatar.click();
-      assert.equal(avatar.getAttribute('aria-expanded'), 'true');
+      assert.equal(avatar.getAttribute('href'), '/account');
+      assert.equal(avatar.getAttribute('aria-label'), '账户信息：alice');
+      assert.equal(w.document.querySelector('#test-account-panel'), null);
       w.document.querySelector('[data-password]').click();
+      await new Promise(resolve => setImmediate(resolve));
       assert.equal(dialog.open, true);
-      assert.equal(avatar.getAttribute('aria-expanded'), 'false');
-      dialog.close();
-      avatar.click();
-      avatar.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
-      assert.equal(avatar.getAttribute('aria-expanded'), 'false');
     } else assert.ok(w.document.querySelector('.site-session'));
   }
 });

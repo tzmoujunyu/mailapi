@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="system" data-theme-account="">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>账户信息</title>
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/session.css">
+  <link rel="stylesheet" href="/static/account-profile.css">
+  <script src="/static/theme.js" defer></script>
+  <script src="/static/session.js" defer></script>
+  <script src="/static/account-profile.js" defer></script>
+</head>
+<body>
+  <main class="account-page">
+    <header class="workspace-page-heading"><h1>账户信息</h1></header>
+    <div class="account-profile-layout">
+      <section class="account-profile-card" aria-labelledby="account-basics-title">
+        <h2 id="account-basics-title">基本信息</h2>
+        <dl class="account-basics">
+          <div><dt>用户名</dt><dd id="profile-username" data-i18n-skip>—</dd></div>
+          <div><dt>角色</dt><dd id="profile-role">—</dd></div>
+          <div><dt>所属小组</dt><dd id="profile-groups" data-i18n-skip>—</dd></div>
+        </dl>
+        <div class="account-profile-actions">
+          <button type="button" data-password>修改密码</button>
+          <button type="button" data-logout>退出登录</button>
+        </div>
+      </section>
+      <section class="account-profile-card" aria-labelledby="account-finance-title">
+        <h2 id="account-finance-title">财务中心个人信息</h2>
+        <p class="account-profile-hint">本人可编辑，有报销审核权限的管理员可在申请详情中查看。</p>
+        <p id="profile-read-only" class="account-profile-hint" hidden>只读预览中不显示个人财务资料。</p>
+        <form id="account-finance-form" autocomplete="off">
+          <fieldset id="profile-fields" disabled>
+            <label for="profile-student">学号</label>
+            <input id="profile-student" name="student_number" maxlength="64" autocomplete="off" placeholder="填写学号">
+            <label for="profile-card">银行卡号</label>
+            <div class="account-card-input">
+              <input id="profile-card" name="bank_card_number" type="password" inputmode="numeric" maxlength="40" autocomplete="off" spellcheck="false" aria-describedby="profile-card-hint" placeholder="填写银行卡号">
+              <button id="profile-card-reveal" type="button" title="显示银行卡号" aria-label="显示银行卡号" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            </div>
+            <div class="account-card-caption"><span id="profile-card-hint" class="account-profile-hint">未填写</span><button id="profile-card-clear" type="button" hidden>清空银行卡号</button></div>
+            <label for="profile-bank">开户行</label>
+            <input id="profile-bank" name="bank_name" maxlength="120" autocomplete="off" placeholder="例如：中国工商银行杭州某某支行">
+          </fieldset>
+          <div class="account-profile-footer">
+            <span id="profile-saved-at" class="account-profile-hint"></span>
+            <div class="account-profile-actions"><button id="profile-reset" type="button" disabled>取消修改</button><button id="profile-save" class="primary" type="submit" disabled>保存信息</button></div>
+          </div>
+        </form>
+        <p id="profile-status" role="status" aria-live="polite">正在加载账户信息…</p>
+        <button id="profile-retry" type="button" hidden>重新加载</button>
+      </section>
+    </div>
+  </main>
+  <dialog id="profile-leave-dialog" class="account-leave-dialog" aria-labelledby="profile-leave-title">
+    <h2 id="profile-leave-title">有尚未保存的修改</h2>
+    <p>离开后，这些修改将不会保存。</p>
+    <div class="account-profile-actions"><button id="profile-keep-editing" type="button" autofocus>继续编辑</button><button id="profile-discard" type="button">放弃修改并离开</button></div>
+  </dialog>
+</body>
+</html>

@@ -56,7 +56,7 @@ body:not(.dock-expanded) .test-ui-nav a:focus-visible .test-ui-nav-tooltip { dis
 }
 .test-control-tooltip[hidden] { display: none; }
 .test-ui-header .test-ui-account { display: block; }
-.test-ui-header .test-ui-avatar-button { display: grid; place-items: center; width: 36px; height: 36px; min-height: 36px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.test-ui-header .test-ui-avatar-button { display: grid; place-items: center; width: 36px; height: 36px; min-height: 36px; padding: 0; border: 0; background: transparent; cursor: pointer; text-decoration:none; }
 .test-ui-header .test-ui-avatar { flex: none; width: 32px; height: 32px; background: var(--test-primary-fill); box-shadow: none; }
 .test-ui-header .test-ui-avatar-button .test-ui-nav-label { display: none; }
 .test-ui-header .test-ui-account-panel { top: calc(100% + 12px); bottom: auto; right: 0; left: auto; }

@@ -21,13 +21,21 @@
       : '<a href="/admin/access" data-management hidden>网站账户与分组</a>';
     const consoleLink = '<a href="/admin">控制台</a>';
     bar.innerHTML = testSidebar
-      ? '<button class="test-ui-avatar-button" type="button" aria-expanded="false" aria-controls="test-account-panel"><span class="test-ui-avatar" aria-hidden="true"></span><span class="test-ui-nav-label" data-username></span></button><div id="test-account-panel" class="test-ui-account-panel" role="group" aria-label="账户操作" hidden><strong data-identity></strong><p data-groups></p><button type="button" data-password>修改密码</button><button type="button" data-logout>退出登录</button></div>'
-      : `<strong>账户中心</strong><span data-identity></span><span data-groups></span>${managementLink}${consoleLink}<div class="site-session-actions"><span data-theme-control></span><button type="button" data-password>修改密码</button><button type="button" data-logout>退出登录</button></div>`;
+      ? '<a class="test-ui-avatar-button" href="/account"><span class="test-ui-avatar" aria-hidden="true"></span><span class="test-ui-nav-label" data-username></span></a>'
+      : `<strong>账户中心</strong><span data-identity></span><span data-groups></span><a href="/account">账户信息</a>${managementLink}${consoleLink}<div class="site-session-actions"><span data-theme-control></span><button type="button" data-password>修改密码</button><button type="button" data-logout>退出登录</button></div>`;
     function renderIdentity() {
       const translate = value => window.SiteLanguage?.t(value) || value;
-      bar.querySelector('[data-identity]').textContent = `${user.username} · ${translate(roleNames[user.role])}`;
-      bar.querySelector('[data-groups]').textContent = groups.length
+      const identity = bar.querySelector('[data-identity]'), groupNames = bar.querySelector('[data-groups]');
+      if (identity) identity.textContent = `${user.username} · ${translate(roleNames[user.role])}`;
+      if (groupNames) groupNames.textContent = groups.length
         ? `${translate('分组')} · ${groups.map(group => group.name).join('、')}` : translate('暂未加入分组');
+      const avatar = bar.querySelector('.test-ui-avatar-button');
+      if (avatar) {
+        avatar.querySelector('.test-ui-avatar').textContent = Array.from(user.username).slice(0, 2).join('').toUpperCase();
+        avatar.querySelector('[data-username]').textContent = user.username;
+        avatar.setAttribute('aria-label', `${translate('账户信息')}：${user.username}`);
+        avatar.title = translate('账户信息');
+      }
       const management = bar.querySelector('[data-management]');
       if (management) management.hidden = !['admin', 'manager'].includes(user.role);
     }
@@ -39,40 +47,21 @@
     document.addEventListener('site:language', renderIdentity);
     if (testSidebar) {
       (document.querySelector('.test-ui-header-actions') || testSidebar.querySelector('.test-ui-sidebar-footer')).append(bar);
-      const avatar = bar.querySelector('.test-ui-avatar-button');
-      const panel = bar.querySelector('.test-ui-account-panel');
-      avatar.querySelector('.test-ui-avatar').textContent = Array.from(user.username).slice(0, 2).join('').toUpperCase();
-      avatar.querySelector('[data-username]').textContent = user.username;
-      avatar.setAttribute('aria-label', `账户菜单：${user.username}`);
-      avatar.title = user.username;
-      function closeAccountPanel() {
-        panel.hidden = true;
-        avatar.setAttribute('aria-expanded', 'false');
-      }
-      avatar.addEventListener('click', () => {
-        panel.hidden = !panel.hidden;
-        avatar.setAttribute('aria-expanded', String(!panel.hidden));
-        if (!panel.hidden) panel.querySelector('button').focus();
-      });
-      document.addEventListener('click', event => {
-        if (!bar.contains(event.target)) closeAccountPanel();
-      });
-      bar.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && !panel.hidden) {
-          closeAccountPanel();
-          avatar.focus();
-        }
-      });
-      bar.querySelector('[data-password]').addEventListener('click', closeAccountPanel);
     } else document.body.prepend(bar);
     if (!testSidebar) window.SiteTheme?.mount(bar.querySelector('[data-theme-control]'));
-    bar.querySelector('[data-logout]').addEventListener('click', async event => {
-      event.target.disabled = true;
+    async function mayExit() {
+      if (window.TestNavigation?.canLeave) return window.TestNavigation.canLeave('/login');
+      return window.AccountProfile?.canLeave ? window.AccountProfile.canLeave() : true;
+    }
+    document.addEventListener('click', async event => {
+      const button = event.target.closest('[data-logout]');
+      if (!button || button.disabled || event.defaultPrevented || !await mayExit() || button.disabled) return;
+      button.disabled = true;
       try {
         const result = await fetch('/api/auth/logout', { method: 'POST' });
         if (!result.ok) throw new Error('退出失败，请重试');
         window.location.assign('/login');
-      } catch (error) { event.target.disabled = false; event.target.textContent = error.message; }
+      } catch (error) { button.disabled = false; button.textContent = error.message; }
     });
 
     const dialog = document.createElement('dialog');
@@ -81,13 +70,17 @@
     document.body.append(dialog);
     dialog.querySelector('[data-initial-password]').hidden = !user.must_change_password;
     const passwordButton = bar.querySelector('[data-password]');
-    if (user.must_change_password) passwordButton.textContent = '修改初始密码';
+    if (user.must_change_password && passwordButton) passwordButton.textContent = '修改初始密码';
     const openPasswordDialog = () => {
+      if (dialog.open) return;
       dialog.querySelector('form').reset();
       dialog.querySelector('[role="alert"]').textContent = '';
       dialog.showModal();
     };
-    passwordButton.addEventListener('click', openPasswordDialog);
+    document.addEventListener('click', async event => {
+      const button = event.target.closest('[data-password]');
+      if (button && !button.disabled && !event.defaultPrevented && await mayExit()) openPasswordDialog();
+    });
     dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());
     dialog.addEventListener('close', () => dialog.querySelector('form').reset());
     dialog.querySelector('form').addEventListener('submit', async event => {

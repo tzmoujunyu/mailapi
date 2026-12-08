@@ -303,6 +303,63 @@ class SiteAccountStore:
             user = self._data["users"].get(user_id)
             return self._public(user, include_note=include_note, include_status=include_status) if user else None
 
+    def finance_profile(self, user_id, *, full=False, actor_id=None):
+        with self._lock:
+            if actor_id is not None:
+                actor = self._data["users"].get(actor_id)
+                if not actor or actor.get("status", "active") != "active" or actor["role"] not in FINANCE_ADMIN_ROLES:
+                    raise SiteAccountError("需要财务管理权限", 403)
+            user = self._data["users"].get(user_id)
+            if not user:
+                raise SiteAccountError("未找到账户", 404)
+            profile = user.get("finance_profile", {})
+            card = profile.get("bank_card_number", "")
+            result = {"student_number": profile.get("student_number", ""),
+                      "bank_name": profile.get("bank_name", ""),
+                      "bank_card_masked": "•••• " + card[-4:] if card else "",
+                      "has_bank_card": bool(card), "revision": profile.get("revision", 0),
+                      "updated_at": profile.get("updated_at"),
+                      "editable": bool(getattr(self, "_keyring", None))}
+            if full:
+                result["bank_card_number"] = card
+            return result
+
+    def save_finance_profile(self, user_id, payload):
+        if not getattr(self, "_keyring", None):
+            raise SiteAccountError("当前无法安全保存财务资料，请联系管理员", 503)
+        fields = {"student_number": ("学号", 64), "bank_card_number": ("银行卡号", 30), "bank_name": ("开户行", 120)}
+        if set(payload) - {*fields, "revision"} or not set(payload) & fields.keys():
+            raise SiteAccountError("请填写需要修改的财务信息")
+        revision = payload.get("revision")
+        if type(revision) is not int or revision < 0:
+            raise SiteAccountError("请重新加载账户信息后再保存", 409)
+        changes = {}
+        for field, (label, limit) in fields.items():
+            if field not in payload:
+                continue
+            value = payload[field]
+            if not isinstance(value, str):
+                raise SiteAccountError(f"{label}须为文本")
+            value = value.strip()
+            if field == "bank_card_number":
+                value = value.replace(" ", "").replace("-", "")
+                if value and (not re.fullmatch(r"[0-9]{12,30}", value)):
+                    raise SiteAccountError("银行卡号须为 12–30 位数字，可使用空格分隔")
+            if len(value) > limit or any(not char.isprintable() for char in value):
+                raise SiteAccountError(f"{label}须为单行文本，最多 {limit} 个字符")
+            changes[field] = value
+        with self._edit() as data:
+            user = data["users"].get(user_id)
+            if not user or user.get("status", "active") != "active":
+                raise SiteAccountError("账户权限已变化，请重新登录", 401)
+            previous = user.get("finance_profile", {})
+            if revision != previous.get("revision", 0):
+                raise SiteAccountError("财务信息已在其他页面更新，请重新加载后再修改", 409)
+            if any(value != previous.get(field, "") for field, value in changes.items()):
+                user["finance_profile"] = {**previous, **changes, "revision": revision + 1,
+                                           "updated_at": timestamp_iso()}
+        return self.finance_profile(user_id)
+
     def preferences(self, user_id):
         with self._lock:
             user = self._data["users"].get(user_id)

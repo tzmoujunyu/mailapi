@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 
 PAGES = {
     "home": "index.html", "features": "test-features.html",
-    "access": "access.html", "admin": "admin.html",
+    "access": "access.html", "admin": "admin.html", "profile": "account-profile.html",
 }
 SHARED_SCRIPTS = {"/static/theme.js", "/static/session.js", "/static/performance-monitor.js", "/static/user-preview.js"}
 SHARED_STYLES = {"/static/theme.css", "/static/session.css", "/static/codex-tips.css"}

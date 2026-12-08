@@ -351,6 +351,24 @@ const financeController = (() => {
       const summary=item?`<section class="fin-detail-summary"><h4 data-i18n-skip>${html(item.project)}</h4><dl>${[['申请编号',item.id],['付款人',identity(item)],['费用归属',item.expense_group_name],['金额',currency(cents(item))],['状态',t(names[item.status])],['提交时间',date(item.created_at)]].map(([label,value])=>`<div><dt>${t(label)}</dt><dd data-i18n-skip>${label==='付款人'?payer(item):html(value)}</dd></div>`).join('')}</dl>${applicationNote(item.application_note)}<div class="actions">${fileLink(item,'invoice',currentEvent)} ${item.files?.some(file=>file.kind==='payment')?fileLink(item,'payment',currentEvent):`<span class="fin-secondary">${t('未上传支付记录')}</span>`}</div></section>`:'';
       const events=data.items.map(event=>`<article class="fin-event"><strong>${event.supersedes_event_id ? ui('再审核')+' · '+ui(names[event.previous_status])+' → ' : ''}${ui(names[event.action] || event.action)} · v${event.version}</strong><small class="muted"> ${html(date(event.created_at))}</small><p data-i18n-skip>${html(event.actor_name)} · ${html(event.snapshot.project)} · ${html(money(cents(event.snapshot)))} · ${html(event.snapshot.expense_group_name)}</p>${event.note?`<p data-i18n-skip>${html(event.note)}</p>`:''}${applicationNote(event.snapshot.application_note)}<div class="actions">${fileLink(event.snapshot,'invoice',event)} ${fileLink(event.snapshot,'payment',event)}</div></article>`).join('');
       $('fin-detail-content').innerHTML=`<div class="fin-detail-information">${summary}<section class="fin-detail-history"><h4>${t('操作历史')}</h4>${events}</section></div><section id="fin-detail-previews" aria-label="${t('申请附件')}"></section>`;
+      if(admin&&!window.SitePreview?.readOnly&&item?.payer_user_id){
+        const profile=document.createElement('details');profile.className='fin-payer-profile';
+        profile.innerHTML=`<summary>${t('付款人财务个人信息')}</summary><p class="fin-secondary">${t('显示付款人当前保存的信息，不改写申请历史。')}</p><div role="status"></div>`;
+        $('fin-detail-content').querySelector('.fin-detail-summary').append(profile);
+        let profileAbort;
+        profile.addEventListener('toggle',async()=>{
+          profileAbort?.abort();const content=profile.querySelector('div');content.replaceChildren();
+          if(!profile.open)return;
+          profileAbort=new AbortController();const current=profileAbort;
+          abort.signal.addEventListener('abort',()=>current.abort(),{once:true});
+          content.textContent=t('加载中…');
+          try{
+            const data=await request(`/api/admin/finance/users/${encodeURIComponent(item.payer_user_id)}/profile`,{signal:current.signal});
+            if(current.signal.aborted||!profile.open||seq!==detailSequence)return;
+            content.innerHTML=`<dl>${[['学号',data.finance.student_number],['银行卡号',data.finance.bank_card_number],['开户行',data.finance.bank_name]].map(([label,value])=>`<div><dt>${t(label)}</dt><dd data-i18n-skip>${html(value||t('未填写'))}</dd></div>`).join('')}</dl>`;
+          }catch(error){if(!current.signal.aborted)content.textContent=t(error.message);}
+        });
+      }
       detailItem=item;detailEvent=data.items.find(event=>event.is_current_review&&event.version===item?.version&&event.action===item?.status);
       const actions=$('fin-detail-actions');
       if(admin&&item?.status==='pending')actions.innerHTML=`<button type="button" class="fin-reject" data-detail-review="rejected">${t('驳回')}</button><button type="button" class="primary" data-detail-review="approved">${t('通过')}</button>`;

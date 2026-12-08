@@ -258,6 +258,22 @@ with patch("mailapi_shared.site_accounts.time.time", return_value=timestamp), \
             self.assertNotIn('private-pool-password', raw)
             self.assertEqual(json.loads(raw)['value'][1], self._ring(key).active)
 
+    def test_financial_profile_survives_key_rotation_and_backup_restore(self):
+        rewrite(self.source, self.before, self.key1)
+        site = open_site_accounts(self.before, backend="sqlite", keyring=self._ring(self.key1))
+        user = next(user for user in site._data["users"].values() if user["username"] == "alice")
+        site.save_finance_profile(user["id"], {"revision": 0, "student_number": "0012345",
+            "bank_card_number": "6222021234567890123", "bank_name": "中国工商银行测试支行"})
+        expected = site.finance_profile(user["id"], full=True)
+        copy_backup(self.before, self.backup, self.key1)
+        rewrite(self.before, self.after, self.key2, old_key_file=self.key1)
+        copy_backup(self.backup, self.restored, self.key1)
+        for directory, key in ((self.after, self.key2), (self.restored, self.key1)):
+            reopened = open_site_accounts(directory, backend="sqlite", keyring=self._ring(key))
+            self.assertEqual(reopened.finance_profile(user["id"], full=True), expected)
+            for path in directory.glob("*.sqlite3"):
+                self.assertNotIn(b"6222021234567890123", path.read_bytes())
+
     def test_missing_key_bad_permissions_wrong_scope_and_ciphertext_fail_closed(self):
         rewrite(self.source, self.before, self.key1)
         self.key1.chmod(0o644)

@@ -94,6 +94,8 @@ def reject_write_or_secret(request):
         or (path.startswith('/api/codex/') and path.endswith('/auth'))
         or (path.startswith('/api/group-gpt/') and '/codex/' in path and path.endswith('/auth'))
         or (path.startswith('/api/accounts/') and '/codex/' in path and path.endswith('/auth'))
+        or path == '/api/auth/profile/bank-card'
+        or (path.startswith('/api/admin/finance/users/') and path.endswith('/profile'))
         or path.startswith(('/api/v1/', '/v1/', '/api2api/v1/'))
         or path in {'/auth/callback', '/api/admin/outlook/auth/callback'}
         or path.startswith('/oauth2callback/')

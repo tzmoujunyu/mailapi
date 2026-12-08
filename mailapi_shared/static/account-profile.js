@@ -1,0 +1,116 @@
+(() => {
+  const form = document.getElementById('account-finance-form');
+  if (!form) return;
+  const node = id => document.getElementById(id);
+  const t = value => window.SiteLanguage?.t(value) || value;
+  const student = node('profile-student'), card = node('profile-card'), bank = node('profile-bank');
+  const reveal = node('profile-card-reveal'), leave = node('profile-leave-dialog');
+  let saved, cardChanged = false, busy = false, loading = false, revealed = false, revealSequence = 0, readOnly = false, leavePromise;
+  function dirty() { return Boolean(saved && (student.value !== saved.student_number || bank.value !== saved.bank_name || cardChanged)); }
+  function status(message = '', error = false) { node('profile-status').textContent = t(message); node('profile-status').dataset.error = String(error); }
+  function controls() {
+    const locked = busy || loading || readOnly || !saved?.editable;
+    node('profile-fields').disabled = locked;
+    node('profile-save').disabled = locked || !dirty();
+    node('profile-reset').disabled = locked || !dirty();
+    node('profile-card-clear').hidden = !saved?.has_bank_card && !card.value && !cardChanged;
+    reveal.disabled = locked || (!saved?.has_bank_card && !card.value);
+  }
+  function hideCard() {
+    revealSequence++; revealed = false; card.type = 'password';
+    reveal.setAttribute('aria-pressed', 'false'); reveal.setAttribute('aria-label', t('显示银行卡号')); reveal.title = t('显示银行卡号');
+    if (!cardChanged) card.value = '';
+  }
+  function fill(finance) {
+    saved = {student_number:'', bank_name:'', ...finance}; cardChanged = false; hideCard();
+    student.value = saved.student_number; bank.value = saved.bank_name;
+    card.placeholder = t(saved.has_bank_card ? '已保存，留空不更改' : '填写银行卡号');
+    node('profile-card-hint').textContent = saved.bank_card_masked || t('未填写');
+    node('profile-saved-at').textContent = saved.updated_at ? `${t('上次保存')} ${new Date(saved.updated_at).toLocaleString(document.documentElement.lang || 'zh-CN', {hour12:false})}` : '';
+    controls();
+  }
+  async function request(url, options = {}) {
+    const response = await fetch(url, {cache:'no-store', ...options});
+    const data = await response.json();
+    if (!response.ok) throw Object.assign(new Error(data.detail || '请求失败，请重试'), {status:response.status});
+    return data;
+  }
+  async function load() {
+    loading = true; controls(); node('profile-retry').hidden = true; status('正在加载账户信息…');
+    try {
+      const data = await request('/api/auth/profile');
+      const roles = {user:'用户', manager:'普通管理员', finance_manager:'财务管理员', admin:'admin'};
+      node('profile-username').textContent = data.user.username;
+      node('profile-role').textContent = t(roles[data.user.role] || data.user.role);
+      node('profile-groups').textContent = data.groups.map(group => group.name).join('、') || t('暂未加入分组');
+      readOnly = Boolean(data.read_only || data.finance.hidden);
+      node('profile-read-only').hidden = !readOnly;
+      fill(readOnly ? {editable:false} : data.finance);
+      status(!readOnly && !saved.editable ? '当前无法安全保存财务资料，请联系管理员' : '');
+    } catch (error) { status(error.message, true); node('profile-retry').hidden = false; }
+    finally { loading = false; controls(); }
+  }
+  for (const input of [student, bank, card]) input.addEventListener('input', () => {
+    if (input === card) { cardChanged = true; revealSequence++; }
+    status(); controls();
+  });
+  reveal.addEventListener('click', async () => {
+    if (revealed) { hideCard(); return; }
+    const sequence = ++revealSequence;
+    reveal.disabled = true;
+    try {
+      if (!cardChanged && saved.has_bank_card) {
+        const data = await request('/api/auth/profile/bank-card');
+        if (sequence !== revealSequence) return;
+        card.value = data.bank_card_number;
+      }
+      revealed = true; card.type = 'text'; reveal.setAttribute('aria-pressed', 'true');
+      reveal.setAttribute('aria-label', t('隐藏银行卡号')); reveal.title = t('隐藏银行卡号');
+    } catch (error) { status(error.message, true); }
+    finally { controls(); }
+  });
+  node('profile-card-clear').addEventListener('click', () => {
+    hideCard(); card.value = ''; cardChanged = true;
+    node('profile-card-hint').textContent = t('保存后将清空银行卡号'); status(); controls(); card.focus();
+  });
+  node('profile-reset').addEventListener('click', () => { fill(saved); status(); });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy || loading || readOnly || !saved?.editable || !dirty()) return;
+    const payload = {student_number:student.value, bank_name:bank.value, revision:saved.revision};
+    if (cardChanged) payload.bank_card_number = card.value;
+    busy = true; controls(); status('正在保存…');
+    try {
+      const data = await request('/api/auth/profile', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+      fill(data.finance); status('已保存');
+    } catch (error) { status(error.message, true); node('profile-retry').hidden = error.status !== 409; }
+    finally { busy = false; controls(); }
+  });
+  async function canLeave() {
+    if (busy) return false;
+    if (!dirty()) { hideCard(); return true; }
+    if (!leavePromise) {
+      leavePromise = new Promise(resolve => {
+        leave.addEventListener('close', () => {
+          const discard = leave.returnValue === 'discard';
+          if (discard) { fill(saved); status(); }
+          leavePromise = null; resolve(discard);
+        }, {once:true});
+        leave.returnValue = ''; leave.showModal();
+      });
+    }
+    return leavePromise;
+  }
+  node('profile-keep-editing').addEventListener('click', () => leave.close('keep'));
+  node('profile-discard').addEventListener('click', () => leave.close('discard'));
+  node('profile-retry').addEventListener('click', async () => { if (await canLeave()) await load(); });
+  window.addEventListener('beforeunload', event => { if (dirty() || busy) { event.preventDefault(); event.returnValue = ''; } });
+  window.addEventListener('pagehide', hideCard);
+  window.AccountProfile = {canLeave};
+  const ready = load();
+  if (window.WorkspacePage) {
+    window.WorkspacePage.waitUntil(ready);
+    let entered = false;
+    window.WorkspacePage.prepare = async () => { if (entered) await load(); entered = true; };
+  }
+})();

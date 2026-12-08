@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 
 from .site_accounts import SiteAccountError, SiteAccountStore
-from .credential_crypto import check_database_crypto
+from .credential_crypto import CredentialCryptoError, check_database_crypto
 
 
 DATABASE_NAME = "site_accounts.sqlite3"
@@ -73,8 +73,11 @@ class SQLiteSiteAccountStore(SiteAccountStore):
             if old["users"].get(user_id) == user and old_positions[user_id] == position:
                 continue
             details = {key: value for key, value in user.items() if key not in {"id", "username"}}
-            if keyring and "totp_secret" in details:
-                details["totp_secret"] = keyring.seal(details["totp_secret"], "site", user_id, "totp_secret")
+            if "finance_profile" in details and not keyring:
+                raise CredentialCryptoError("财务个人资料须使用加密的网站账户库")
+            for field in ("totp_secret", "finance_profile"):
+                if keyring and field in details:
+                    details[field] = keyring.seal(details[field], "site", user_id, field)
             db.execute("""INSERT INTO users VALUES (?, ?, ?, ?)
                           ON CONFLICT(id) DO UPDATE SET username=excluded.username,
                           position=excluded.position, details=excluded.details""",
@@ -109,8 +112,11 @@ def read_site_snapshot(db, *, keyring=None):
         users = {}
         for user_id, username, details in db.execute("SELECT id, username, details FROM users ORDER BY position"):
             users[user_id] = {**json.loads(details), "id": user_id, "username": username}
-            if keyring and "totp_secret" in users[user_id]:
-                users[user_id]["totp_secret"] = keyring.open(users[user_id]["totp_secret"], "site", user_id, "totp_secret")
+            for field in ("totp_secret", "finance_profile"):
+                if keyring and field in users[user_id]:
+                    users[user_id][field] = keyring.open(users[user_id][field], "site", user_id, field)
+            if not keyring and "finance_profile" in users[user_id]:
+                raise CredentialCryptoError("财务个人资料须使用加密的网站账户库")
         groups = {
             group_id: {"id": group_id, "name": name, "member_ids": [], "resource_keys": []}
             for group_id, name in db.execute("SELECT id, name FROM groups ORDER BY position")

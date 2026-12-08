@@ -1051,6 +1051,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
             raise HTTPException(404, "未找到报销申请")
         item = hydrate_application(request, item)
         result = {key: value for key, value in item.items() if key != "user_id"}
+        if user["role"] in FINANCE_ADMIN_ROLES:
+            result["payer_user_id"] = item["user_id"]
         result['submitted_on_behalf'] = bool(item.get('submitted_by_id') and item['submitted_by_id'] != item['user_id'])
         result["files"] = [{key: value for key, value in file_item.items() if key not in {"stored_name", "sha256"}}
                            for file_item in item["files"]]

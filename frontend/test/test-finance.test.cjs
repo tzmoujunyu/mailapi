@@ -27,6 +27,36 @@ async function setup(t, {admin=false, richEditor=false, preferences, mine=[], al
   w.financeFixtureController.start(admin,'admin');await w.financeFixtureController.load();
   return {w,el:id=>w.document.getElementById(id),requests};
 }
+test('financial reviewers load the payers current details only on expansion and clear them when closed',async t=>{
+  const item=application({payer_user_id:'payer-id'}),{w,el,requests}=await setup(t,{admin:true,all:[item]});
+  const original=w.fetch;
+  w.fetch=async(url,options={})=>{
+    if(url.endsWith('/history'))return {ok:true,json:async()=>({item,items:[]})};
+    if(url==='/api/admin/finance/users/payer-id/profile'){
+      requests.push([url,options]);return {ok:true,json:async()=>({finance:{student_number:'0012345',bank_card_number:'6222021234567890123',bank_name:'<img src=x>测试支行'}})};
+    }
+    return original(url,options);
+  };
+  el('admin-finance-rows').querySelector('[data-history]').click();await tick();
+  const profile=el('fin-detail-content').querySelector('.fin-payer-profile');
+  assert.ok(profile);assert.ok(!requests.some(([url])=>url.includes('/users/payer-id/profile')));
+  profile.open=true;await new Promise(resolve=>setTimeout(resolve,10));
+  assert.match(profile.textContent,/6222021234567890123/);assert.equal(profile.querySelector('img'),null);
+  profile.open=false;await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(!profile.textContent.includes('6222021234567890123'));
+});
+
+test('ordinary applicants and read-only preview never offer the financial detail reveal',async t=>{
+  for(const preview of [false,true]){
+    const item=application({payer_user_id:'payer-id'}),{w,el,requests}=await setup(t,{admin:preview,mine:[item],all:[item]});
+    if(preview)w.SitePreview={readOnly:true};
+    const original=w.fetch;w.fetch=(url,options)=>url.endsWith('/history')?Promise.resolve({ok:true,json:async()=>({item,items:[]})}):original(url,options);
+    const rows=el(preview?'admin-finance-rows':'finance-rows');rows.querySelector('[data-history]').click();await tick();
+    assert.equal(el('fin-detail-content').querySelector('.fin-payer-profile'),null);
+    assert.ok(!requests.some(([url])=>url.includes('/users/payer-id/profile')));
+  }
+});
+
 test('finance preferences restore custom controls and reset persists the tab defaults without search text',async t=>{
   const writes=[],reads=[];
   const {w,el}=await setup(t,{admin:true,all:[application()],preferences:{

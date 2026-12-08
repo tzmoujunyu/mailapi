@@ -5,7 +5,7 @@
   if (!id) return;
   const name = root.dataset.userPreviewName || id;
   const message = '只读预览：不能修改数据或获取真实凭据';
-  const pages = new Set(['/', '/preview', '/admin', '/admin/access', '/test-features', '/group-console']);
+  const pages = new Set(['/', '/preview', '/admin', '/admin/access', '/test-features', '/group-console', '/account']);
   function url(input) {
     const value = new URL(input, location.href);
     if (value.origin !== location.origin || (!pages.has(value.pathname) && !value.pathname.startsWith('/api/'))) return input;

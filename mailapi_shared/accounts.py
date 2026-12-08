@@ -39,8 +39,8 @@ def themed_page(page, request):
     if workspace_enabled():
         test_mode = os.getenv("MAILAPI_MODE", "test").strip().lower() == "test"
         path = request.url.path
-        page_name = "home" if path in {"/", "/preview"} else "admin" if path == "/admin" else "access" if path == "/admin/access" else "login" if path == "/login" else "features" if path == "/test-features" else ""
-        if page_name in {"home", "admin", "access", "features"}:
+        page_name = "home" if path in {"/", "/preview"} else "admin" if path == "/admin" else "access" if path == "/admin/access" else "login" if path == "/login" else "features" if path == "/test-features" else "profile" if path == "/account" else ""
+        if page_name in {"home", "admin", "access", "features", "profile"}:
             from .test_navigation import prepare_workspace_page
             page = prepare_workspace_page(page, page_name, performance_monitor=test_mode)
             page = page.replace('data-test-view="' + page_name + '"',
@@ -64,7 +64,7 @@ def themed_page(page, request):
                 return f"<body{attrs}>"
 
             page = re.sub(r"<body([^>]*)>", add_body_classes, page, count=1)
-        if page_name in {"home", "admin", "access", "features"}:
+        if page_name in {"home", "admin", "access", "features", "profile"}:
             management_link = (
                 '<a href="/admin/access" aria-label="账户" title="账户"><span aria-hidden="true">▦</span><span class="test-ui-nav-label">账户</span></a>'
                 if user and user.get("role") in {"admin", "manager"} else ""
@@ -91,7 +91,7 @@ def themed_page(page, request):
             if '/static/codex-tips.css' not in page:
                 shared_editor += '<link rel="stylesheet" href="/static/codex-tips.css">'
             page = page.replace('</head>', shared_editor + '</head>', 1)
-        router_script = '<script src="/static/test-router.js" type="module"></script>' if page_name in {"home", "admin", "access", "features"} else ""
+        router_script = '<script src="/static/test-router.js" type="module"></script>' if page_name in {"home", "admin", "access", "features", "profile"} else ""
         page = page.replace(
             "</head>",
             '<link rel="stylesheet" href="/static/test-ui.css"><script src="/static/test-ui.js" defer></script><link rel="stylesheet" href="/static/test-header.css"><script src="/static/test-header.js" defer></script><script src="/static/test-notifications.js" defer></script>' + router_script + '</head>',
@@ -232,6 +232,38 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
     @router.get("/api/auth/preferences")
     def preferences(request: Request):
         return store(request).preferences(user_id(request))
+
+    @router.get("/account")
+    def account_page(request: Request):
+        return HTMLResponse(themed_page((static_dir / "account-profile.html").read_text(encoding="utf-8"), request))
+
+    @router.get("/api/auth/profile")
+    def profile(request: Request):
+        finance = store(request).finance_profile(user_id(request)) if not is_preview(request) else {"hidden": True, "editable": False}
+        return JSONResponse({"user": request.state.site_user, "groups": store(request).user_groups(user_id(request)),
+                             "finance": finance, "read_only": is_preview(request)},
+                            headers={"Cache-Control": "no-store, private"})
+
+    @router.put("/api/auth/profile")
+    async def update_profile(request: Request):
+        payload = await read_payload(request, {"student_number", "bank_card_number", "bank_name", "revision"})
+        finance = await run_in_threadpool(store(request).save_finance_profile, user_id(request), payload)
+        return JSONResponse({"finance": finance}, headers={"Cache-Control": "no-store, private"})
+
+    @router.get("/api/auth/profile/bank-card")
+    def bank_card(request: Request):
+        if is_preview(request):
+            raise SiteAccountError("只读预览不提供个人财务信息", 403)
+        finance = store(request).finance_profile(user_id(request), full=True)
+        return JSONResponse({"bank_card_number": finance["bank_card_number"]}, headers={"Cache-Control": "no-store, private"})
+
+    @router.get("/api/admin/finance/users/{target_id}/profile")
+    def payer_profile(target_id: str, request: Request):
+        if is_preview(request):
+            raise SiteAccountError("只读预览不提供个人财务信息", 403)
+        finance = store(request).finance_profile(target_id, full=True, actor_id=user_id(request))
+        finance["editable"] = False
+        return JSONResponse({"finance": finance}, headers={"Cache-Control": "no-store, private"})
 
     @router.put("/api/auth/preferences")
     async def update_preferences(request: Request):

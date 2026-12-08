@@ -20,12 +20,12 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function fixture(t, {initial = 'features', real = false, previewUser = '', beforeMount} = {}) {
   const initialPath = previewUser ? '/preview?user_id=' + previewUser
-    : {features: '/test-features', home: '/', access: '/admin/access', admin: '/admin'}[initial];
+    : {features: '/test-features', home: '/', access: '/admin/access', admin: '/admin', profile:'/account'}[initial];
   const dom = new JSDOM(real ? pages[initial].html : `<html><head><style data-test-page-style="${initial}"></style></head><body><div class="test-page-view" data-test-view="${initial}"><input id="draft"><div class="management-search"><input id="search"></div></div></body></html>`, {
     url: 'http://localhost' + initialPath, runScripts: 'outside-only', pretendToBeVisual: true,
   });
   const w = dom.window;
-  t.after(() => w.close());
+  t.after(() => { w.dispatchEvent(new w.Event('pagehide')); w.close(); });
   w.document.body.classList.add('test-ui-page', 'test-ui-' + initial);
   w.document.querySelector('[data-test-view]').dataset.testAccountId = previewUser || 'admin';
   if (previewUser) w.document.querySelector('[data-test-view]').dataset.testPreviewUser = previewUser;
@@ -42,7 +42,7 @@ function fixture(t, {initial = 'features', real = false, previewUser = '', befor
   w.CSS = {escape: value => value};
   w.ResizeObserver = class {observe() {} disconnect() {}};
   w.HTMLDialogElement.prototype.showModal = function () {this.open = true;};
-  w.HTMLDialogElement.prototype.close = function () {this.open = false; this.dispatchEvent(new w.Event('close'));};
+  w.HTMLDialogElement.prototype.close = function (value = '') {this.open = false; this.returnValue = value; this.dispatchEvent(new w.Event('close'));};
   const originalInsert = w.document.head.insertBefore.bind(w.document.head);
   w.document.head.insertBefore = (node, before) => {
     const result = originalInsert(node, before);
@@ -56,6 +56,7 @@ function fixture(t, {initial = 'features', real = false, previewUser = '', befor
   let blocked = false, fail = false, slow;
   const apiData = url => {
     if (url.startsWith('/api/auth/me')) return {user: {id: previewUser || 'admin', username: previewUser || 'admin', role: blocked || previewUser ? 'user' : 'admin'}, groups: [], ...(previewUser ? {preview:{user_id:previewUser,read_only:true}} : {})};
+    if (url.startsWith('/api/auth/profile')) return {user:{id:previewUser||'admin',username:previewUser||'admin',role:'user'},groups:[],finance:{student_number:'0012345',bank_name:'测试支行',revision:1,editable:!previewUser,hidden:Boolean(previewUser)},read_only:Boolean(previewUser)};
     if (url === '/api/test-features/status') return {role: 'admin'};
     if (url === '/api/api2api/costs') return {settings:{enabled:false}};
     if (url === '/api/admin/api2api/operations') return {suppliers:[],accounts:[],bindings:[],channels:[],presets:{},metering:{enabled:false,revision:0}};
@@ -70,7 +71,7 @@ function fixture(t, {initial = 'features', real = false, previewUser = '', befor
     if (!url.startsWith('/api/')) {
       if (url === '/admin/access' && slow) await slow;
       const target = new URL(url, w.location);
-      const name = {'/': 'home', '/preview': 'home', '/admin/access': 'access', '/admin': 'admin', '/test-features': 'features'}[target.pathname];
+      const name = {'/': 'home', '/preview': 'home', '/admin/access': 'access', '/admin': 'admin', '/test-features': 'features', '/account':'profile'}[target.pathname];
       const preview = target.pathname === '/preview' || target.searchParams.get('preview') === '1' ? ` data-test-preview-user="${target.searchParams.get('user_id')}"` : '';
       const identity = previewUser || 'admin';
       return {ok: !fail, url: 'http://localhost' + url, text: async () => real ? pages[name].html.replace('data-test-view="' + name + '"', 'data-test-view="' + name + '" data-test-account-id="' + identity + '"' + preview)
@@ -78,6 +79,11 @@ function fixture(t, {initial = 'features', real = false, previewUser = '', befor
     }
     return {ok: true, json: async () => apiData(url)};
   };
+  if(previewUser){
+    w.document.documentElement.dataset.userPreviewId=previewUser;
+    w.document.documentElement.dataset.userPreviewName=previewUser;
+    w.Response=Response;w.Request=Request;w.eval(read('user-preview.js'));
+  }
   w.eval(read('test-ui.js'));
   w.eval(read('test-router.js').replace('export function ', 'function ').replace(/createWorkspaceRouter\(\);\s*$/, ''));
   const router = w.createWorkspaceRouter({navigateDocument: url => navigations.push(url), loadController: async name => ({mount(context) {
@@ -468,4 +474,32 @@ test('direct preview entry mounts the new resource controller with the selected 
   await router.navigate('/');
   await router.navigate('/preview?user_id=alice');
   assert.equal(w.document.querySelector('[data-test-view]'), preview);
+});
+
+test('account information joins persistent navigation and unsaved edits can stop or allow leaving', async t => {
+  const {w,router} = fixture(t, {real:true});
+  await router.ready;
+  await router.navigate('/account');
+  assert.equal(w.location.pathname, '/account');
+  const student=w.document.getElementById('profile-student');
+  assert.equal(student.value, '0012345');
+  student.value='unsaved';student.dispatchEvent(new w.Event('input'));
+  let leaving=router.navigate('/');await settle();
+  assert.equal(w.document.getElementById('profile-leave-dialog').open,true);
+  w.document.getElementById('profile-keep-editing').click();await leaving;
+  assert.equal(w.location.pathname,'/account');assert.equal(student.value,'unsaved');
+  leaving=router.navigate('/admin');await settle();
+  w.document.getElementById('profile-discard').click();await leaving;
+  assert.equal(w.location.pathname,'/admin');assert.equal(w.document.body.classList.contains('test-ui-profile'),false);
+  await router.navigate('/account');assert.equal(w.document.getElementById('profile-student').value,'0012345');
+});
+
+test('account information keeps the selected preview identity and hides all financial fields', async t => {
+  const {w,router,calls}=fixture(t,{real:true,initial:'home',previewUser:'alice'});
+  await router.ready;await router.navigate('/account');
+  assert.equal(w.location.pathname,'/account');
+  assert.equal(new URL(w.location).searchParams.get('user_id'),'alice');
+  assert.equal(w.document.getElementById('profile-fields').disabled,true);
+  assert.equal(w.document.getElementById('profile-student').value,'');
+  assert.ok(calls.includes('/api/auth/profile?preview=1&user_id=alice'));
 });
