@@ -10,6 +10,7 @@
   <script src="/static/theme.js" defer></script>
   <script src="/static/session.js" defer></script>
   <script src="/static/account-profile.js" defer></script>
+  <script src="/static/account-security.js" defer></script>
 </head>
 <body>
   <main class="account-page">
@@ -51,6 +52,26 @@
         </form>
         <p id="profile-status" role="status" aria-live="polite">正在加载账户信息…</p>
         <button id="profile-retry" type="button" hidden>重新加载</button>
+      </section>
+      <section id="security" class="account-profile-card account-security-card" aria-labelledby="account-security-title" hidden>
+        <div class="account-security-heading"><h2 id="account-security-title">账户安全</h2><span id="security-badge"></span></div>
+        <p id="security-policy" class="account-profile-hint"></p>
+        <p id="security-status" role="status" aria-live="polite">正在加载账户安全设置…</p>
+        <button id="security-retry" type="button" hidden>重新加载安全设置</button>
+        <div id="security-pending" hidden>
+          <h3>完成登录验证</h3><p class="account-profile-hint">密码已验证，请继续使用通行密钥或验证器。此时业务数据仍受保护。</p>
+          <div class="account-profile-actions"><button id="security-login-passkey" type="button">使用通行密钥</button></div>
+          <form id="security-login-code" class="account-security-inline"><label>动态验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button type="submit" class="primary">完成登录</button></form>
+          <details><summary>验证设备丢失？使用恢复码</summary><p class="account-profile-hint">恢复码只用于重新绑定验证方式，不能直接进入业务页面。需要刚刚验证过密码；密码也忘记时请联系 admin。</p><form id="security-recover" class="account-security-inline"><label>一次性恢复码<input name="code" autocomplete="off" maxlength="64" required></label><button type="submit">恢复验证方式</button></form></details>
+        </div>
+        <div id="security-methods" class="account-security-methods" hidden>
+          <section><h3>通行密钥 <span class="account-security-tag">推荐</span></h3><p class="account-profile-hint">使用指纹、面容或设备 PIN 登录，无需输入网站密码。可添加多台设备。</p><div id="security-passkeys"></div><button type="button" id="security-add-passkey" class="primary">添加通行密钥</button><p id="security-passkey-support" class="account-profile-hint"></p></section>
+          <section><h3>验证器</h3><p id="security-totp-description" class="account-profile-hint"></p><div class="account-profile-actions"><button id="security-add-totp" type="button">绑定验证器</button><button id="security-remove-totp" type="button" hidden>移除验证器</button></div></section>
+          <section id="security-recovery-section"><h3>恢复码</h3><p id="security-recovery-count" class="account-profile-hint"></p><button id="security-regenerate" type="button">生成新的恢复码</button></section>
+          <section><h3>第三方账户登录</h3><p class="account-profile-hint">Google / Microsoft 登录尚未开放，需要管理员先完成应用配置；不会开放自助注册。</p></section>
+          <section id="security-optional" hidden><h3>强验证设置</h3><p class="account-profile-hint">普通用户可自愿退出。关闭会移除此账户的通行密钥、验证器和恢复码，并退出其他会话。请确认仍记得网站密码。</p><button id="security-disable" type="button">关闭强验证并移除验证方式</button></section>
+          <section id="security-admin-recovery" hidden><h3>协助用户恢复</h3><p class="account-profile-hint">仅 admin 可操作。先人工核验身份，再清除该用户丢失的验证方式和旧恢复码，保留密码与业务数据；下次登录必须重新绑定。admin 自身仅可通过服务器离线恢复。</p><form id="security-reset-user"><label>需要恢复的用户<select name="target_id" required><option value="">请选择用户</option></select></label><label><input type="checkbox" name="identity_checked" required>已人工核验此用户身份</label><button type="submit">重置此用户的验证方式</button></form></section>
+        </div>
       </section>
     </div>
   </main>

@@ -38,6 +38,7 @@
     if (response.status === 403 && typeof response.clone === 'function') {
       const data = await response.clone().json().catch(() => ({}));
       if (data.code === 'password_change_required' && location.pathname !== '/account') window.location.assign('/account?change_password=1');
+      if (data.code === 'security_setup_required' && location.pathname !== '/account') window.location.assign('/account#security');
     }
     return response;
   };
@@ -73,16 +74,31 @@
       }
       const management = bar.querySelector('[data-management]');
       if (management) management.hidden = !['admin', 'manager'].includes(user.role);
+      const passwordBlocked = user.security_limited && !(user.security_limited === 'setup' && user.must_change_password);
+      document.querySelectorAll('[data-password]').forEach(button => {
+        button.disabled = Boolean(passwordBlocked);
+        if (passwordBlocked) button.title = '请先完成账户安全验证';
+      });
     }
-    renderIdentity();
     window.addEventListener('test:session', event => {
       ({user, groups} = event.detail);
       renderIdentity();
     });
     document.addEventListener('site:language', renderIdentity);
+    document.addEventListener('click', event => {
+      const link = event.target.closest('a[href]');
+      if (!user.security_limited || !link) return;
+      const url = new URL(link.href, location.href);
+      if (url.origin !== location.origin || ['/account', '/login'].includes(url.pathname)) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      const status = document.getElementById('security-status');
+      if (status) { status.textContent = '请先完成下方的账户安全验证，再使用其他功能。'; status.dataset.error = 'true'; document.getElementById('security')?.scrollIntoView({block:'center'}); }
+      else location.assign('/account#security');
+    }, {capture:true});
     if (testSidebar) {
       (document.querySelector('.test-ui-header-actions') || testSidebar.querySelector('.test-ui-sidebar-footer')).append(bar);
     } else document.body.prepend(bar);
+    renderIdentity();
     if (!testSidebar) window.SiteTheme?.mount(bar.querySelector('[data-theme-control]'));
     async function mayExit() {
       if (window.TestNavigation?.canLeave) return window.TestNavigation.canLeave('/login');
@@ -143,6 +159,7 @@
     let initialPasswordPrompted = false;
     function promptInitialPassword() {
       if (window.SitePreview?.readOnly) return;
+      if (user.security_limited && user.security_limited !== 'setup') return;
       if (user.must_change_password && !initialPasswordPrompted) {
         initialPasswordPrompted = true;
         openPasswordDialog();

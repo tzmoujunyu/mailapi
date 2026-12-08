@@ -37,6 +37,11 @@
     if (!response.ok) throw Object.assign(new Error(data.detail || '请求失败，请重试'), {status:response.status});
     return data;
   }
+  async function confirmIdentity(purpose, message, options = {}) {
+    if (window.SiteSecurity.confirmIdentity) return window.SiteSecurity.confirmIdentity(purpose, message, options);
+    const password = await window.SiteSecurity.confirmPassword(message, options);
+    return password === null ? null : {current_password:password};
+  }
   async function load() {
     loading = true; controls(); node('profile-retry').hidden = true; status('正在加载账户信息…');
     try {
@@ -47,7 +52,7 @@
       node('profile-groups').textContent = data.groups.map(group => group.name).join('、') || t('暂未加入分组');
       readOnly = Boolean(data.read_only || data.finance.hidden);
       node('profile-read-only').hidden = !readOnly;
-      node('profile-read-only').textContent = t(data.user.must_change_password ? '请先修改初始密码，再填写财务信息。' : '只读预览中不显示个人财务资料。');
+      node('profile-read-only').textContent = t(data.user.must_change_password ? '请先修改初始密码，再填写财务信息。' : data.user.security_limited ? '请先在下方完成账户安全验证。' : '只读预览中不显示个人财务资料。');
       fill(readOnly ? {editable:false} : data.finance);
       status(!readOnly && !saved.editable ? '当前无法安全保存财务资料，请联系管理员' : '');
     } catch (error) { status(error.message, true); node('profile-retry').hidden = false; }
@@ -64,9 +69,9 @@
     try {
       if (!cardChanged && saved.has_bank_card) {
         secretAbort = new AbortController();
-        const password = await window.SiteSecurity.confirmPassword('查看完整银行卡号需要确认当前密码。', {signal:secretAbort.signal});
-        if (password === null || sequence !== revealSequence) return;
-        const data = await request('/api/auth/profile/bank-card', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({current_password:password}), signal:secretAbort.signal});
+        const verified = await confirmIdentity('bank.reveal', '查看完整银行卡号需要再次确认身份。', {signal:secretAbort.signal});
+        if (verified === null || sequence !== revealSequence) return;
+        const data = await request('/api/auth/profile/bank-card', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(verified), signal:secretAbort.signal});
         if (sequence !== revealSequence) return;
         card.value = data.bank_card_number;
       }
@@ -87,15 +92,16 @@
     if (cardChanged) payload.bank_card_number = card.value;
     busy = true; controls(); status('正在保存…');
     try {
-      const password = await window.SiteSecurity.confirmPassword('保存财务个人信息需要再次确认当前密码。');
-      if (password === null) { status(); return; }
-      payload.current_password = password;
+      const verified = await confirmIdentity('profile.update', '保存财务个人信息需要再次确认身份。');
+      if (verified === null) { status(); return; }
+      Object.assign(payload, verified);
       const data = await request('/api/auth/profile', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
       fill(data.finance); status('已保存');
     } catch (error) { status(error.message, true); node('profile-retry').hidden = error.status !== 409; }
     finally { busy = false; controls(); }
   });
   async function canLeave() {
+    if (window.AccountSecurity?.canLeave && !window.AccountSecurity.canLeave()) return false;
     if (busy) return false;
     if (!dirty()) { hideCard(); return true; }
     if (!leavePromise) {

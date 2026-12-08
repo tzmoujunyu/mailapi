@@ -36,7 +36,7 @@ CREATE TABLE group_resources (
 CREATE TABLE sessions (
     digest TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL, mfa_verified INTEGER,
-    finance_reauth_at REAL, finance_password_version INTEGER
+    finance_reauth_at REAL, finance_password_version INTEGER, security_json TEXT
 );
 """
 
@@ -62,7 +62,7 @@ class SQLiteSiteAccountStore(SiteAccountStore):
                 # columns. Verify it before migration and never overwrite it.
                 check_database_crypto(db, self._keyring, "site")
                 columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
-                for name, definition in (("finance_reauth_at", "REAL"), ("finance_password_version", "INTEGER")):
+                for name, definition in (("finance_reauth_at", "REAL"), ("finance_password_version", "INTEGER"), ("security_json", "TEXT")):
                     if name not in columns:
                         db.execute(f"ALTER TABLE sessions ADD COLUMN {name} {definition}")
             return read_site_snapshot(db, keyring=self._keyring)
@@ -82,9 +82,9 @@ class SQLiteSiteAccountStore(SiteAccountStore):
             if old["users"].get(user_id) == user and old_positions[user_id] == position:
                 continue
             details = {key: value for key, value in user.items() if key not in {"id", "username"}}
-            if "finance_profile" in details and not keyring:
+            if ("finance_profile" in details or "account_security" in details) and not keyring:
                 raise CredentialCryptoError("财务个人资料须使用加密的网站账户库")
-            for field in ("totp_secret", "finance_profile"):
+            for field in ("totp_secret", "finance_profile", "account_security"):
                 if keyring and field in details:
                     details[field] = keyring.seal(details[field], "site", user_id, field)
             db.execute("""INSERT INTO users VALUES (?, ?, ?, ?)
@@ -108,13 +108,15 @@ class SQLiteSiteAccountStore(SiteAccountStore):
         for digest, session in new["sessions"].items():
             if old["sessions"].get(digest) == session:
                 continue
-            db.execute("""INSERT INTO sessions(digest,user_id,expires_at,mfa_verified,finance_reauth_at,finance_password_version)
-                          VALUES (?, ?, ?, ?, ?, ?)
+            security = {key: session[key] for key in ("auth_method", "auth_version", "limited", "password_verified_at", "recovery_verified_at") if key in session}
+            db.execute("""INSERT INTO sessions(digest,user_id,expires_at,mfa_verified,finance_reauth_at,finance_password_version,security_json)
+                          VALUES (?, ?, ?, ?, ?, ?, ?)
                           ON CONFLICT(digest) DO UPDATE SET user_id=excluded.user_id,
                           expires_at=excluded.expires_at, mfa_verified=excluded.mfa_verified,
-                          finance_reauth_at=excluded.finance_reauth_at,finance_password_version=excluded.finance_password_version""",
+                          finance_reauth_at=excluded.finance_reauth_at,finance_password_version=excluded.finance_password_version,
+                          security_json=excluded.security_json""",
                        (digest, session["user_id"], session["expires_at"], session.get("mfa_verified"),
-                        session.get("finance_reauth_at"), session.get("finance_password_version")))
+                        session.get("finance_reauth_at"), session.get("finance_password_version"), json.dumps(security) if security else None))
 
 
 def read_site_snapshot(db, *, keyring=None):
@@ -124,10 +126,10 @@ def read_site_snapshot(db, *, keyring=None):
         users = {}
         for user_id, username, details in db.execute("SELECT id, username, details FROM users ORDER BY position"):
             users[user_id] = {**json.loads(details), "id": user_id, "username": username}
-            for field in ("totp_secret", "finance_profile"):
+            for field in ("totp_secret", "finance_profile", "account_security"):
                 if keyring and field in users[user_id]:
                     users[user_id][field] = keyring.open(users[user_id][field], "site", user_id, field)
-            if not keyring and "finance_profile" in users[user_id]:
+            if not keyring and ("finance_profile" in users[user_id] or "account_security" in users[user_id]):
                 raise CredentialCryptoError("财务个人资料须使用加密的网站账户库")
         groups = {
             group_id: {"id": group_id, "name": name, "member_ids": [], "resource_keys": []}
@@ -138,8 +140,11 @@ def read_site_snapshot(db, *, keyring=None):
             for group_id, value in db.execute(f"SELECT group_id, {column} FROM {table} ORDER BY position"):
                 groups[group_id][field].append(value)
         sessions = {}
-        for digest, user_id, expiry, mfa, verified, version in db.execute(
-                "SELECT digest,user_id,expires_at,mfa_verified,finance_reauth_at,finance_password_version FROM sessions"):
+        columns = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+        optional = [name if name in columns else "NULL" for name in
+                    ("finance_reauth_at", "finance_password_version", "security_json")]
+        for digest, user_id, expiry, mfa, verified, version, security in db.execute(
+                "SELECT digest,user_id,expires_at,mfa_verified," + ",".join(optional) + " FROM sessions"):
             sessions[digest] = {"user_id": user_id, "expires_at": expiry}
             if mfa is not None:
                 sessions[digest]["mfa_verified"] = bool(mfa)
@@ -147,6 +152,12 @@ def read_site_snapshot(db, *, keyring=None):
                 sessions[digest]["finance_reauth_at"] = verified
             if version is not None:
                 sessions[digest]["finance_password_version"] = version
+            if security is not None:
+                metadata = json.loads(security)
+                allowed = {"auth_method", "auth_version", "limited", "password_verified_at", "recovery_verified_at"}
+                if not isinstance(metadata, dict) or set(metadata) - allowed:
+                    raise SiteAccountError("会话安全信息格式无效")
+                sessions[digest].update(metadata)
         return {"version": 1, "users": users, "groups": groups, "sessions": sessions}
 
 

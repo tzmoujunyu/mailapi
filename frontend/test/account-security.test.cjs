@@ -1,0 +1,163 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {JSDOM} = require('jsdom');
+const read = name => fs.readFileSync(path.join(__dirname, '../../mailapi_shared/static', name), 'utf8');
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function setup(t, {enabled = true, state = {}, api} = {}) {
+  const dom = new JSDOM(read('account-profile.html'), {url:'http://localhost:8001/account', runScripts:'outside-only'});
+  t.after(() => dom.window.close());
+  const w = dom.window, d = w.document, calls = [];
+  if (enabled) d.documentElement.dataset.accountSecurity = 'enabled';
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
+  Object.defineProperty(w, 'isSecureContext', {value:true});
+  w.PublicKeyCredential = function () {};
+  Object.defineProperty(w.navigator, 'credentials', {value:{}});
+  const status = {enabled:true, limited:null, required:false, enforced:false, passkeys:[], has_passkey:false, totp:false, password_allowed:true, recovery_remaining:0, origin:'http://localhost:8001', ...state};
+  w.fetch = async (url, options = {}) => {
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    calls.push({url, body, options});
+    const data = api ? await api(url, body) : url === '/api/auth/security' ? status : {verification_ticket:'one-use-proof'};
+    return {ok:true, json:async () => data};
+  };
+  w.eval(read('account-identity.js'));
+  return {w, d, calls, status, el:id => d.getElementById(id)};
+}
+
+test('fresh identity confirmation returns only a one-use proof and clears entered passwords', async t => {
+  const {w,d,calls} = setup(t);
+  const result = w.SiteSecurity.confirmIdentity('profile.update', '请确认身份'); await tick();
+  const dialog = d.querySelector('.account-identity-dialog'), input = dialog.querySelector('input');
+  input.value = 'fixture-password';
+  dialog.querySelector('form').dispatchEvent(new w.Event('submit', {cancelable:true}));
+  const verified = await result;
+  assert.equal(verified.verification_ticket, 'one-use-proof');
+  assert.equal(verified.current_password, undefined);
+  assert.equal(input.value, '');
+  assert.equal(d.querySelector('.account-identity-dialog'), null);
+  assert.equal(calls.at(-1).body.purpose, 'profile.update');
+  assert.equal(w.localStorage.length, 0);
+  assert.equal(w.sessionStorage.length, 0);
+});
+
+test('strong accounts offer passkeys and authenticator but never a password-only bypass', async t => {
+  const {w,d} = setup(t, {state:{enforced:true, has_passkey:true, totp:true, password_allowed:false}});
+  const abort = new w.AbortController();
+  const result = w.SiteSecurity.confirmIdentity('bank.reveal', '确认身份', {signal:abort.signal}); await tick();
+  const dialog = d.querySelector('.account-identity-dialog');
+  assert.match(dialog.textContent, /通行密钥/);
+  assert.match(dialog.textContent, /验证器/);
+  assert.doesNotMatch(dialog.querySelector('[data-methods]').textContent, /使用密码/);
+  [...dialog.querySelectorAll('button')].find(button => button.textContent === '使用验证器').click();
+  const input = dialog.querySelector('input'); input.value = '123456';
+  abort.abort();
+  assert.equal(await result, null); assert.equal(input.value, '');
+  assert.equal(d.querySelector('.account-identity-dialog'), null);
+});
+
+test('cancelled verification sends no credential request and page exit clears the dialog', async t => {
+  const {w,d,calls} = setup(t);
+  const result = w.SiteSecurity.confirmIdentity('finance', '确认身份'); await tick();
+  d.querySelector('.account-identity-dialog input').value = 'private-fixture';
+  w.dispatchEvent(new w.Event('pagehide'));
+  assert.equal(await result, null);
+  assert.equal(calls.length, 1);
+  assert.equal(d.querySelector('.account-identity-dialog'), null);
+});
+
+test('native passkey exchange decodes options and never includes a website password', async t => {
+  const {w,calls} = setup(t, {api:async url => url.endsWith('/options') ? {challenge_id:'challenge', publicKey:{challenge:'AQID', rpId:'localhost', userVerification:'required', allowCredentials:[{id:'BAUG', type:'public-key'}]}} : {verification_ticket:'signed-proof'}});
+  w.navigator.credentials.get = async ({publicKey}) => {
+    assert.equal(publicKey.userVerification, 'required');
+    assert.equal(publicKey.challenge.length, 3);
+    return {id:'BAUG', rawId:new Uint8Array([4,5,6]).buffer, type:'public-key', response:{clientDataJSON:new Uint8Array([1]).buffer, authenticatorData:new Uint8Array([2]).buffer, signature:new Uint8Array([3]).buffer}, getClientExtensionResults:() => ({})};
+  };
+  assert.equal((await w.SiteSecurity.passkey({purpose:'finance'})).verification_ticket, 'signed-proof');
+  assert.equal(calls[0].body.purpose, 'finance');
+  assert.equal(calls[1].body.credential.response.signature, 'Aw');
+  assert.equal(calls[1].body.password, undefined);
+});
+
+test('unavailable passkey devices get an actionable fallback instead of starting a failed ceremony', async t => {
+  const {w,calls} = setup(t);
+  w.PublicKeyCredential = undefined;
+  await assert.rejects(w.SiteSecurity.passkey(), /localhost/);
+  assert.equal(calls.length, 0);
+});
+
+test('test feature stays hidden when disabled or in another user read-only preview', async t => {
+  const {w,el,calls} = setup(t, {enabled:false});
+  w.eval(read('account-security.js'));
+  assert.equal(el('security').hidden, true); assert.equal(calls.length, 0);
+  w.document.documentElement.dataset.accountSecurity = 'enabled';
+  w.document.documentElement.dataset.userPreviewId = 'other-user';
+  w.eval(read('account-security.js'));
+  assert.equal(el('security').hidden, true); assert.equal(calls.length, 0);
+});
+
+test('binding QR and setup secret disappear completely on closing, without changing an existing factor', async t => {
+  const {w,d,el,calls} = setup(t, {state:{required:true, limited:'setup'}, api:async url => {
+    if (url === '/api/auth/security') return {required:true, limited:'setup', password_allowed:true, passkeys:[], has_passkey:false, totp:false, origin:'http://localhost:8001'};
+    if (url.endsWith('/totp/options')) return {setup_id:'pending', secret:'FIXTURE-SETUP-SECRET', qr:'data:image/png;base64,AQID'};
+    return {verification_ticket:'proof'};
+  }});
+  const startup = []; w.WorkspacePage = {waitUntil:p => startup.push(p)};
+  w.SiteSecurity.confirmIdentity = async () => ({verification_ticket:'proof'});
+  w.eval(read('account-security.js')); await Promise.all(startup);
+  el('security-add-totp').click(); await tick();
+  const view = d.querySelector('.account-security-dialog');
+  assert.ok(view.open); assert.match(view.textContent, /FIXTURE-SETUP-SECRET/);
+  assert.equal(w.AccountSecurity.canLeave(), false);
+  view.querySelector('[data-cancel]').click();
+  assert.equal(d.querySelector('.account-security-dialog'), null);
+  assert.doesNotMatch(d.body.textContent, /FIXTURE-SETUP-SECRET/);
+  assert.equal(w.AccountSecurity.canLeave(), true);
+  assert.ok(!calls.some(call => call.url.endsWith('/totp/verify')));
+});
+
+test('duplicate code submissions are ignored and recovery sessions only show rebinding actions', async t => {
+  let release;
+  const {w,el,calls} = setup(t, {state:{limited:'mfa', totp:true, password_allowed:false}, api:async url => {
+    if (url === '/api/auth/security') return {limited:'mfa', totp:true, passkeys:[], has_passkey:false, origin:'http://localhost:8001'};
+    return new Promise(resolve => { release = resolve; });
+  }});
+  const startup = []; w.WorkspacePage = {waitUntil:p => startup.push(p)};
+  w.eval(read('account-security.js')); await Promise.all(startup);
+  assert.equal(el('security-pending').hidden, false);
+  assert.equal(el('security-methods').hidden, true);
+  const form = el('security-login-code'); form.querySelector('input').value = '123456';
+  form.dispatchEvent(new w.Event('submit', {cancelable:true}));
+  form.dispatchEvent(new w.Event('submit', {cancelable:true})); await tick();
+  assert.equal(calls.filter(call => call.url.endsWith('/complete')).length, 1);
+  release({}); await tick();
+  assert.equal(form.querySelector('input').value, '');
+});
+
+test('pending second factor does not open a blocking initial-password dialog and explains guarded navigation', async t => {
+  const {w,d,el} = setup(t);
+  w.fetch = async () => ({ok:true, json:async () => ({user:{id:'fixture',username:'alice',role:'manager',must_change_password:true,security_limited:'mfa'},groups:[]})});
+  w.HTMLElement.prototype.scrollIntoView = function () {};
+  w.eval(read('session.js')); await tick();
+  assert.equal(d.querySelector('dialog[open]'), null);
+  assert.ok([...d.querySelectorAll('[data-password]')].every(button => button.disabled));
+  const link = d.createElement('a'); link.href = '/test-features#view-finance'; link.textContent = '财务'; d.body.append(link);
+  const event = new w.MouseEvent('click', {bubbles:true,cancelable:true});
+  link.dispatchEvent(event);
+  assert.equal(event.defaultPrevented, true);
+  assert.match(el('security-status').textContent, /请先完成/);
+});
+
+test('only the latest concurrent confirmation may open a credential dialog', async t => {
+  const {w,d} = setup(t);
+  const first = w.SiteSecurity.confirmIdentity('bank.reveal', '第一项');
+  const second = w.SiteSecurity.confirmIdentity('profile.update', '第二项');
+  await tick();
+  assert.equal(await first, null);
+  assert.equal(d.querySelectorAll('.account-identity-dialog').length, 1);
+  assert.match(d.querySelector('.account-identity-dialog').textContent, /第二项/);
+  d.querySelector('.account-identity-dialog [data-cancel]').click();
+  assert.equal(await second, null);
+});

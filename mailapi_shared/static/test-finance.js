@@ -353,7 +353,7 @@ const financeController = (() => {
       $('fin-detail-content').innerHTML=`<div class="fin-detail-information">${summary}<section class="fin-detail-history"><h4>${t('操作历史')}</h4>${events}</section></div><section id="fin-detail-previews" aria-label="${t('申请附件')}"></section>`;
       if(admin&&!window.SitePreview?.readOnly&&item?.payer_user_id){
         const profile=document.createElement('details');profile.className='fin-payer-profile';
-        profile.innerHTML=`<summary>${t('付款人财务个人信息')}</summary><p class="fin-secondary">${t('显示付款人当前保存的信息；密码复核对本次会话有效 10 分钟。')}</p><div role="status"></div>`;
+        profile.innerHTML=`<summary>${t('付款人财务个人信息')}</summary><p class="fin-secondary">${t('显示付款人当前保存的信息；身份复核对本次会话有效 10 分钟。')}</p><div role="status"></div>`;
         $('fin-detail-content').querySelector('.fin-detail-summary').append(profile);
         let profileAbort;
         profile.addEventListener('toggle',async()=>{
@@ -368,9 +368,11 @@ const financeController = (() => {
             try { data=await request(url,{...json('POST',{}),signal:current.signal}); }
             catch(error) {
               if(error.code!=='finance_reauth_required')throw error;
-              const password=await window.SiteSecurity.confirmPassword('查看付款人完整资料需要确认密码，验证后 10 分钟内无需重复输入。',{signal:current.signal});
-              if(password===null||current.signal.aborted||!profile.open||seq!==detailSequence){if(!current.signal.aborted)content.textContent=t('已取消验证，可收起后重新展开。');return;}
-              data=await request(url,{...json('POST',{current_password:password}),signal:current.signal});
+              const verified=window.SiteSecurity.confirmIdentity
+                ? await window.SiteSecurity.confirmIdentity('finance','查看付款人完整资料需要确认身份，验证后 10 分钟内无需重复验证。',{signal:current.signal})
+                : await window.SiteSecurity.confirmPassword('查看付款人完整资料需要确认密码，验证后 10 分钟内无需重复输入。',{signal:current.signal}).then(password=>password===null?null:{current_password:password});
+              if(verified===null||current.signal.aborted||!profile.open||seq!==detailSequence){if(!current.signal.aborted)content.textContent=t('已取消验证，可收起后重新展开。');return;}
+              data=await request(url,{...json('POST',verified),signal:current.signal});
             }
             if(current.signal.aborted||!profile.open||seq!==detailSequence)return;
             content.innerHTML=`<dl>${[['学号',data.finance.student_number],['银行卡号',data.finance.bank_card_number],['开户行',data.finance.bank_name]].map(([label,value])=>`<div><dt>${t(label)}</dt><dd data-i18n-skip>${html(value||t('未填写'))}</dd></div>`).join('')}</dl>`;

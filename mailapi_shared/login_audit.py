@@ -36,7 +36,8 @@ class LoginAuditMiddleware:
         self.logger = logger
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] not in {"/login", "/api/auth/login"}:
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] not in {
+                "/login", "/api/auth/login", "/api/auth/passkey/verify", "/api/auth/security/complete", "/api/auth/security/recover"}:
             await self.app(scope, receive, send)
             return
         state = scope.setdefault("state", {})
@@ -62,12 +63,13 @@ class LoginAuditMiddleware:
                 400: "invalid_request", 403: "request_forbidden", 408: "request_timeout",
                 413: "request_too_large", 422: "invalid_request",
             }.get(status, "server_error" if status >= 500 else "request_rejected")
-            outcome = "success" if status in {200, 303} else "limited" if status == 429 else "error" if status >= 500 else "failure"
+            outcome = "pending" if reason == "verification_pending" else "success" if status in {200, 303} else "limited" if status == 429 else "error" if status >= 500 else "failure"
+            actor = (state.get("site_actor") or state.get("site_user") or {}) if scope["path"] not in {"/login", "/api/auth/login"} else {}
             event = {
                 "at": datetime.now(timezone.utc).isoformat(), "request_id": state["login_request_id"],
                 "path": scope["path"], "ip": client_ip(scope),
-                "scheme": scope["scheme"], "username": state.get("login_username", ""),
-                "user_id": state.get("login_user_id"), "outcome": outcome, "reason": reason,
+                "scheme": scope["scheme"], "username": state.get("login_username") or actor.get("username", ""),
+                "user_id": state.get("login_user_id") or actor.get("id"), "outcome": outcome, "reason": reason,
                 "status": status, "duration_ms": round((time.perf_counter() - started) * 1000, 2),
                 "response_complete": complete, "cookie_issued": cookie_issued,
             }

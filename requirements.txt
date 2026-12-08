@@ -6,6 +6,8 @@ google-auth-oauthlib
 msal>=1.31
 python-multipart>=0.0.33
 pyotp>=2.9
+webauthn==3.0.1
+qrcode[pil]==8.2
 Pillow>=12.0.0
 pillow-heif>=1.1.0
 uvicorn

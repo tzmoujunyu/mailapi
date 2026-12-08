@@ -33,3 +33,31 @@
 .account-leave-dialog .account-profile-actions { justify-content:flex-end; margin-top:24px; }
 @media(max-width:850px) { .account-profile-layout { grid-template-columns:1fr; } }
 @media(max-width:720px) { .account-page { padding:18px 12px 28px; } .account-profile-card { padding:20px; } .account-profile-footer .account-profile-actions { margin-left:auto; } }
+.account-security-card { grid-column:1 / -1; scroll-margin-top:90px; }
+.account-security-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.account-security-heading h2 { margin:0; }
+#security-policy { margin:12px 0 20px; }
+#security-status { font-size:13px; color:var(--theme-muted); }
+#security-status[data-error="true"] { color:var(--theme-danger-text, #b91c1c); }
+.account-security-tag, #security-badge { padding:4px 9px; border-radius:8px; font-size:12px; background:var(--theme-info-bg, #eef2ff); color:var(--theme-link); font-weight:500; }
+.account-security-methods { display:grid; grid-template-columns:1fr 1fr; gap:0 28px; }
+.account-security-methods > section { min-width:0; padding:22px 0; border-top:1px solid var(--theme-border); }
+.account-security-card h3 { font-size:15px; margin:0 0 12px; }
+.account-security-methods button { margin-top:16px; }
+.account-security-inline { display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin:18px 0; }
+.account-security-inline label { flex:1; max-width:400px; font-size:14px; }
+.account-security-inline input, .account-security-dialog input { box-sizing:border-box; display:block; width:100%; margin:8px 0 0; padding:10px 12px; background:var(--theme-surface); color:var(--theme-text); border:1px solid var(--theme-border-strong); border-radius:10px; font:inherit; }
+.account-security-key { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 0; border-bottom:1px solid var(--theme-border); }
+.account-security-key strong, .account-security-key small { display:block; overflow-wrap:anywhere; }
+.account-security-key small { margin-top:6px; color:var(--theme-muted); }
+.account-security-card details { margin-top:24px; padding:16px; border:1px solid var(--theme-border); border-radius:12px; }
+.account-security-card summary { cursor:pointer; font-size:14px; }
+.account-security-dialog { width:min(520px, calc(100vw - 40px)); max-height:85vh; overflow:auto; }
+.account-security-dialog label { display:block; margin-top:16px; }
+.account-security-dialog img { display:block; max-width:220px; margin:16px auto; }
+.account-security-dialog pre { padding:16px; overflow:auto; background:var(--theme-page-bg); font-size:14px; line-height:1.8; user-select:all; }
+.account-security-dialog code { display:block; overflow-wrap:anywhere; user-select:all; }
+.account-security-dialog input[type="checkbox"] { width:auto; display:inline; margin-right:8px; }
+#security-reset-user label { display:block; margin-top:16px; font-size:14px; }
+#security-reset-user select { display:block; max-width:100%; margin-top:8px; padding:10px; border:1px solid var(--theme-border); border-radius:10px; background:var(--theme-surface); color:var(--theme-text); font:inherit; }
+@media(max-width:720px) { .account-security-methods { grid-template-columns:1fr; } }

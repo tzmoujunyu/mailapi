@@ -193,6 +193,8 @@ def rewrite(source, destination, key_file, *, old_key_file=None, production=Fals
     with closing(_read_db(source / SITE_NAME)) as db:
         _check_integrity(db)
         site = read_site_snapshot(db, keyring=old)
+        security_audit = list(db.execute("SELECT id,at,user_id,action,outcome,reported_ip,target_id FROM account_security_audit")) if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_security_audit'").fetchone() else None
     source_oauth = oauth and old is not None and not enable_oauth
     resources = ResourceDatabase(source, keyring=old, read_only=True, oauth_encrypted=source_oauth)
     with closing(resources._connect()) as db:
@@ -201,6 +203,12 @@ def rewrite(source, destination, key_file, *, old_key_file=None, production=Fals
         _copy_remaining(source, stage, skip_oauth=oauth)
         copy_group_pools(source, stage, reader_keyring=old, writer_keyring=keyring)
         write_site_database(stage / SITE_NAME, site, keyring=keyring)
+        if security_audit is not None:
+            with closing(sqlite3.connect(stage / SITE_NAME)) as db, db:
+                db.execute("""CREATE TABLE account_security_audit (
+                    id INTEGER PRIMARY KEY, at REAL NOT NULL, user_id TEXT, action TEXT NOT NULL,
+                    outcome TEXT NOT NULL, reported_ip TEXT NOT NULL, target_id TEXT NOT NULL)""")
+                db.executemany("INSERT INTO account_security_audit VALUES(?,?,?,?,?,?,?)", security_audit)
         output = create_resource_database(stage, keyring=keyring, oauth_encrypted=oauth)
         for pool in FIELDS:
             data = resources.load(pool)

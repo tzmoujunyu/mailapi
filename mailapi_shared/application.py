@@ -2457,6 +2457,10 @@ def next_outlook_account_config() -> AccountConfig:
 app.state.site_accounts = open_site_accounts(
     DATA_DIR, backend=SITE_BACKEND, require_admin_mfa=not IS_TEST, keyring=CREDENTIAL_KEYRING,
 )
+ACCOUNT_SECURITY_ENABLED = _setting("MAILAPI_ACCOUNT_SECURITY_ENABLED", "TEST_ACCOUNT_SECURITY_ENABLED", "0") == "1"
+if ACCOUNT_SECURITY_ENABLED:
+    from .account_security import AccountSecurity
+    AccountSecurity(app.state.site_accounts, APP_BASE_URL)
 from .finance_audit import install_finance_audit
 install_finance_audit(app, DATA_DIR)
 app.state.auth_artifact_versions = AuthArtifactVersionStore(
@@ -2784,7 +2788,9 @@ async def access_guard(request: FastAPIRequest, call_next):
         "/static/test-i18n-en.js", "/static/test-i18n.js", "/static/test-ui.js", "/static/test-ui.css",
         "/static/test-header.js", "/static/test-header.css", "/static/test-notifications.js", "/static/test-navigation.svg",
     }
-    public = callback or workspace_api2api or workspace_ui_asset or path in {"/login", "/api/auth/login", "/static/theme.css", "/static/theme.js"}
+    security = getattr(request.app.state.site_accounts, "account_security", None)
+    security_public = security and path in {"/api/auth/passkey/options", "/api/auth/passkey/verify", "/static/account-identity.js"}
+    public = callback or workspace_api2api or workspace_ui_asset or security_public or path in {"/login", "/api/auth/login", "/static/theme.css", "/static/theme.js"}
     role = request_access_role(request)
     finance_management = (WORKSPACE_ENABLED and path.startswith("/api/admin/finance/")
                           and request.state.site_user and request.state.site_user["role"] == "finance_manager")
@@ -2795,9 +2801,21 @@ async def access_guard(request: FastAPIRequest, call_next):
             return RedirectResponse(scoped_url(request, "/"), status_code=303)
         return RedirectResponse("/login", status_code=303)
     actor = getattr(request.state, "site_actor", None)
+    security_only = path.startswith("/api/auth/security") or path.startswith("/api/auth/passkey/")
+    security_only = security_only or path in {"/account", "/login", "/api/auth/login", "/logout", "/api/auth/logout", "/api/auth/me", "/api/auth/profile", "/api/auth/preferences"}
+    security_only = security_only or path.startswith("/static/") or path.startswith("/api/test-ui/views/")
+    # A first-time administrator may change an initial password, but a password-only
+    # MFA-pending session cannot reset credentials or reach business endpoints.
+    if actor and actor.get("security_limited") == "setup" and actor.get("must_change_password") and path == "/api/auth/password":
+        security_only = True
+    if actor and actor.get("security_limited") and not security_only and not workspace_api2api:
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "请先完成账户安全验证", "code": "security_setup_required"}, status_code=403)
+        return RedirectResponse("/account#security", status_code=303)
     change_only = path in {"/login", "/api/auth/login", "/api/auth/logout", "/logout", "/api/auth/password", "/account"}
     change_only = change_only or (request.method == "GET" and path in {"/api/auth/me", "/api/auth/profile", "/api/auth/preferences"})
     change_only = change_only or path.startswith("/static/") or (path.startswith("/api/test-ui/views/") and path.endswith(".js"))
+    change_only = change_only or (security and path.startswith(("/api/auth/security", "/api/auth/passkey/")))
     if actor and actor.get("must_change_password") and not change_only:
         if path.startswith("/api/"):
             return JSONResponse({"detail": "请先修改初始密码", "code": "password_change_required"}, status_code=403)
@@ -5345,6 +5363,8 @@ def stop_group_mailboxes(group_id):
 
 app.include_router(create_account_router(STATIC_DIR, resource_catalog, on_admin_failure=log_admin_login_failure,
                                         on_group_deleted=stop_group_mailboxes))
+from .account_security_http import create_security_router
+app.include_router(create_security_router())
 app.include_router(create_group_gpt_router(
     verify_auth=verify_scoped_codex_auth, build_codex=build_codex_account_record,
     public_codex=lambda record: sanitize_codex_account(record, include_login=False),

@@ -272,15 +272,23 @@ class SiteAccountStore:
             user["must_change_password"] = user["role"] != "admin"
             user["totp_secret"] = totp_secret
             user.pop("totp_last_step", None)
+            if "account_security" in user:
+                # Offline credential recovery must also retire lost passkeys.
+                user["account_security"] = {"version": user["account_security"].get("version", 0) + 1,
+                                            "enforced": True, "passkeys": [], "recovery_codes": []}
             self._revoke_user_sessions(data, user["id"])
 
     def check_admin_setup(self):
+        if getattr(self, "account_security", None):
+            return self.account_security.check_admin_setup()
         with self._lock:
             if not any(user["role"] == "admin" and user.get("totp_secret")
                        for user in self._data["users"].values()):
                 raise SiteAccountError("请先运行 python -m mailapi_shared.admin_credentials 配置 admin 密码和双因素认证")
 
     def _needs_mfa(self, user):
+        if getattr(self, "account_security", None):
+            return self.account_security.required(user)
         return user["role"] == "admin" and (self.require_admin_mfa or user.get("totp_secret"))
 
     def list_users(self, actor_id):
@@ -326,7 +334,7 @@ class SiteAccountStore:
                 result["bank_card_number"] = card
             return result
 
-    def save_finance_profile(self, user_id, payload, *, password_version=None):
+    def save_finance_profile(self, user_id, payload, *, password_version=None, security_context=None):
         if not getattr(self, "_keyring", None):
             raise SiteAccountError("当前无法安全保存财务资料，请联系管理员", 503)
         fields = {"student_number": ("学号", 64), "bank_card_number": ("银行卡号", 30), "bank_name": ("开户行", 120)}
@@ -356,6 +364,8 @@ class SiteAccountStore:
                 raise SiteAccountError("账户权限已变化，请重新登录", 401)
             if password_version is not None and user.get("password_version", 1) != password_version:
                 raise SiteAccountError("账户凭据已变化，请重新登录", 401)
+            if security_context is not None:
+                self.account_security.validate_context(data, user_id, security_context)
             previous = user.get("finance_profile", {})
             if revision != previous.get("revision", 0):
                 raise SiteAccountError("财务信息已在其他页面更新，请重新加载后再修改", 409)
@@ -513,6 +523,8 @@ class SiteAccountStore:
         return self._public(user, include_note=True)
 
     def _sensitive_session(self, data, token, user_id, *, finance=False):
+        if getattr(self, "account_security", None):
+            return self.account_security.sensitive_session(data, token, user_id, finance=finance)
         digest = hashlib.sha256(token.encode()).hexdigest() if isinstance(token, str) and len(token) <= 256 else ""
         session = data["sessions"].get(digest)
         user = data["users"].get(user_id)
@@ -624,6 +636,9 @@ class SiteAccountStore:
                 group["member_ids"] = [member for member in group["member_ids"] if member != user_id]
 
     def login(self, username, password, totp_code=None, *, on_admin_failure=None, on_failure=None):
+        if getattr(self, "account_security", None):
+            return self.account_security.password_login(username, password, totp_code,
+                on_admin_failure=on_admin_failure, on_failure=on_failure)
         username = username.strip().lower() if isinstance(username, str) else ""
         with self._lock:
             user = next((user for user in self._data["users"].values() if user["username"] == username), None)
@@ -690,6 +705,8 @@ class SiteAccountStore:
             return token, self._public(signed_in_user, include_reminder=True)
 
     def session_user(self, token):
+        if getattr(self, "account_security", None):
+            return self.account_security.session_user(token)
         if not token or len(token) > 256:
             return None
         with self._lock:

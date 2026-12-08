@@ -30,6 +30,9 @@ LOGIN_FAILURE_MESSAGES = {
 def themed_page(page, request):
     user = getattr(request.state, "site_user", None)
     preview = getattr(request.state, 'user_preview', None)
+    if getattr(request.app.state.site_accounts, "account_security", None):
+        page = page.replace('<html ', '<html data-account-security="enabled" ', 1)
+        page = page.replace('</head>', '<script src="/static/account-identity.js" defer></script></head>', 1)
     if preview:
         page = page.replace('<html ', '<html data-user-preview-id="' + escape(preview['user_id'], quote=True)
                             + '" data-user-preview-name="' + escape(preview['username'], quote=True) + '" ', 1)
@@ -158,6 +161,22 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
             user_id(request), password, finance=finance,
         ))
 
+    async def verify_identity(request, payload, purpose, *, finance=False):
+        security = getattr(store(request), "account_security", None)
+        if not security:
+            return await verify_password(request, payload, finance=finance), None
+        ticket = payload.pop("verification_ticket", None)
+        password = payload.pop("current_password", None)
+        if ticket and password is not None:
+            raise SiteAccountError("请使用一种验证方式")
+        if not ticket and isinstance(password, str) and password:
+            ticket = await password_operation(request, partial(security.verify,
+                request.cookies.get(SESSION_COOKIE, ""), "password", password, purpose))
+        if not ticket:
+            raise SiteAccountError("请先确认身份后继续", 403, code="finance_reauth_required" if finance else "reauth_required")
+        context = await run_in_threadpool(partial(security.consume, request.cookies.get(SESSION_COOKIE, ""), ticket, purpose, finance=finance))
+        return context["password_version"], context
+
     async def audit(request, action, target_id="", **metadata):
         await run_in_threadpool(request.app.state.finance_audit.record, request, action, target_id, **metadata)
 
@@ -199,17 +218,17 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
             request.state.login_reason = reason
             return login_error(request, browser, LOGIN_FAILURE_MESSAGES.get(reason, "用户名或密码错误，请核对后重试。"), 401)
         token, user = result
-        request.state.login_reason = "authenticated"
+        request.state.login_reason = "verification_pending" if user.get("security_limited") else "authenticated"
         request.state.login_user_id = user["id"]
-        landing = "/account?change_password=1" if user.get("must_change_password") else "/test-features#view-overview" if workspace_enabled() else "/"
-        response = RedirectResponse(landing, status_code=303) if browser else JSONResponse({"user": user})
+        landing = "/account?change_password=1" if user.get("must_change_password") else "/account#security" if user.get("security_limited") else "/test-features#view-overview" if workspace_enabled() else "/"
+        response = RedirectResponse(landing, status_code=303) if browser else JSONResponse({"user": user}, status_code=202 if user.get("security_limited") else 200)
         response.set_cookie(SESSION_COOKIE, token, httponly=True, max_age=SESSION_SECONDS,
                             samesite="lax", secure=request.url.scheme == "https")
         return response
 
     @router.get("/login")
     def login_page(request: Request):
-        if request.state.site_user:
+        if request.state.site_user and not request.state.site_user.get("security_limited"):
             return RedirectResponse("/", status_code=303)
         page = (static_dir / "login.html").read_text(encoding="utf-8")
         for marker in ("LOGIN_ERROR", "LOGIN_REFERENCE", "LOGIN_USERNAME", "LOGIN_MFA"):
@@ -224,11 +243,11 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
         totp_code: Optional[str] = Form(None),
     ):
         current_user = getattr(request.state, "site_user", None)
-        if current_user and isinstance(username, str) and username.strip().lower() == current_user["username"]:
+        if current_user and not current_user.get("security_limited") and isinstance(username, str) and username.strip().lower() == current_user["username"]:
             login_username(request, username)
             request.state.login_reason = "session_reused"
             request.state.login_user_id = current_user["id"]
-            landing = "/account?change_password=1" if current_user.get("must_change_password") else "/test-features#view-overview" if workspace_enabled() else "/"
+            landing = "/account?change_password=1" if current_user.get("must_change_password") else "/account#security" if current_user.get("security_limited") else "/test-features#view-overview" if workspace_enabled() else "/"
             return RedirectResponse(landing, status_code=303)
         return login_response(request, username, password, totp_code, browser=True)
 
@@ -268,7 +287,7 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
 
     @router.get("/api/auth/profile")
     def profile(request: Request):
-        restricted = is_preview(request) or request.state.site_user.get("must_change_password")
+        restricted = is_preview(request) or request.state.site_user.get("must_change_password") or request.state.site_user.get("security_limited")
         finance = store(request).finance_profile(user_id(request)) if not restricted else {"hidden": True, "editable": False}
         return JSONResponse({"user": request.state.site_user, "groups": store(request).user_groups(user_id(request)),
                              "finance": finance, "read_only": bool(restricted)},
@@ -276,26 +295,32 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
 
     @router.put("/api/auth/profile")
     async def update_profile(request: Request):
-        payload = await read_payload(request, {"student_number", "bank_card_number", "bank_name", "revision", "current_password"})
+        payload = await read_payload(request, {"student_number", "bank_card_number", "bank_name", "revision", "current_password", "verification_ticket"})
         try:
-            version = await verify_password(request, payload)
+            version, context = await verify_identity(request, payload, "profile.update")
         except SiteAccountError as error:
             await audit(request, "profile.update", user_id(request), outcome="denied", reason=error.code or "forbidden")
             raise
         await audit(request, "profile.update", user_id(request), fields=sorted(set(payload) - {"revision"}))
-        finance = await run_in_threadpool(partial(store(request).save_finance_profile, user_id(request), payload, password_version=version))
+        kwargs = {"password_version": version}
+        if context:
+            kwargs["security_context"] = context
+        finance = await run_in_threadpool(partial(store(request).save_finance_profile, user_id(request), payload, **kwargs))
         return JSONResponse({"finance": finance}, headers={"Cache-Control": "no-store, private"})
 
     @router.post("/api/auth/profile/bank-card")
     async def bank_card(request: Request):
-        payload = await read_payload(request, {"current_password"})
+        payload = await read_payload(request, {"current_password", "verification_ticket"})
         try:
-            await verify_password(request, payload)
+            _, context = await verify_identity(request, payload, "bank.reveal")
         except SiteAccountError as error:
             await audit(request, "bank.reveal", user_id(request), outcome="denied", reason=error.code or "forbidden")
             raise
         finance = store(request).finance_profile(user_id(request), full=True)
         await audit(request, "bank.reveal", user_id(request))
+        if context:
+            with store(request)._lock:
+                store(request).account_security.validate_context(store(request)._data, user_id(request), context)
         return JSONResponse({"bank_card_number": finance["bank_card_number"]}, headers={"Cache-Control": "no-store, private"})
 
     @router.get("/api/admin/finance/users/{target_id}/profile")
@@ -310,13 +335,13 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
     async def reveal_payer_profile(target_id: str, request: Request):
         if is_preview(request):
             raise SiteAccountError("只读预览不提供个人财务信息", 403)
-        payload = await read_payload(request, {"current_password"})
+        payload = await read_payload(request, {"current_password", "verification_ticket"})
         service = store(request)
         try:
             service.finance_profile(target_id, actor_id=user_id(request))
             expiry = service.finance_reauth_expiry(request.cookies.get(SESSION_COOKIE, ""), user_id(request))
-            if expiry is None or "current_password" in payload:
-                await verify_password(request, payload, finance=True)
+            if expiry is None or "current_password" in payload or "verification_ticket" in payload:
+                await verify_identity(request, payload, "finance", finance=True)
                 expiry = service.finance_reauth_expiry(request.cookies.get(SESSION_COOKIE, ""), user_id(request))
         except SiteAccountError as error:
             await audit(request, "payer.reveal", target_id, outcome="denied", reason=error.code or "forbidden")

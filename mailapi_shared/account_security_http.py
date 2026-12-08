@@ -1,0 +1,162 @@
+"""Small HTTP boundary for test-only account security and WebAuthn ceremonies."""
+from functools import partial
+import secrets
+import sqlite3
+import time
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from .accounts import SESSION_COOKIE, read_payload
+from .account_security import digest
+from .site_accounts import SESSION_SECONDS, SiteAccountError
+from .user_preview import is_preview
+from .web_security import LoginThrottle, client_ip
+
+
+PASSKEY_COOKIE = "mailapi_passkey"
+
+
+def create_security_router():
+    router = APIRouter()
+    checks = LoginThrottle()
+
+    def service(request):
+        result = getattr(request.app.state.site_accounts, "account_security", None)
+        if result is None:
+            raise SiteAccountError("账户安全功能尚未启用", 404)
+        if is_preview(request):
+            raise SiteAccountError("只读用户预览不提供验证方式、恢复码或安全操作", 403)
+        return result
+
+    def token(request):
+        return request.cookies.get(SESSION_COOKIE, "")
+
+    def response(request, result):
+        result = dict(result)
+        session_token = result.pop("token", None)
+        reply = JSONResponse(result, headers={"Cache-Control": "no-store, private", "Pragma": "no-cache"})
+        if session_token:
+            user = service(request).session_user(session_token)
+            result["user"] = user
+            request.state.login_user_id = user["id"]
+            request.state.login_username = user["username"]
+            request.state.login_reason = "verification_pending" if user.get("security_limited") else "authenticated"
+            # Rebuild after adding the public user; raw bearer tokens never enter JSON.
+            reply = JSONResponse(result, headers={"Cache-Control": "no-store, private"})
+            reply.set_cookie(SESSION_COOKIE, session_token, httponly=True, samesite="lax",
+                             secure=request.url.scheme == "https", max_age=SESSION_SECONDS)
+        return reply
+
+    def audit(request, action, outcome, target_id=""):
+        svc = service(request)
+        actor = getattr(request.state, "site_actor", None) or getattr(request.state, "site_user", None) or {}
+        try:
+            with svc.store._connect() as db, db:
+                db.execute("""CREATE TABLE IF NOT EXISTS account_security_audit (
+                    id INTEGER PRIMARY KEY, at REAL NOT NULL, user_id TEXT, action TEXT NOT NULL,
+                    outcome TEXT NOT NULL, reported_ip TEXT NOT NULL, target_id TEXT NOT NULL)""")
+                db.execute("INSERT INTO account_security_audit(at,user_id,action,outcome,reported_ip,target_id) VALUES(?,?,?,?,?,?)",
+                           (time.time(), actor.get("id") or getattr(request.state, "login_user_id", None), action, outcome, client_ip(request.scope), target_id))
+        except sqlite3.Error:
+            raise SiteAccountError("安全日志暂时无法保存，请稍后重试", 503) from None
+
+    async def operation(request, action, call, target_id=""):
+        svc = service(request)
+        user = getattr(request.state, "site_user", None) or {}
+        reservation, retry = checks.begin(client_ip(request.scope), user.get("id") or "browser-" + digest(request.cookies.get(PASSKEY_COOKIE, "")))
+        if reservation is None:
+            raise SiteAccountError(f"验证过于频繁，请 {retry} 秒后重试", 429)
+        failed = True
+        try:
+            # Durable intent is written before credentials can change; no secret payloads.
+            await run_in_threadpool(audit, request, action, "attempt", target_id)
+            result = await run_in_threadpool(call)
+            failed = False
+            if result.get("token"):
+                signed_in = svc.session_user(result["token"])
+                request.state.login_user_id = signed_in["id"]
+            await run_in_threadpool(audit, request, action, "success", target_id)
+            return response(request, result)
+        except SiteAccountError:
+            await run_in_threadpool(audit, request, action, "denied", target_id)
+            raise
+        finally:
+            checks.finish(reservation, failed=failed)
+
+    @router.get("/api/auth/security")
+    def status(request: Request):
+        return response(request, service(request).status(token(request)))
+
+    @router.post("/api/auth/security/verify")
+    async def verify(request: Request):
+        body = await read_payload(request, {"method", "value", "purpose", "target"})
+        svc = service(request)
+        return await operation(request, "verify." + str(body.get("purpose", ""))[:32], lambda: {
+            "verification_ticket": svc.verify(token(request), body.get("method"), body.get("value"),
+                                               body.get("purpose"), body.get("target", ""))})
+
+    @router.post("/api/auth/security/totp/options")
+    async def totp_options(request: Request):
+        body = await read_payload(request, {"verification_ticket"})
+        svc = service(request)
+        return await operation(request, "totp.begin", partial(svc.begin_totp, token(request), body.get("verification_ticket")))
+
+    @router.post("/api/auth/security/totp/verify")
+    async def totp_verify(request: Request):
+        body = await read_payload(request, {"setup_id", "code"})
+        svc = service(request)
+        return await operation(request, "totp.bind", partial(svc.finish_totp, token(request), body.get("setup_id"), body.get("code")))
+
+    @router.post("/api/auth/security/complete")
+    async def complete(request: Request):
+        body = await read_payload(request, {"code"})
+        svc = service(request)
+        reply = await operation(request, "totp.login", partial(svc.complete_totp, token(request), body.get("code")))
+        request.state.login_reason = "authenticated"
+        return reply
+
+    @router.post("/api/auth/security/recover")
+    async def recover(request: Request):
+        body = await read_payload(request, {"code"})
+        svc = service(request)
+        return await operation(request, "recovery.begin", partial(svc.recovery, token(request), body.get("code")))
+
+    @router.post("/api/auth/security/manage")
+    async def manage(request: Request):
+        body = await read_payload(request, {"verification_ticket", "action", "credential_id"})
+        svc = service(request)
+        return await operation(request, "security." + str(body.get("action", ""))[:32], partial(svc.manage, token(request), body.get("verification_ticket"),
+                                                                   body.get("action"), body.get("credential_id")))
+
+    @router.post("/api/auth/security/reset-user")
+    async def reset_user(request: Request):
+        body = await read_payload(request, {"verification_ticket", "target_id", "identity_checked"})
+        svc = service(request)
+        if body.get("identity_checked") is not True or not isinstance(body.get("target_id"), str) or len(body["target_id"]) > 64:
+            raise SiteAccountError("请先人工核验用户身份，并确认需要重置的账户")
+        return await operation(request, "security.reset", partial(svc.reset_other, token(request), body.get("verification_ticket"), body["target_id"]), body["target_id"])
+
+    @router.post("/api/auth/passkey/options")
+    async def passkey_options(request: Request):
+        body = await read_payload(request, {"purpose", "verification_ticket", "name", "target"})
+        svc = service(request)
+        binding = request.cookies.get(PASSKEY_COOKIE) or secrets.token_urlsafe(32)
+        options = await run_in_threadpool(partial(svc.passkey_options, token(request), purpose=body.get("purpose", "login"),
+            ticket=body.get("verification_ticket"), name=body.get("name", "通行密钥"), target=body.get("target", ""), binding=binding))
+        reply = response(request, options)
+        reply.set_cookie(PASSKEY_COOKIE, binding, httponly=True, samesite="strict",
+                         secure=request.url.scheme == "https", max_age=120)
+        return reply
+
+    @router.post("/api/auth/passkey/verify")
+    async def passkey_verify(request: Request):
+        body = await read_payload(request, {"challenge_id", "credential"})
+        svc = service(request)
+        reply = await operation(request, "passkey.verify", partial(svc.passkey_verify, token(request), body.get("challenge_id"),
+            body.get("credential"), binding=request.cookies.get(PASSKEY_COOKIE, "")))
+        request.state.login_reason = "authenticated" if "mailapi_session=" in reply.headers.get("set-cookie", "") else "identity_verified"
+        return reply
+
+    return router

@@ -276,6 +276,35 @@ with patch("mailapi_shared.site_accounts.time.time", return_value=timestamp), \
             for path in directory.glob("*.sqlite3"):
                 self.assertNotIn(b"6222021234567890123", path.read_bytes())
 
+    def test_account_security_and_audit_survive_rotation_and_verified_restore(self):
+        from mailapi_shared.account_security import AccountSecurity
+        rewrite(self.source, self.before, self.key1)
+        site = open_site_accounts(self.before, backend="sqlite", keyring=self._ring(self.key1))
+        security = AccountSecurity(site, "http://localhost:8001")
+        token, user = site.login("alice", PASSWORD)
+        proof = security.verify(token, "password", PASSWORD, "security.manage")
+        setup = security.begin_totp(token, proof)
+        result = security.finish_totp(token, setup["setup_id"], pyotp.TOTP(setup["secret"]).now())
+        expected = site._data["users"][user["id"]]["account_security"]
+        with closing(site._connect()) as db, db:
+            db.execute("""CREATE TABLE account_security_audit(id INTEGER PRIMARY KEY,at REAL NOT NULL,
+                user_id TEXT,action TEXT NOT NULL,outcome TEXT NOT NULL,reported_ip TEXT NOT NULL,target_id TEXT NOT NULL)""")
+            db.execute("INSERT INTO account_security_audit VALUES(1,1,?,'totp.bind','success','','')", (user["id"],))
+        copy_backup(self.before, self.backup, self.key1)
+        rewrite(self.before, self.after, self.key2, old_key_file=self.key1)
+        copy_backup(self.backup, self.restored, self.key1)
+        for directory, key in ((self.after,self.key2),(self.restored,self.key1)):
+            recovered = open_site_accounts(directory,backend='sqlite',keyring=self._ring(key))
+            AccountSecurity(recovered,'http://localhost:8001')
+            self.assertEqual(recovered._data['users'][user['id']]['account_security'], expected)
+            self.assertIsNotNone(recovered.session_user(result['token']))
+            with closing(recovered._connect()) as db:
+                self.assertEqual(db.execute('SELECT action,outcome FROM account_security_audit').fetchall(), [('totp.bind','success')])
+            raw = (directory / SITE_NAME).read_bytes()
+            self.assertNotIn(setup['secret'].encode(), raw)
+            for code in result['recovery_codes']:
+                self.assertNotIn(code.encode(), raw)
+
     def test_missing_key_bad_permissions_wrong_scope_and_ciphertext_fail_closed(self):
         rewrite(self.source, self.before, self.key1)
         self.key1.chmod(0o644)
