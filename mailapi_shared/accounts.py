@@ -4,6 +4,7 @@ from functools import partial
 from html import escape
 import os
 import re
+import secrets
 from typing import Optional
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -17,6 +18,7 @@ from .user_preview import is_preview
 
 
 SESSION_COOKIE = "mailapi_session"
+PASSKEY_COOKIE = "mailapi_passkey"
 LOGIN_FAILURE_MESSAGES = {
     "totp_missing": "请输入验证器中的 6 位动态验证码。",
     "totp_bad_format": "动态验证码需为 6 位数字。",
@@ -108,6 +110,8 @@ def themed_page(page, request):
             page = page.replace('<p class="api-hint">测试版 API：请确认渠道配置，模拟上游数据仅供功能验证。</p>', '')
     if preview:
         page = page.replace('<head>', '<head><script src="/static/user-preview.js" defer></script><link rel="stylesheet" href="/static/user-preview.css">', 1)
+    if 'data-account-first' in page:
+        page = page.replace('</head>', '<link rel="stylesheet" href="/static/login-security.css"><script src="/static/login-security.js" defer></script></head>', 1)
     return page
 
 
@@ -185,7 +189,8 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
         reason = getattr(request.state, "login_reason", "credentials_invalid")
         request_id = getattr(request.state, "login_request_id", "")
         if browser:
-            page = (static_dir / "login.html").read_text(encoding="utf-8")
+            modern = getattr(store(request), 'account_security', None)
+            page = (static_dir / ('login-security.html' if modern else 'login.html')).read_text(encoding='utf-8')
             page = page.replace("<!-- LOGIN_ERROR -->", escape(message))
             page = page.replace("<!-- LOGIN_REFERENCE -->", "排查编号：" + request_id if request_id else "")
             page = page.replace("<!-- LOGIN_USERNAME -->", escape(getattr(request.state, "login_username", ""), quote=True))
@@ -198,7 +203,7 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
         name = username.strip().lower()[:64] if isinstance(username, str) else ""
         request.state.login_username = "".join(character for character in name if character.isprintable())
 
-    def login_response(request, username, password, totp_code, *, browser=False):
+    def login_response(request, username, password, totp_code, *, browser=False, flow_id=None):
         login_username(request, username)
         reservation, retry_after = throttle.begin(client_ip(request.scope), username)
         if retry_after:
@@ -219,10 +224,15 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
             request.state.login_reason = reason
             return login_error(request, browser, LOGIN_FAILURE_MESSAGES.get(reason, "用户名或密码错误，请核对后重试。"), 401)
         token, user = result
+        progress = None
+        if flow_id:
+            security = store(request).account_security
+            progress = security.bind_login_password(flow_id, request.cookies.get(PASSKEY_COOKIE, ''), token)
         request.state.login_reason = "verification_pending" if user.get("security_limited") else "authenticated"
         request.state.login_user_id = user["id"]
         landing = "/account?change_password=1" if user.get("must_change_password") else "/account#security" if user.get("security_limited") else "/test-features#view-overview" if workspace_enabled() else "/"
-        response = RedirectResponse(landing, status_code=303) if browser else JSONResponse({"user": user}, status_code=202 if user.get("security_limited") else 200)
+        payload = {"user": user, **({"login": progress} if progress else {})}
+        response = RedirectResponse(landing, status_code=303) if browser else JSONResponse(payload, status_code=202 if user.get("security_limited") else 200)
         response.set_cookie(SESSION_COOKIE, token, httponly=True, max_age=SESSION_SECONDS,
                             samesite="lax", secure=request.url.scheme == "https")
         return response
@@ -231,10 +241,15 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
     def login_page(request: Request):
         if request.state.site_user and not request.state.site_user.get("security_limited"):
             return RedirectResponse("/", status_code=303)
-        page = (static_dir / "login.html").read_text(encoding="utf-8")
+        security = getattr(store(request), 'account_security', None)
+        page = (static_dir / ("login-security.html" if security else "login.html")).read_text(encoding="utf-8")
         for marker in ("LOGIN_ERROR", "LOGIN_REFERENCE", "LOGIN_USERNAME", "LOGIN_MFA"):
             page = page.replace("<!-- " + marker + " -->", "")
-        return HTMLResponse(themed_page(page, request))
+        reply = HTMLResponse(themed_page(page, request), headers={'Cache-Control': 'no-store, private'})
+        if security:
+            reply.set_cookie(PASSKEY_COOKIE, request.cookies.get(PASSKEY_COOKIE) or secrets.token_urlsafe(32),
+                             httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=300)
+        return reply
 
     @router.post("/login")
     def login_form(
@@ -254,7 +269,20 @@ def create_account_router(static_dir, resource_catalog, *, on_admin_failure=None
 
     @router.post("/api/auth/login")
     async def login_api(request: Request):
-        payload = await read_payload(request, {"username", "password", "totp_code"})
+        payload = await read_payload(request, {"username", "password", "totp_code", "flow_id"})
+        if 'flow_id' in payload:
+            security = getattr(store(request), 'account_security', None)
+            if not security:
+                raise SiteAccountError('分步登录尚未启用', 404)
+            def password_step():
+                flow = security.login_flow(payload['flow_id'], request.cookies.get(PASSKEY_COOKIE, ''))
+                if flow['autofill'] or flow.get('context') or payload.get('totp_code'):
+                    raise SiteAccountError('请按当前登录步骤完成验证', 403)
+                if payload.get('username', flow['username']) != flow['username']:
+                    raise SiteAccountError('登录账户已变化，请重新开始', 403, code='login_flow_expired')
+                # Password hashing stays outside the account lock; binding rechecks the attempt atomically.
+                return login_response(request, flow['username'], payload.get('password'), None, flow_id=payload['flow_id'])
+            return await run_in_threadpool(password_step)
         return await run_in_threadpool(
             login_response,
             request,

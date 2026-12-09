@@ -217,6 +217,124 @@ class AccountSecurity:
             raise SiteAccountError("验证已失效或已使用，请重新开始", 403, code="verification_expired")
         return value
 
+    def login_flow(self, flow_id, binding, token=None):
+        """Read a short-lived login attempt, never a caller-provided user id."""
+        with self.store._lock, self.pending_lock:
+            flow = self.pending.get(digest(flow_id))
+            if (not flow or flow['kind'] != 'login' or flow['expires'] <= time.time()
+                    or not binding or not hmac.compare_digest(flow['binding'], digest(binding))):
+                raise SiteAccountError('登录步骤已失效，请重新输入用户名', 403, code='login_flow_expired')
+            user = self.store._data['users'].get(flow.get('user_id'))
+            if flow.get('user_id') and (not user or user.get('status', 'active') != 'active'
+                    or self.version(user) != flow['version']
+                    or user.get('password_version', 1) != flow['password_version']):
+                raise SiteAccountError('登录信息已变化，请重新开始', 403, code='login_flow_expired')
+            if flow.get('context'):
+                if digest(token) != flow['context']['session']:
+                    raise SiteAccountError('请在当前登录页面继续验证', 403, code='login_flow_expired')
+                self.validate_context(self.store._data, flow['user_id'], flow['context'], limited=True)
+            return deepcopy(flow)
+
+    def cancel_login(self, binding, flow_id=None):
+        """Revoke only incomplete attempts in this browser, including their MFA session."""
+        revoked = set()
+        with self.store._lock:
+            with self.pending_lock:
+                ids = [key for key, flow in self.pending.items() if flow['kind'] == 'login'
+                       and flow['binding'] == digest(binding) and (flow_id is None or key == digest(flow_id))]
+                for key in ids:
+                    flow = self.pending.pop(key)
+                    if flow.get('context'):
+                        revoked.add(flow['context']['session'])
+            if revoked:
+                with self.store._edit() as data:
+                    for key in revoked:
+                        data['sessions'].pop(key, None)
+        return revoked
+
+    def begin_login(self, username, binding, *, autofill=False):
+        if autofill and username != '':
+            raise SiteAccountError('自动填充请求格式无效', 400)
+        if not isinstance(username, str) or not username.strip() or len(username) > 64:
+            if not (autofill and username == ''):
+                raise SiteAccountError('请输入用户名', 400)
+        name = username.strip().lower()
+        with self.store._lock:
+            self.cancel_login(binding)
+            user = next((u for u in self.store._data['users'].values()
+                         if u['username'] == name and u.get('status', 'active') == 'active'), None)
+            flow_id = self._remember('login', {'binding': digest(binding), 'username': name,
+                'autofill': bool(autofill and not name), 'user_id': user['id'] if user else None,
+                'version': self.version(user) if user else 0,
+                'password_version': user.get('password_version', 1) if user else 1, 'context': None})
+            return self.login_step(flow_id, binding)
+
+    def login_step(self, flow_id, binding, token=None):
+        with self.store._lock:
+            flow = self.login_flow(flow_id, binding, token)
+            user = self.store._data['users'].get(flow['user_id'])
+            has_key = bool(user and self.state(user).get('passkeys'))
+            step = 'autofill' if flow['autofill'] else 'passkey' if has_key else 'password'
+            result = {'flow_id': flow_id, 'username': flow['username'], 'step': step}
+            if flow.get('context'):
+                _, _, _, level = self.entry(self.store._data, token, limited=True)
+                result.update(step='totp' if user.get('totp_secret') else 'passkey',
+                              has_passkey=has_key, totp=bool(user.get('totp_secret')))
+                if level != 'mfa':
+                    result['step'] = 'setup' if level else 'done'
+            return result
+
+    def bind_login_password(self, flow_id, binding, token):
+        with self.store._lock:
+            try:
+                flow = self.login_flow(flow_id, binding)
+            except SiteAccountError:
+                # A cancel or newer attempt may win while the expensive password hash runs.
+                self.store.logout(token)
+                raise
+            user = self.session_user(token)
+            if not user or user['id'] != flow['user_id']:
+                self.store.logout(token)
+                raise SiteAccountError('用户名或密码错误，请核对后重试', 401, code='credentials_invalid')
+            context = self.context(token, limited=True)
+            with self.pending_lock:
+                self.pending[digest(flow_id)]['context'] = context
+            if user.get('security_limited') == 'mfa':
+                with self.store._edit() as data:
+                    data['sessions'][digest(token)]['expires_at'] = min(
+                        data['sessions'][digest(token)]['expires_at'], int(flow['expires']))
+                return self.login_step(flow_id, binding, token)
+            self.finish_login(flow_id)
+            return {'step': 'setup' if user.get('security_limited') else 'done', 'username': user['username']}
+
+    def finish_login(self, flow_id):
+        with self.pending_lock:
+            self.pending.pop(digest(flow_id), None)
+
+    def resume_login(self, binding, token):
+        with self.store._lock:
+            with self.pending_lock:
+                candidates = [(key, deepcopy(value)) for key, value in self.pending.items()
+                              if value['kind'] == 'login' and value['binding'] == digest(binding)]
+            for key, flow in candidates:
+                if flow['expires'] <= time.time():
+                    continue
+                # Raw flow ids are not stored. Refresh reissues a fresh id after validating the context.
+                if flow.get('context'):
+                    if flow['context']['session'] != digest(token):
+                        continue
+                    self.validate_context(self.store._data, flow['user_id'], flow['context'], limited=True)
+                    with self.pending_lock:
+                        self.pending.pop(key, None)
+                    new_id = self._remember('login', {k: v for k, v in flow.items() if k not in {'kind', 'expires'}})
+                    return self.login_step(new_id, binding, token)
+            user = self.session_user(token)
+            if user and user.get('security_limited') in {'setup', 'recovery'}:
+                return {'step': 'setup', 'username': user['username']}
+            if user and not user.get('security_limited'):
+                return {'step': 'done', 'user': user}
+            return {'step': 'username'}
+
     def status(self, token):
         with self.store._lock:
             _, session, user, level = self.entry(self.store._data, token, limited=True)
@@ -408,13 +526,21 @@ class AccountSecurity:
                     raise SiteAccountError("安全操作无效")
                 return self._changed(data, user, method="verified")
 
-    def passkey_options(self, token=None, *, purpose="login", ticket=None, name="通行密钥", binding="", target=""):
+    def passkey_options(self, token=None, *, purpose="login", ticket=None, name="通行密钥", binding="", target="", login_flow_id=None):
         if not isinstance(purpose, str) or not isinstance(name, str) or not isinstance(target, str) or len(target) > 64:
             raise SiteAccountError("通行密钥请求格式无效")
         register = purpose == "register"
         with self.store._lock:
             context = None
             user = None
+            if login_flow_id is not None:
+                flow = self.login_flow(login_flow_id, binding, token)
+                expected = 'complete' if flow.get('context') else 'login'
+                if purpose != expected:
+                    raise SiteAccountError('登录验证步骤不匹配', 403)
+                user = self.store._data['users'].get(flow['user_id'])
+                if not flow['autofill'] and not (user and self.state(user).get('passkeys')):
+                    raise SiteAccountError('当前无法使用此验证方式，请使用其他方式', 403)
             if purpose != "login":
                 context = self.context(token, limited=register or purpose == "complete")
                 _, user = self.validate_context(self.store._data, context["user_id"], context, limited=True)
@@ -441,7 +567,7 @@ class AccountSecurity:
                 options = generate_authentication_options(rp_id=self.rp_id, challenge=challenge, allow_credentials=keys,
                     user_verification=UserVerificationRequirement.REQUIRED)
             key = self._remember("passkey", {"challenge": challenge, "context": context, "purpose": purpose,
-                "binding": digest(binding), "name": name.strip(), "target": target})
+                "binding": digest(binding), "name": name.strip(), "target": target, "login_flow_id": login_flow_id})
             return {"challenge_id": key, "publicKey": json.loads(options_to_json(options))}
 
     def passkey_verify(self, token, challenge_id, credential, *, binding=""):
@@ -450,6 +576,8 @@ class AccountSecurity:
             raise SiteAccountError("通行密钥响应无效")
         with self.store._lock:
             context, purpose = pending["context"], pending["purpose"]
+            flow_id = pending.get('login_flow_id')
+            flow = self.login_flow(flow_id, binding, token) if flow_id else None
             if context:
                 if context != self.context(token, limited=purpose in {"register", "complete"}):
                     raise SiteAccountError("验证会话不匹配", 403)
@@ -460,6 +588,8 @@ class AccountSecurity:
                 user = next((u for u in self.store._data["users"].values() if any(k["id"] == credential.get("id") for k in self.state(u).get("passkeys", []))), None)
                 if not user or user.get("status", "active") != "active":
                     raise SiteAccountError("通行密钥登录失败", 403)
+            if flow and not flow['autofill'] and user['id'] != flow['user_id']:
+                raise SiteAccountError('通行密钥与当前登录账户不匹配，请重试或切换账号', 403)
             try:
                 if purpose == "register":
                     verified = verify_registration_response(credential=credential, expected_challenge=pending["challenge"],
@@ -495,5 +625,7 @@ class AccountSecurity:
                     if context:
                         data["sessions"].pop(context["session"], None)
                     user["last_login_at"] = timestamp_iso()
+                    if flow_id:
+                        self.finish_login(flow_id)
                     return {"token": self._session(data, user, strong=True, method="passkey")}
                 return {"verification_ticket": self._ticket(token, purpose, pending["target"], method="passkey")}

@@ -43,7 +43,9 @@ async function run() {
   assert.equal(bound.recovery_codes.length,10);
   assert.equal((await api('/api/auth/security')).has_passkey,true);
   await api('/api/auth/logout',{});
-  const login=await w.SiteSecurity.passkey();
+  const attempt=await api('/api/auth/login/start',{username:'alice'});
+  assert.equal(attempt.step,'passkey');
+  const login=await w.SiteSecurity.passkey({flow_id:attempt.flow_id});
   assert.equal(login.user.username,'alice');
   assert.equal(login.user.security_limited,null);
   const reveal=await w.SiteSecurity.passkey({purpose:'bank.reveal'});

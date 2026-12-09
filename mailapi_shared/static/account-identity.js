@@ -7,20 +7,20 @@
   async function api(url, body, signal) {
     const response = await fetch(url, {cache:'no-store', ...(body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), signal});
     const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(data.detail || '验证失败，请重试'), {code:data.code});
+    if (!response.ok) throw Object.assign(new Error(data.detail || '验证失败，请重试'), {code:data.code, status:response.status});
     return data;
   }
-  async function passkey({purpose = 'login', verification_ticket, name, target = '', signal} = {}) {
+  async function passkey({purpose = 'login', verification_ticket, name, target = '', signal, flow_id, useBrowserAutofill = false} = {}) {
     if (!available()) throw new Error('当前浏览器暂不支持通行密钥。请使用 HTTPS 网站或 http://localhost，并改用验证器完成本次操作。');
     if (signal?.aborted) throw new DOMException('验证已取消', 'AbortError');
-    const options = await api('/api/auth/passkey/options', {purpose, verification_ticket, name, target}, signal);
+    const options = await api('/api/auth/passkey/options', {purpose, verification_ticket, name, target, flow_id}, signal);
     const browser = window.SimpleWebAuthnBrowser;
     const cancel = () => browser.WebAuthnAbortService.cancelCeremony();
     signal?.addEventListener('abort', cancel, {once:true});
     let credential;
     try {
       if (signal?.aborted) throw new DOMException('验证已取消', 'AbortError');
-      credential = await browser[purpose === 'register' ? 'startRegistration' : 'startAuthentication']({optionsJSON:options.publicKey});
+      credential = await browser[purpose === 'register' ? 'startRegistration' : 'startAuthentication']({optionsJSON:options.publicKey, useBrowserAutofill});
       if (signal?.aborted) throw new DOMException('验证已取消', 'AbortError');
     }
     catch (error) {
@@ -104,7 +104,7 @@
   Object.assign(security, {confirmIdentity, passkey, api, passkeyAvailable:available});
   window.addEventListener('pagehide', () => { cancelCurrent?.(); window.SimpleWebAuthnBrowser?.WebAuthnAbortService.cancelCeremony(); });
   // The public login form keeps its ordinary password submission as a fallback.
-  if (enabled() && document.getElementById('login-form')) {
+  if (enabled() && document.getElementById('login-form') && !document.getElementById('login-form').hasAttribute('data-account-first')) {
     const form = document.getElementById('login-form'), button = document.createElement('button');
     button.type = 'button'; button.textContent = '使用通行密钥登录'; button.className = 'mode-link';
     button.style.cssText = 'margin:12px 0;background:transparent;color:var(--theme-link);';

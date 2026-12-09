@@ -50,13 +50,14 @@ class UICompressionMiddleware:
 
 
 class LoginThrottle:
-    def __init__(self):
+    def __init__(self, *, account_limit=LOGIN_ATTEMPTS_PER_ACCOUNT, ip_limit=LOGIN_ATTEMPTS_PER_IP):
         self._lock = threading.Lock()
         self._buckets = {}
+        self.account_limit, self.ip_limit = account_limit, ip_limit
 
     def begin(self, address, username):
         name = username.strip().lower()[:64] if isinstance(username, str) else ""
-        limits = (("ip", address, LOGIN_ATTEMPTS_PER_IP), ("user", name, LOGIN_ATTEMPTS_PER_ACCOUNT))
+        limits = (("ip", address, self.ip_limit), ("user", name, self.account_limit))
         now = time.monotonic()
         with self._lock:
             pending = {}

@@ -2789,7 +2789,14 @@ async def access_guard(request: FastAPIRequest, call_next):
         "/static/test-header.js", "/static/test-header.css", "/static/test-notifications.js", "/static/test-navigation.svg",
     }
     security = getattr(request.app.state.site_accounts, "account_security", None)
-    security_public = security and path in {"/api/auth/passkey/options", "/api/auth/passkey/verify", "/static/account-identity.js", "/static/vendor/passkeys/passkeys.js"}
+    if (security and security.rp_id == 'localhost' and request.method == 'GET'
+            and request.url.hostname in {'127.0.0.1', '::1'}
+            and path in {'/login', '/account', '/', '/admin', '/admin/access', '/test-features'}):
+        query = '?' + request.url.query if request.url.query else ''
+        return RedirectResponse(security.origin + path + query, status_code=303)
+    security_login = security and path in {'/api/auth/login/start', '/api/auth/login/state', '/api/auth/login/cancel'}
+    security_public = security and path in {"/api/auth/passkey/options", "/api/auth/passkey/verify", "/static/account-identity.js", "/static/vendor/passkeys/passkeys.js", '/static/login-security.js', '/static/login-security.css'}
+    security_public = security_public or security_login
     public = callback or workspace_api2api or workspace_ui_asset or security_public or path in {"/login", "/api/auth/login", "/static/theme.css", "/static/theme.js"}
     role = request_access_role(request)
     finance_management = (WORKSPACE_ENABLED and path.startswith("/api/admin/finance/")
@@ -2802,6 +2809,7 @@ async def access_guard(request: FastAPIRequest, call_next):
         return RedirectResponse("/login", status_code=303)
     actor = getattr(request.state, "site_actor", None)
     security_only = path.startswith("/api/auth/security") or path.startswith("/api/auth/passkey/")
+    security_only = security_only or security_login
     security_only = security_only or path in {"/account", "/login", "/api/auth/login", "/logout", "/api/auth/logout", "/api/auth/me", "/api/auth/profile", "/api/auth/preferences"}
     security_only = security_only or path.startswith("/static/") or path.startswith("/api/test-ui/views/")
     security_only = security_only or (path == "/api/test-ui/preferences" and request.method in {"GET", "PUT"})
@@ -2814,6 +2822,7 @@ async def access_guard(request: FastAPIRequest, call_next):
             return JSONResponse({"detail": "请先完成账户安全验证", "code": "security_setup_required"}, status_code=403)
         return RedirectResponse("/account#security", status_code=303)
     change_only = path in {"/login", "/api/auth/login", "/api/auth/logout", "/logout", "/api/auth/password", "/account"}
+    change_only = change_only or security_login
     change_only = change_only or (request.method == "GET" and path in {"/api/auth/me", "/api/auth/profile", "/api/auth/preferences"})
     change_only = change_only or path.startswith("/static/") or (path.startswith("/api/test-ui/views/") and path.endswith(".js"))
     change_only = change_only or (security and path.startswith(("/api/auth/security", "/api/auth/passkey/")))

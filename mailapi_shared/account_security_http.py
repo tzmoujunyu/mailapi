@@ -8,19 +8,17 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from .accounts import SESSION_COOKIE, read_payload
+from .accounts import PASSKEY_COOKIE, SESSION_COOKIE, read_payload
 from .account_security import digest
 from .site_accounts import SESSION_SECONDS, SiteAccountError
 from .user_preview import is_preview
 from .web_security import LoginThrottle, client_ip, same_origin
 
 
-PASSKEY_COOKIE = "mailapi_passkey"
-
-
 def create_security_router():
     router = APIRouter()
     checks = LoginThrottle()
+    lookups = LoginThrottle(account_limit=30, ip_limit=300)
 
     def service(request):
         result = getattr(request.app.state.site_accounts, "account_security", None)
@@ -92,6 +90,61 @@ def create_security_router():
         finally:
             checks.finish(reservation, failed=failed)
 
+    @router.post('/api/auth/login/start')
+    async def start_login(request: Request):
+        body = await read_payload(request, {'username', 'autofill'})
+        svc = service(request)
+        require_origin(request, svc)
+        if not isinstance(body.get('autofill', False), bool):
+            raise SiteAccountError('登录请求格式无效')
+        binding = request.cookies.get(PASSKEY_COOKIE) or secrets.token_urlsafe(32)
+        lookup_key = 'autofill-' + digest(binding)[:55] if body.get('autofill') else body.get('username')
+        reservation, retry = lookups.begin(client_ip(request.scope), lookup_key)
+        if reservation is None:
+            raise SiteAccountError(f'查询过于频繁，请 {retry} 秒后重试', 429)
+        try:
+            result = await run_in_threadpool(partial(svc.begin_login, body.get('username'), binding,
+                                                    autofill=body.get('autofill', False)))
+        finally:
+            if reservation is not None:
+                # Identifier queries have their own budget, separate from failed passwords.
+                lookups.finish(reservation, failed=True)
+        reply = response(request, result)
+        reply.set_cookie(PASSKEY_COOKIE, binding, httponly=True, samesite='strict',
+                         secure=request.url.scheme == 'https', max_age=300)
+        return reply
+
+    @router.get('/api/auth/login/state')
+    def login_state(request: Request):
+        svc = service(request)
+        return response(request, svc.resume_login(request.cookies.get(PASSKEY_COOKIE, ''), token(request)))
+
+    @router.post('/api/auth/login/cancel')
+    async def cancel_login(request: Request):
+        body = await read_payload(request, {'flow_id'})
+        svc = service(request)
+        require_origin(request, svc)
+        # Missing ids never mean "cancel every account" on this public endpoint.
+        if not isinstance(body.get('flow_id'), str) or not body['flow_id']:
+            raise SiteAccountError('登录步骤无效', 400)
+        revoked = await run_in_threadpool(svc.cancel_login, request.cookies.get(PASSKEY_COOKIE, ''), body['flow_id'])
+        reply = response(request, {'ok': True})
+        if digest(token(request)) in revoked:
+            reply.delete_cookie(SESSION_COOKIE)
+        return reply
+
+    def finish_flow(request, svc, body, operation):
+        with svc.store._lock:
+            flow_id = body.get('flow_id')
+            if flow_id is not None:
+                flow = svc.login_flow(flow_id, request.cookies.get(PASSKEY_COOKIE, ''), token(request))
+                if not flow.get('context'):
+                    raise SiteAccountError('请先验证密码', 403)
+            result = operation()
+            if flow_id is not None:
+                svc.finish_login(flow_id)
+            return result
+
     @router.get("/api/auth/security")
     def status(request: Request):
         svc = service(request)
@@ -119,17 +172,19 @@ def create_security_router():
 
     @router.post("/api/auth/security/complete")
     async def complete(request: Request):
-        body = await read_payload(request, {"code"})
+        body = await read_payload(request, {"code", "flow_id"})
         svc = service(request)
-        reply = await operation(request, "totp.login", partial(svc.complete_totp, token(request), body.get("code")))
+        reply = await operation(request, "totp.login", lambda: finish_flow(request, svc, body,
+            partial(svc.complete_totp, token(request), body.get('code'))))
         request.state.login_reason = "authenticated"
         return reply
 
     @router.post("/api/auth/security/recover")
     async def recover(request: Request):
-        body = await read_payload(request, {"code"})
+        body = await read_payload(request, {"code", "flow_id"})
         svc = service(request)
-        return await operation(request, "recovery.begin", partial(svc.recovery, token(request), body.get("code")))
+        return await operation(request, "recovery.begin", lambda: finish_flow(request, svc, body,
+            partial(svc.recovery, token(request), body.get('code'))))
 
     @router.post("/api/auth/security/manage")
     async def manage(request: Request):
@@ -148,12 +203,13 @@ def create_security_router():
 
     @router.post("/api/auth/passkey/options")
     async def passkey_options(request: Request):
-        body = await read_payload(request, {"purpose", "verification_ticket", "name", "target"})
+        body = await read_payload(request, {"purpose", "verification_ticket", "name", "target", "flow_id"})
         svc = service(request)
         require_origin(request, svc)
         binding = request.cookies.get(PASSKEY_COOKIE) or secrets.token_urlsafe(32)
         options = await run_in_threadpool(partial(svc.passkey_options, token(request), purpose=body.get("purpose", "login"),
-            ticket=body.get("verification_ticket"), name=body.get("name", "通行密钥"), target=body.get("target", ""), binding=binding))
+            ticket=body.get("verification_ticket"), name=body.get("name", "通行密钥"), target=body.get("target", ""), binding=binding,
+            login_flow_id=body.get('flow_id')))
         reply = response(request, {**options, "origin": svc.origin})
         reply.set_cookie(PASSKEY_COOKIE, binding, httponly=True, samesite="strict",
                          secure=request.url.scheme == "https", max_age=120)
