@@ -90,12 +90,12 @@ Client Secret 通过服务器私密环境配置或密钥文件提供，不发在
 - 密码通过后，需要 TOTP 的账户留在登录页，支持粘贴六位验证码；验证码防重放不变。刷新可从服务器恢复这一步，不存密码、验证码或恢复码到浏览器存储。流程及待验证会话最多 120 秒，刷新不延长已验证密码的等待时限；服务器重启后重新开始。
 - 切换账号会清空输入、使旧挑战失效，并撤销该流程的待验证会话；不会撤销其他浏览器或已经完成的登录。恢复码仍须先通过密码，只进入受限的验证方式重新绑定页。未配置验证方式的管理员仍须完成安全设置。
 - 用户名查询使用独立的 5 分钟预算：每用户名 30 次、每可信来源 IP 300 次；自动填充按浏览器单独记账。与密码失败限流分开，正常登录成功不记为密码失败。IP 提取复用现有可信代理逻辑，不直接读取转发头。
-- 仅在本地 RP 为 localhost 时，测试版 UI 的 GET 请求会把 127.0.0.1/::1 入口引导至配置的 localhost 地址。POST 不重定向凭据；公网域名、模型接口和正式环境不改。隔离预览的健康检查已改为跟随该跳转。
+- 仅在本地 RP 为 localhost 时，测试版 UI 的 GET 请求会把 127.0.0.1/::1 入口引导至配置的 localhost 地址。POST 不重定向凭据；邮箱 OAuth 回调也不转移到其他域名。公网域名、模型接口和正式环境不改。隔离预览的健康检查已改为跟随该跳转。
 
 界面参考 shadcn 的 [Field](https://ui.shadcn.com/docs/components/field)、[Input OTP](https://ui.shadcn.com/docs/components/input-otp) 和 [Alert](https://ui.shadcn.com/docs/components/alert)。验证码使用单一原生输入框，便于粘贴、自动填充和辅助技术使用，不拆成六个独立表单字段。密码显隐按钮具有独立名称，焦点随登录步骤移动。
 
 验证包括普通密码、TOTP、通行密钥真实签名、错误账号或凭据、过期、错浏览器、账号切换、恢复权限、并发取消和查询限流。实际浏览器补获并修复了 defer 脚本加载顺序竞争：控制器在共享身份脚本之后加载，并等待 DOMContentLoaded。该场景已加入回归测试。真实 Touch ID/Windows Hello 的设备绑定仍需在实际设备上完成；软件验证器测试不替代硬件验收，也不向个人密码管理器添加凭据。
 
-本次最终验收：本地 uv 环境 Python 618 项、前端 325 项、根目录 UI 68 项全部通过，共 1011 项。实际浏览器通过专用 `ui_review_20261208` 账户完成错误密码重试、密码后同页 2FA、刷新恢复、恢复入口返回、成功登录、退出以及切换账户；375px 与桌面、深浅色均检查。加载顺序修正后未再捕获新的脚本错误。未修改业务资料或原有非验收账户；QA 的登录状态、验证码防重放计数和审计日志按正常登录更新。
+本次最终验收：本地 uv 环境 Python 619 项、前端 325 项、根目录 UI 68 项全部通过，共 1012 项。实际浏览器通过专用 `ui_review_20261208` 账户完成错误密码重试、密码后同页 2FA、刷新恢复、恢复入口返回、成功登录、退出以及切换账户；375px 与桌面、深浅色均检查。加载顺序修正后未再捕获新的脚本错误。未修改业务资料或原有非验收账户；QA 的登录状态、验证码防重放计数和审计日志按正常登录更新。
 
 测试入口：[http://localhost:8001/login](http://localhost:8001/login)。测试服务继续运行，正式版未部署，未推送远程。分步流程与真实客户端库的合成凭据可复跑：`UV_CACHE_DIR=/private/tmp/mailapi-uv-cache uv run --no-project --python .venv/bin/python python -m unittest tests.test_login_flow tests.test_passkey_frontend_contract -v`。人工测试可采用 [Chrome 虚拟验证器](https://developer.chrome.com/docs/devtools/webauthn/) 或 [Edge 虚拟验证器](https://learn.microsoft.com/en-us/microsoft-edge/devtools/webauthn/)，无需向个人密码管理器添加测试密钥。

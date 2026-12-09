@@ -2789,7 +2789,7 @@ async def access_guard(request: FastAPIRequest, call_next):
         "/static/test-header.js", "/static/test-header.css", "/static/test-notifications.js", "/static/test-navigation.svg",
     }
     security = getattr(request.app.state.site_accounts, "account_security", None)
-    if (security and security.rp_id == 'localhost' and request.method == 'GET'
+    if (security and security.rp_id == 'localhost' and request.method == 'GET' and not callback
             and request.url.hostname in {'127.0.0.1', '::1'}
             and path in {'/login', '/account', '/', '/admin', '/admin/access', '/test-features'}):
         query = '?' + request.url.query if request.url.query else ''

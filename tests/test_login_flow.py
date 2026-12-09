@@ -71,6 +71,12 @@ class LoginFlowTests(AccountProfileFixture):
         self.assertEqual(result.json()['login']['step'], 'done')
         self.assertEqual(self.password_step(attempt).json()['code'], 'login_flow_expired')
 
+    def test_local_canonicalization_does_not_move_oauth_callback_parameters(self):
+        client = self.clients['alice']; client.cookies.clear()
+        reply = client.get('http://127.0.0.1:8001/?state=fixture-invalid-state&error=access_denied')
+        self.assertNotEqual(reply.status_code, 500)
+        self.assertFalse(reply.headers.get('location', '').startswith('http://localhost:8001'))
+
     def test_mfa_is_after_password_refresh_preserves_it_and_replay_is_rejected(self):
         secret, _ = self.install_totp('manager')
         client = self.clients['manager']; attempt = self.begin('manager')
