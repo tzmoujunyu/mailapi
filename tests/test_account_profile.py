@@ -146,6 +146,16 @@ class AccountProfileTests(AccountProfileFixture):
         response = self.clients["alice"].put("/api/auth/profile", json={"revision": 2, "bank_card_number": "", "current_password":"fixture-entry-1673"})
         self.assertFalse(response.json()["finance"]["has_bank_card"])
 
+    def test_login_like_autofill_cannot_partially_overwrite_the_saved_profile(self):
+        self.save()
+        user_id = self.users['alice']['id']
+        before = self.site.finance_profile(user_id, full=True)
+        password_hash = self.site._data['users'][user_id]['password_hash']
+        response = self.save(revision=1, student_number='alice', bank_card_number='fixture-website-password')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.site.finance_profile(user_id, full=True), before)
+        self.assertEqual(self.site._data['users'][user_id]['password_hash'], password_hash)
+
     def test_invalid_or_stale_updates_never_overwrite_existing_information(self):
         self.save()
         for fields in ({"revision": True}, {"bank_card_number": "not-a-card"}, {"bank_name": "branch\nsecond"},

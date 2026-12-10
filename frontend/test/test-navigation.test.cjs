@@ -483,6 +483,8 @@ test('account information joins persistent navigation and unsaved edits can stop
   assert.equal(w.location.pathname, '/account');
   const student=w.document.getElementById('profile-student');
   assert.equal(student.value, '0012345');
+  assert.equal(w.document.getElementById('account-finance-form').hidden,true);
+  w.document.getElementById('profile-edit').click();
   student.value='unsaved';student.dispatchEvent(new w.Event('input'));
   let leaving=router.navigate('/');await settle();
   assert.equal(w.document.getElementById('profile-leave-dialog').open,true);

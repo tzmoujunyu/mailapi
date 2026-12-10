@@ -6,26 +6,32 @@
   const student = node('profile-student'), card = node('profile-card'), bank = node('profile-bank');
   const reveal = node('profile-card-reveal'), leave = node('profile-leave-dialog');
   let secretAbort;
-  let saved, cardChanged = false, busy = false, loading = false, revealed = false, revealSequence = 0, readOnly = false, leavePromise;
-  function dirty() { return Boolean(saved && (student.value !== saved.student_number || bank.value !== saved.bank_name || cardChanged)); }
+  let saved, editing = false, cardChanged = false, busy = false, loading = false, revealed = false, revealSequence = 0, readOnly = false, leavePromise;
+  function dirty() { return Boolean(editing && saved && (student.value !== saved.student_number || bank.value !== saved.bank_name || cardChanged)); }
   function status(message = '', error = false) { node('profile-status').textContent = t(message); node('profile-status').dataset.error = String(error); }
   function controls() {
-    const locked = busy || loading || readOnly || !saved?.editable;
+    const locked = busy || loading || readOnly || !saved?.editable || !editing;
+    form.hidden = !editing;
+    node('profile-finance-summary').hidden = editing || readOnly || !saved;
+    node('profile-edit').hidden = editing || readOnly || !saved?.editable;
+    node('profile-edit').disabled = busy || loading;
     node('profile-fields').disabled = locked;
     node('profile-save').disabled = locked || !dirty();
-    node('profile-reset').disabled = locked || !dirty();
+    node('profile-reset').disabled = locked;
     node('profile-card-clear').hidden = !saved?.has_bank_card && !card.value && !cardChanged;
-    reveal.disabled = locked || (!saved?.has_bank_card && !card.value);
+    reveal.disabled = busy || loading || readOnly || editing || !saved?.has_bank_card;
   }
   function hideCard() {
     secretAbort?.abort();
-    revealSequence++; revealed = false; card.type = 'password';
+    revealSequence++; revealed = false;
     reveal.setAttribute('aria-pressed', 'false'); reveal.setAttribute('aria-label', t('显示银行卡号')); reveal.title = t('显示银行卡号');
-    if (!cardChanged) card.value = '';
+    node('profile-card-view').textContent = saved?.bank_card_masked || t('未填写');
   }
   function fill(finance) {
-    saved = {student_number:'', bank_name:'', ...finance}; cardChanged = false; hideCard();
+    saved = {student_number:'', bank_name:'', ...finance}; editing = false; cardChanged = false; card.value = ''; hideCard();
     student.value = saved.student_number; bank.value = saved.bank_name;
+    node('profile-student-view').textContent = saved.student_number || t('未填写');
+    node('profile-bank-view').textContent = saved.bank_name || t('未填写');
     card.placeholder = t(saved.has_bank_card ? '已保存，留空不更改' : '填写银行卡号');
     node('profile-card-hint').textContent = saved.bank_card_masked || t('未填写');
     node('profile-saved-at').textContent = saved.updated_at ? `${t('上次保存')} ${new Date(saved.updated_at).toLocaleString(document.documentElement.lang || 'zh-CN', {hour12:false})}` : '';
@@ -59,23 +65,29 @@
     finally { loading = false; controls(); }
   }
   for (const input of [student, bank, card]) input.addEventListener('input', () => {
-    if (input === card) { cardChanged = true; revealSequence++; }
+    if (!editing) return;
+    if (input === card) { cardChanged = Boolean(card.value.trim()); revealSequence++; node('profile-card-hint').textContent = saved.bank_card_masked || t('未填写'); }
     status(); controls();
   });
+  node('profile-edit').addEventListener('click', () => {
+    if (busy || loading || readOnly || !saved?.editable) return;
+    fill(saved); editing = true; controls(); status(); student.focus();
+  });
   reveal.addEventListener('click', async () => {
+    if (busy || loading || readOnly || editing || !saved?.has_bank_card) return;
     if (revealed) { hideCard(); return; }
     const sequence = ++revealSequence;
     reveal.disabled = true;
     try {
-      if (!cardChanged && saved.has_bank_card) {
+      if (!editing && saved.has_bank_card) {
         secretAbort = new AbortController();
         const verified = await confirmIdentity('bank.reveal', '查看完整银行卡号需要再次确认身份。', {signal:secretAbort.signal});
         if (verified === null || sequence !== revealSequence) return;
         const data = await request('/api/auth/profile/bank-card', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(verified), signal:secretAbort.signal});
         if (sequence !== revealSequence) return;
-        card.value = data.bank_card_number;
+        node('profile-card-view').textContent = data.bank_card_number;
       }
-      revealed = true; card.type = 'text'; reveal.setAttribute('aria-pressed', 'true');
+      revealed = true; reveal.setAttribute('aria-pressed', 'true');
       reveal.setAttribute('aria-label', t('隐藏银行卡号')); reveal.title = t('隐藏银行卡号');
     } catch (error) { status(error.message, true); }
     finally { controls(); }
@@ -87,9 +99,13 @@
   node('profile-reset').addEventListener('click', () => { fill(saved); status(); });
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (busy || loading || readOnly || !saved?.editable || !dirty()) return;
+    if (busy || loading || readOnly || !saved?.editable || !editing || !dirty()) return;
     const payload = {student_number:student.value, bank_name:bank.value, revision:saved.revision};
-    if (cardChanged) payload.bank_card_number = card.value;
+    if (cardChanged) {
+      const value = card.value.trim().replace(/[ -]/g, '');
+      if (value && !/^[0-9]{12,30}$/.test(value)) { status('银行卡号须为 12–30 位数字，请勿填写网站密码。', true); card.focus(); return; }
+      payload.bank_card_number = value;
+    }
     busy = true; controls(); status('正在保存…');
     try {
       const verified = await confirmIdentity('profile.update', '保存财务个人信息需要再次确认身份。');
@@ -120,7 +136,7 @@
   node('profile-discard').addEventListener('click', () => leave.close('discard'));
   node('profile-retry').addEventListener('click', async () => { if (await canLeave()) await load(); });
   window.addEventListener('beforeunload', event => { if (dirty() || busy) { event.preventDefault(); event.returnValue = ''; } });
-  window.addEventListener('pagehide', hideCard);
+  window.addEventListener('pagehide', () => { hideCard(); card.value = ''; cardChanged = false; });
   window.AccountProfile = {canLeave};
   const ready = load();
   if (window.WorkspacePage) {
