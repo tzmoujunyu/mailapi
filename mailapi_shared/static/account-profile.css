@@ -20,6 +20,8 @@
 .account-card-input { display:flex; align-items:center; gap:8px; }
 .account-card-input button { display:grid; place-items:center; width:42px; height:42px; flex-shrink:0; padding:10px; }
 .account-card-input svg { width:20px; height:20px; }
+.account-card-input output { flex:1; min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.account-profile-saved { margin-top:16px; }
 .account-card-caption { display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:30px; margin-top:5px; }
 .account-card-caption button { padding:3px 0; border:0; color:var(--theme-link); font-size:12px; }
 .account-profile-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; margin-top:28px; padding-top:20px; border-top:1px solid var(--theme-border); }

@@ -31,24 +31,28 @@
         <h2 id="account-finance-title">财务中心个人信息</h2>
         <p class="account-profile-hint">本人可编辑，有报销审核权限的管理员可在申请详情中查看。</p>
         <p id="profile-read-only" class="account-profile-hint" hidden>只读预览中不显示个人财务资料。</p>
-        <form id="account-finance-form" autocomplete="off">
+        <dl id="profile-finance-summary" class="account-basics" hidden>
+          <div><dt>学号</dt><dd id="profile-student-view" data-i18n-skip>未填写</dd></div>
+          <div><dt>银行卡号</dt><dd class="account-card-input"><output id="profile-card-view" data-i18n-skip>未填写</output><button id="profile-card-reveal" type="button" title="显示银行卡号" aria-label="显示银行卡号" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></dd></div>
+          <div><dt>开户行</dt><dd id="profile-bank-view" data-i18n-skip>未填写</dd></div>
+        </dl>
+        <button id="profile-edit" type="button" class="primary" hidden>编辑财务信息</button>
+        <form id="account-finance-form" autocomplete="off" data-lpignore="true" data-1p-ignore hidden>
           <fieldset id="profile-fields" disabled>
             <label for="profile-student">学号</label>
             <input id="profile-student" name="student_number" maxlength="64" autocomplete="off" placeholder="填写学号">
             <label for="profile-card">银行卡号</label>
-            <div class="account-card-input">
-              <input id="profile-card" name="bank_card_number" type="password" inputmode="numeric" maxlength="40" autocomplete="off" spellcheck="false" aria-describedby="profile-card-hint" placeholder="填写银行卡号">
-              <button id="profile-card-reveal" type="button" title="显示银行卡号" aria-label="显示银行卡号" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
-            </div>
+            <input id="profile-card" name="bank_card_number" type="text" inputmode="numeric" maxlength="40" autocomplete="section-finance billing cc-number" data-lpignore="true" data-1p-ignore spellcheck="false" aria-describedby="profile-card-hint profile-card-entry-help" placeholder="留空保留当前卡号">
             <div class="account-card-caption"><span id="profile-card-hint" class="account-profile-hint">未填写</span><button id="profile-card-clear" type="button" hidden>清空银行卡号</button></div>
+            <p id="profile-card-entry-help" class="account-profile-hint">仅在更换银行卡时填写。输入时显示完整卡号，保存后仅显示尾号；不要填写网站密码。</p>
             <label for="profile-bank">开户行</label>
             <input id="profile-bank" name="bank_name" maxlength="120" autocomplete="off" placeholder="例如：中国工商银行杭州某某支行">
           </fieldset>
           <div class="account-profile-footer">
-            <span id="profile-saved-at" class="account-profile-hint"></span>
             <div class="account-profile-actions"><button id="profile-reset" type="button" disabled>取消修改</button><button id="profile-save" class="primary" type="submit" disabled>保存信息</button></div>
           </div>
         </form>
+        <p id="profile-saved-at" class="account-profile-hint account-profile-saved"></p>
         <p id="profile-status" role="status" aria-live="polite">正在加载账户信息…</p>
         <button id="profile-retry" type="button" hidden>重新加载</button>
       </section>
