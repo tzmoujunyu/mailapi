@@ -156,6 +156,29 @@ class AccountProfileTests(AccountProfileFixture):
         self.assertEqual(self.site.finance_profile(user_id, full=True), before)
         self.assertEqual(self.site._data['users'][user_id]['password_hash'], password_hash)
 
+    def test_admin_account_directory_has_only_masked_financial_and_security_summaries(self):
+        self.save()
+        response = self.clients['admin'].get('/api/admin/users')
+        self.assertEqual(response.status_code, 200)
+        item = next(item for item in response.json()['items'] if item['username'] == 'alice')
+        profile = item['profile_summary']
+        self.assertTrue(all(profile[key] for key in ('has_student_number','has_bank_card','has_bank_name')))
+        self.assertEqual(profile['bank_card_masked'], '•••• 0123')
+        self.assertEqual(profile['student_number_masked'], '00***45')
+        self.assertEqual(profile['bank_name_masked'], '中国工商…')
+        encoded = json.dumps(item, ensure_ascii=False)
+        for secret in (CARD, '0012345', '中国工商银行杭州测试支行', 'password_hash', 'totp_secret', 'bank_card_number'):
+            self.assertNotIn(secret, encoded)
+        self.assertEqual(set(item['security_summary']), {'totp_enabled','passkey_count','recovery_configured'})
+        self.assertFalse(item['security_summary']['totp_enabled'])
+        ordinary = self.clients['manager'].get('/api/admin/users')
+        self.assertEqual(ordinary.status_code, 200)
+        for user in ordinary.json()['items']:
+            self.assertNotIn('profile_summary', user)
+            self.assertNotIn('security_summary', user)
+        for role in ('alice','bob','finance'):
+            self.assertEqual(self.clients[role].get('/api/admin/users').status_code, 403)
+
     def test_invalid_or_stale_updates_never_overwrite_existing_information(self):
         self.save()
         for fields in ({"revision": True}, {"bank_card_number": "not-a-card"}, {"bank_name": "branch\nsecond"},

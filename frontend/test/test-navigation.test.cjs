@@ -416,7 +416,8 @@ test('entering preview replaces the document so administrator shell state cannot
   await router.ready;
   await settle();
   const header = w.document.querySelector('.test-ui-header');
-  const link = w.document.querySelector('#users a[href="/preview?user_id=alice"]');
+  w.document.querySelector('[data-account-details="alice"]').click();
+  const link = w.document.querySelector('#account-summary-preview[href="/preview?user_id=alice"]');
   assert.ok(link);
   link.click();
   await settle(); await settle();
