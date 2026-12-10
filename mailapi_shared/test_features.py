@@ -44,6 +44,7 @@ MAX_MODEL_NAME = 120
 MAX_FINANCE_PROJECT = 20
 MAX_FINANCE_NOTE = 500
 MAX_FINANCE_FILE_BYTES = 10 * 1024 * 1024
+MAX_FINANCE_ATTACHMENTS = 5
 MAX_FINANCE_AMOUNT_CENTS = 100_000_000
 API_KEY_PATTERN = re.compile(r"^(?:mk_|sk-)[A-Za-z0-9_-]{24,256}$")
 
@@ -64,6 +65,14 @@ def _api_ip_networks(value):
             networks.append(network)
     return tuple(networks)
 
+
+INVOICE_DETAILS_SCHEMA = """CREATE TABLE IF NOT EXISTS finance_invoice_details (
+    application_id TEXT NOT NULL REFERENCES finance_applications(id), file_id TEXT NOT NULL,
+    invoice_key TEXT NOT NULL, fields_json TEXT NOT NULL, recognition_json TEXT NOT NULL,
+    verification_status TEXT NOT NULL DEFAULT 'unverified', verification_note TEXT NOT NULL DEFAULT '',
+    verified_by TEXT NOT NULL DEFAULT '', verified_by_name TEXT NOT NULL DEFAULT '', verified_at TEXT,
+    revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(application_id,file_id)
+)"""
 
 SCHEMA = """
 PRAGMA user_version = 1;
@@ -131,13 +140,7 @@ CREATE TABLE IF NOT EXISTS finance_events (
 );
 CREATE INDEX IF NOT EXISTS idx_finance_events_time ON finance_events(created_at);
 CREATE INDEX IF NOT EXISTS idx_finance_events_application ON finance_events(application_id);
-CREATE TABLE IF NOT EXISTS finance_invoice_details (
-    application_id TEXT PRIMARY KEY REFERENCES finance_applications(id), file_id TEXT NOT NULL,
-    invoice_key TEXT NOT NULL, fields_json TEXT NOT NULL, recognition_json TEXT NOT NULL,
-    verification_status TEXT NOT NULL DEFAULT 'unverified', verification_note TEXT NOT NULL DEFAULT '',
-    verified_by TEXT NOT NULL DEFAULT '', verified_by_name TEXT NOT NULL DEFAULT '', verified_at TEXT,
-    revision INTEGER NOT NULL DEFAULT 0
-);
+""" + INVOICE_DETAILS_SCHEMA + ";" + """
 CREATE INDEX IF NOT EXISTS idx_finance_invoice_key ON finance_invoice_details(invoice_key);
 CREATE INDEX IF NOT EXISTS idx_finance_invoice_hash ON finance_files(kind,sha256);
 CREATE TABLE IF NOT EXISTS finance_invoice_verifications (
@@ -205,6 +208,15 @@ class TestFeatureStore:
         os.chmod(self.path, 0o600)
         with closing(self._connect()) as db, db:
             db.executescript(SCHEMA)
+            primary = [row['name'] for row in db.execute('PRAGMA table_info(finance_invoice_details)') if row['pk']]
+            if primary == ['application_id']:
+                # Rebuild only the single-invoice key; preserve every field and audit snapshot.
+                db.execute('BEGIN IMMEDIATE')
+                db.execute('ALTER TABLE finance_invoice_details RENAME TO finance_invoice_details_single')
+                db.execute(INVOICE_DETAILS_SCHEMA)
+                db.execute('INSERT INTO finance_invoice_details SELECT * FROM finance_invoice_details_single')
+                db.execute('DROP TABLE finance_invoice_details_single')
+                db.execute('CREATE INDEX idx_finance_invoice_key ON finance_invoice_details(invoice_key)')
             for table, fields in {
                 'finance_announcements': [('blocks_json', 'TEXT'), ('revision', 'INTEGER NOT NULL DEFAULT 1')],
                 'api2api_config': [('engine', "TEXT NOT NULL DEFAULT 'legacy'"),
@@ -595,12 +607,15 @@ class TestFeatureStore:
         result = dict(row)
         result["groups"] = json.loads(result.pop("groups_json"))
         result["amount"] = f"{result['amount_cents'] / 100:.2f}"
-        result["files"] = [dict(item) for item in db.execute("SELECT * FROM finance_files WHERE application_id=? ORDER BY kind", (app_id,))]
-        invoice = db.execute('SELECT * FROM finance_invoice_details WHERE application_id=?',(app_id,)).fetchone()
-        result['invoice'] = ({'file_id':invoice['file_id'],'fields':json.loads(invoice['fields_json']),
+        result["files"] = [dict(item) for item in db.execute("SELECT * FROM finance_files WHERE application_id=? ORDER BY kind,rowid", (app_id,))]
+        details = {row['file_id']: row for row in db.execute('SELECT * FROM finance_invoice_details WHERE application_id=?',(app_id,))}
+        result['invoices'] = [{'file_id':invoice['file_id'],'fields':json.loads(invoice['fields_json']),
             'recognition':json.loads(invoice['recognition_json']),
             'verification':{'status':invoice['verification_status'],'note':invoice['verification_note'],
-                'actor_name':invoice['verified_by_name'],'created_at':invoice['verified_at'],'revision':invoice['revision']}} if invoice else None)
+                'actor_name':invoice['verified_by_name'],'created_at':invoice['verified_at'],'revision':invoice['revision']}}
+            for file in result['files'] if (invoice := details.get(file['id']))]
+        # Retain the single-invoice response for existing clients and old snapshots.
+        result['invoice'] = result['invoices'][0] if result['invoices'] else None
         return result
 
     @staticmethod
@@ -624,15 +639,30 @@ class TestFeatureStore:
                 return True
         return False
 
+    @classmethod
+    def _assert_invoices_available(cls, db, app_id, files, invoices):
+        from .finance_invoices import invoice_key
+        by_file = {entry['file_id']: entry for entry in invoices}
+        keys, hashes = set(), set()
+        for file in files:
+            if file['kind'] != 'invoice':
+                continue
+            fields = by_file.get(file['id'], {}).get('fields')
+            key = invoice_key(fields) if fields else ''
+            if file['sha256'] in hashes or (key and key in keys):
+                raise TestFeatureError('同一申请中不能重复添加相同发票',409)
+            hashes.add(file['sha256']);keys.add(key)
+            cls._assert_invoice_available(db,app_id,fields,file['sha256'])
+
     @staticmethod
     def _save_finance_invoice(db, app_id, file, fields, recognition):
         from .finance_invoices import invoice_key
-        old = db.execute('SELECT file_id,fields_json FROM finance_invoice_details WHERE application_id=?',(app_id,)).fetchone()
+        old = db.execute('SELECT file_id,fields_json FROM finance_invoice_details WHERE application_id=? AND file_id=?',(app_id,file['id'])).fetchone()
         encoded = json.dumps(fields,ensure_ascii=False,sort_keys=True)
         if old and old['file_id'] == file['id'] and json.loads(old['fields_json']) == fields:
             return
         db.execute('''INSERT INTO finance_invoice_details(application_id,file_id,invoice_key,fields_json,recognition_json)
-            VALUES(?,?,?,?,?) ON CONFLICT(application_id) DO UPDATE SET file_id=excluded.file_id,
+            VALUES(?,?,?,?,?) ON CONFLICT(application_id,file_id) DO UPDATE SET
             invoice_key=excluded.invoice_key,fields_json=excluded.fields_json,recognition_json=excluded.recognition_json,
             verification_status='unverified',verification_note='',verified_by='',verified_by_name='',verified_at=NULL,
             revision=finance_invoice_details.revision+1''',
@@ -643,7 +673,7 @@ class TestFeatureStore:
             rows = db.execute('SELECT * FROM finance_invoice_verifications WHERE application_id=? ORDER BY id DESC',(app_id,)).fetchall()
         return [{key:row[key] for key in row.keys() if key not in {'fields_json','actor_id'}} | {'fields':json.loads(row['fields_json'])} for row in rows]
 
-    def verify_finance_invoice(self, app_id, actor, status, note, *, version, revision, fields=None):
+    def verify_finance_invoice(self, app_id, actor, status, note, *, version, revision, fields=None, file_id=None):
         if status not in {'verified','inconsistent','not_found','voided','unavailable'}:
             raise TestFeatureError('发票查验结果无效')
         note = self._text(note,'查验说明',MAX_FINANCE_NOTE,required=True)
@@ -654,25 +684,31 @@ class TestFeatureStore:
             item = self._finance_row(db,app_id)
             if not item or item['version'] != version:
                 return None
-            if not item['invoice']:
+            files = [file for file in item['files'] if file['kind']=='invoice']
+            if not file_id:
+                if len(files) != 1:
+                    raise TestFeatureError('请先选择需要查验的发票')
+                file_id = files[0]['id']
+            file = next((file for file in files if file['id']==file_id),None)
+            if not file:
+                raise TestFeatureError('未找到发票附件',404)
+            invoice = next((invoice for invoice in item['invoices'] if invoice['file_id']==file_id),None)
+            if not invoice:
                 if revision != 0 or not fields:
                     raise TestFeatureError('历史申请须先补录发票信息')
-                file = next((file for file in item['files'] if file['kind'] == 'invoice'),None)
-                if not file:
-                    raise TestFeatureError('未找到发票附件',404)
                 if item['status'] in {'pending','approved'}:
                     self._assert_invoice_available(db,app_id,fields,file['sha256'])
                 self._save_finance_invoice(db,app_id,file,fields,{'method':'legacy_manual','fields':{}})
-                item = self._finance_row(db,app_id)
-            elif fields is not None and fields != item['invoice']['fields']:
+                invoice = next(invoice for invoice in self._finance_row(db,app_id)['invoices'] if invoice['file_id']==file_id)
+            elif fields is not None and fields != invoice['fields']:
                 raise TestFeatureError('发票信息已变化，请刷新后重试',409)
-            if item['invoice']['verification']['revision'] != revision:
+            if invoice['verification']['revision'] != revision:
                 return None
-            invoice = item['invoice'];now = _now()
+            now = _now()
             db.execute('''INSERT INTO finance_invoice_verifications(application_id,version,file_id,fields_json,status,note,actor_id,actor_name,created_at)
                 VALUES(?,?,?,?,?,?,?,?,?)''',(app_id,version,invoice['file_id'],json.dumps(invoice['fields'],ensure_ascii=False),status,note,actor['id'],actor['username'],now))
             db.execute('''UPDATE finance_invoice_details SET verification_status=?,verification_note=?,verified_by=?,verified_by_name=?,verified_at=?,revision=revision+1
-                WHERE application_id=?''',(status,note,actor['id'],actor['username'],now,app_id))
+                WHERE application_id=? AND file_id=?''',(status,note,actor['id'],actor['username'],now,app_id,file_id))
         return self.finance_application(app_id)
 
     def _finance_event(self, db, app_id, action, actor_id, actor_name, note="", when=None, *, supersedes_event_id=None, notify=True):
@@ -690,7 +726,7 @@ class TestFeatureStore:
                                    groups: list[str], project: str, amount_cents: int,
                                    files: list[dict[str, Any]], expense_group_id: str = "",
                                    expense_group_name: str = "未分组", invoice_fields=None, recognition=None,
-                                   submitted_by=None, application_note: str = "", draft=None) -> dict[str, Any]:
+                                   submitted_by=None, application_note: str = "", draft=None, invoices=None) -> dict[str, Any]:
         from .finance_drafts import consume_draft, remove_draft_files
         app_id, now = secrets.token_hex(12), _now()
         actor = submitted_by or {'id':user_id, 'username':username}
@@ -698,7 +734,8 @@ class TestFeatureStore:
             db.execute('BEGIN IMMEDIATE')
             draft_files = consume_draft(db, draft, '')
             invoice = next((file for file in files if file['kind'] == 'invoice'),None)
-            self._assert_invoice_available(db,app_id,invoice_fields,invoice['sha256'] if invoice else '')
+            entries = invoices if invoices is not None else ([{'file_id':invoice['id'],'fields':invoice_fields,'recognition':recognition or {}}] if invoice and invoice_fields else [])
+            self._assert_invoices_available(db,app_id,files,entries)
             db.execute(
                 """INSERT INTO finance_applications(id,user_id,username,user_note,groups_json,project,amount_cents,status,created_at,updated_at,review_note,expense_group_id,expense_group_name,submitted_by_id,submitted_by_name,application_note)
                    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, '', ?, ?, ?, ?, ?)""",
@@ -706,8 +743,9 @@ class TestFeatureStore:
             )
             for item in files:
                 self._insert_finance_file(db, app_id, item["kind"], item)
-            if invoice_fields and invoice:
-                self._save_finance_invoice(db,app_id,invoice,invoice_fields,recognition or {})
+            for entry in entries:
+                file = next(file for file in files if file['id']==entry['file_id'])
+                self._save_finance_invoice(db,app_id,file,entry['fields'],entry['recognition'])
             self._finance_event(db, app_id, "submitted", actor['id'], actor['username'])
         remove_draft_files(self, draft_files)
         return self.finance_application(app_id)
@@ -752,8 +790,7 @@ class TestFeatureStore:
             if not row or row["status"] != "pending" or (expected_version is not None and row["version"] != expected_version):
                 return None
             if status == 'approved':
-                invoice = next((file for file in row['files'] if file['kind'] == 'invoice'),None)
-                self._assert_invoice_available(db,app_id,row['invoice']['fields'] if row['invoice'] else None,invoice['sha256'] if invoice else '')
+                self._assert_invoices_available(db,app_id,row['files'],row['invoices'])
             db.execute("UPDATE finance_applications SET status=?,updated_at=?,reviewed_at=?,reviewer_id=?,reviewer_name=?,review_note=? WHERE id=?",
                        (status, _now(), _now(), reviewer_id, reviewer_name, note, app_id))
             self._finance_event(db, app_id, status, reviewer_id, reviewer_name, note)
@@ -775,8 +812,7 @@ class TestFeatureStore:
             if item['status'] == status:
                 raise TestFeatureError('请选择不同的审核结果')
             if status == 'approved':
-                invoice = next((file for file in item['files'] if file['kind'] == 'invoice'),None)
-                self._assert_invoice_available(db,app_id,item['invoice']['fields'] if item['invoice'] else None,invoice['sha256'] if invoice else '')
+                self._assert_invoices_available(db,app_id,item['files'],item['invoices'])
             now = _now()
             db.execute('UPDATE finance_applications SET status=?,updated_at=?,reviewed_at=?,reviewer_id=?,reviewer_name=?,review_note=? WHERE id=?',
                        (status,now,now,reviewer_id,reviewer_name,note,app_id))
@@ -787,7 +823,7 @@ class TestFeatureStore:
                                    amount_cents: int, replacements: dict[str, dict[str, Any]], *,
                                    expense_group: Optional[tuple[str, str]] = None,
                                    expected_version: Optional[int] = None, invoice_fields=None, recognition=None,
-                                   application_note: Optional[str] = None, draft=None) -> Optional[dict[str, Any]]:
+                                   application_note: Optional[str] = None, draft=None, files=None, invoices=None) -> Optional[dict[str, Any]]:
         from .finance_drafts import consume_draft, remove_draft_files
         with self._lock, closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -798,17 +834,26 @@ class TestFeatureStore:
             draft_files = consume_draft(db, draft, app_id)
             invoice = replacements.get('invoice') or next((file for file in row['files'] if file['kind'] == 'invoice'),None)
             fields = invoice_fields or (row['invoice']['fields'] if row['invoice'] else None)
-            self._assert_invoice_available(db,app_id,fields,invoice['sha256'] if invoice else '')
+            final_files = files if files is not None else [file for file in row['files'] if file['kind'] not in replacements] + list(replacements.values())
+            entries = invoices if invoices is not None else ([{'file_id':invoice['id'],'fields':fields,
+                'recognition':recognition if recognition is not None else (row['invoice']['recognition'] if row['invoice'] else {})}]
+                if fields and invoice else [])
+            self._assert_invoices_available(db,app_id,final_files,entries)
             group_id, group_name = expense_group or (row["expense_group_id"], row["expense_group_name"])
             db.execute("""UPDATE finance_applications SET project=?,amount_cents=?,updated_at=?,version=version+1,
                           status='pending',reviewed_at=NULL,reviewer_id=NULL,reviewer_name=NULL,review_note='',
                           expense_group_id=?,expense_group_name=?,application_note=? WHERE id=?""",
                        (project, amount_cents, _now(), group_id, group_name, row['application_note'] if application_note is None else application_note, app_id))
-            for kind, item in replacements.items():
-                db.execute("DELETE FROM finance_files WHERE application_id=? AND kind=?", (app_id, kind))
-                self._insert_finance_file(db, app_id, kind, item)
-            if fields and invoice:
-                self._save_finance_invoice(db,app_id,invoice,fields,recognition if recognition is not None else (row['invoice']['recognition'] if row['invoice'] else {}))
+            db.execute('DELETE FROM finance_files WHERE application_id=?',(app_id,))
+            for file in final_files:
+                self._insert_finance_file(db,app_id,file['kind'],file)
+            selected = {entry['file_id'] for entry in entries}
+            for previous in row['invoices']:
+                if previous['file_id'] not in selected:
+                    db.execute('DELETE FROM finance_invoice_details WHERE application_id=? AND file_id=?',(app_id,previous['file_id']))
+            for entry in entries:
+                file = next(file for file in final_files if file['id']==entry['file_id'])
+                self._save_finance_invoice(db,app_id,file,entry['fields'],entry['recognition'])
             # Physical files referenced by older versions remain available for audit/download.
             self._finance_event(db, app_id, "resubmitted" if row["status"] == "rejected" else "edited", user_id, row["username"])
         remove_draft_files(self, draft_files)
@@ -1073,6 +1118,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         import subprocess
         saved = []
         try:
+            if any(sum(kind == wanted for kind, _ in uploads) > MAX_FINANCE_ATTACHMENTS for wanted in ('invoice','payment')):
+                raise TestFeatureError('每笔申请最多上传 5 张发票和 5 个支付记录文件')
             for kind, upload in uploads:
                 content = await upload.read(MAX_FINANCE_FILE_BYTES + 1)
                 if len(content) > MAX_FINANCE_FILE_BYTES:
@@ -1140,38 +1187,82 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                     invoice_recognitions.popitem(last=False)
             return result
 
-    async def prepare_invoice(saved, raw_fields, user_id, existing=None):
+    async def prepare_invoices(saved, raw_fields, user_id, existing=None):
         from .finance_invoices import confirmed_fields
-        replacement = next((file for file in saved if file['kind'] == 'invoice'),None)
-        file = replacement or next((file for file in (existing or {}).get('files',[]) if file['kind'] == 'invoice'),None)
-        if not file:
-            raise TestFeatureError('未找到发票附件',404)
-        old = (existing or {}).get('invoice')
-        recognition = await recognize_invoice(user_id,file) if replacement or not old else old['recognition']
-        if recognition.get('multiple'):
-            raise TestFeatureError('一笔申请仅支持一张发票，请拆分文件后提交')
+        uploads = [file for file in saved if file['kind']=='invoice']
+        previous = {file['id']:file for file in (existing or {}).get('files',[]) if file['kind']=='invoice'}
+        old = {entry['file_id']:entry for entry in (existing or {}).get('invoices',[])}
         try:
             if raw_fields is not None:
-                if len(raw_fields) > 4096:
+                if len(raw_fields) > 5 * 4096:
                     raise ValueError('发票信息过长')
-                fields = json.loads(raw_fields)
+                entries = json.loads(raw_fields)
+                if isinstance(entries,dict):
+                    if len(uploads)>1 or (not uploads and len(previous)!=1):
+                        raise ValueError('请提供每张发票的票面信息')
+                    entries = [{'fields':entries,**({'file_id':next(iter(previous))} if not uploads else {})}]
             else:
-                fields = old['fields'] if old and not replacement else recognition['fields']
-            return confirmed_fields(fields), recognition
+                entries = [{} for _ in uploads] if uploads else [{'file_id':key,'fields':old.get(key,{}).get('fields')} for key in previous]
+            if not isinstance(entries,list) or not 1 <= len(entries) <= MAX_FINANCE_ATTACHMENTS:
+                raise ValueError('每笔申请须有 1 至 5 张发票')
+            result, selected, used = [], [], set()
+            index = 0
+            for entry in entries:
+                if not isinstance(entry,dict) or set(entry)-{'file_id','fields'}:
+                    raise ValueError('发票信息格式无效')
+                file_id = entry.get('file_id')
+                if file_id:
+                    if not isinstance(file_id,str) or file_id not in previous:
+                        raise ValueError('未找到当前申请中的发票附件')
+                    file = previous[file_id]
+                    recognition = old[file_id]['recognition'] if file_id in old else await recognize_invoice(user_id,file)
+                else:
+                    if index >= len(uploads):
+                        raise ValueError('发票文件与票面信息数量不一致')
+                    file = uploads[index];index += 1
+                    recognition = await recognize_invoice(user_id,file)
+                if file['id'] in used:
+                    raise ValueError('不能重复选择同一发票附件')
+                used.add(file['id'])
+                if recognition.get('multiple'):
+                    raise ValueError('单个文件包含多张发票，请拆分文件后上传')
+                fields = confirmed_fields(entry.get('fields') if entry.get('fields') is not None else recognition['fields'])
+                result.append({'file_id':file['id'],'fields':fields,'recognition':recognition})
+                selected.append(file)
+            if index != len(uploads):
+                raise ValueError('发票文件与票面信息数量不一致')
+            return result, selected
         except (ValueError,TypeError) as error:
             raise TestFeatureError(str(error) if not isinstance(error,json.JSONDecodeError) else '发票信息格式无效') from None
 
-    def application_amount(fields, saved, existing=None):
+    def payment_files(saved, retained, existing=None):
+        uploads = [file for file in saved if file['kind']=='payment']
+        old = {file['id']:file for file in (existing or {}).get('files',[]) if file['kind']=='payment'}
+        if retained is None:
+            selected = uploads or list(old.values())
+        else:
+            try:
+                ids = json.loads(retained)
+                if not isinstance(ids,list) or len(ids)>MAX_FINANCE_ATTACHMENTS or any(not isinstance(key,str) or key not in old for key in ids) or len(set(ids))!=len(ids):
+                    raise ValueError()
+                selected = [old[key] for key in ids] + uploads
+            except (ValueError,TypeError):
+                raise TestFeatureError('支付记录附件选择无效') from None
+        if len(selected)>MAX_FINANCE_ATTACHMENTS:
+            raise TestFeatureError('每笔申请最多上传 5 个支付记录文件')
+        return selected
+
+    def application_amount(invoices, payments):
         try:
-            cents = _parse_amount(fields['total'])
+            amounts = [_parse_amount(entry['fields']['total']) for entry in invoices]
+            cents = sum(amounts)
+            if cents > MAX_FINANCE_AMOUNT_CENTS:
+                raise TestFeatureError('申请合计金额不能超过 1000000.00')
         except TestFeatureError:
             raise TestFeatureError('价税合计须大于 0 且不超过 1000000.00') from None
-        if cents >= 100_000:
-            payment = next((file for file in saved if file['kind'] == 'payment'), None)
-            payment = payment or next((file for file in (existing or {}).get('files', []) if file['kind'] == 'payment'), None)
-            path = store.files / payment['stored_name'] if payment else None
-            if not path or not path.is_file() or path.stat().st_size == 0:
-                raise TestFeatureError('价税合计满 1000 元，必须上传支付记录')
+        if any(amount >= 100_000 for amount in amounts):
+            if not any((store.files / file['stored_name']).is_file() and (store.files / file['stored_name']).stat().st_size > 0 for file in payments):
+                raise TestFeatureError('单张发票价税合计满 1000 元，必须上传支付记录')
         return cents
 
     @router.get("/test-features")
@@ -1662,7 +1753,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         return {'items': request.app.state.site_accounts.finance_payers(actor['id'])}
 
     @router.post('/api/finance/invoices/analyze')
-    async def analyze_finance_invoice(request: Request, invoice: Optional[UploadFile] = File(None), app_id: Optional[str] = Form(None)):
+    async def analyze_finance_invoice(request: Request, invoice: Optional[UploadFile] = File(None), app_id: Optional[str] = Form(None), file_id: Optional[str] = Form(None)):
         from .finance_invoices import confirmed_fields
         user = current_user(request)
         existing = store.finance_application(app_id) if app_id else None
@@ -1676,7 +1767,10 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                 saved = await save_finance_uploads([('invoice',invoice)])
                 file = saved[0]
             else:
-                file = next((file for file in (existing or {}).get('files',[]) if file['kind'] == 'invoice'),None)
+                choices = [file for file in (existing or {}).get('files',[]) if file['kind']=='invoice']
+                if not file_id and len(choices)>1:
+                    raise HTTPException(400,'请先选择需要识别的发票')
+                file = next((file for file in choices if not file_id or file['id']==file_id),None)
                 if not file:
                     raise HTTPException(400,'请选择发票文件')
             recognition = await recognize_invoice(user['id'],file)
@@ -1736,7 +1830,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.post('/api/admin/finance/applications', status_code=201)
     @router.post("/api/finance/applications", status_code=201)
-    async def create_finance(request: Request, project: str = Form(...), invoice: UploadFile = File(...), payment_record: Optional[UploadFile] = File(None), expense_group_id: Optional[str] = Form(None), invoice_fields: Optional[str] = Form(None), payer_user_id: Optional[str] = Form(None), application_note: str = Form(""), draft_id: Optional[str] = Form(None), draft_revision: Optional[int] = Form(None)):
+    async def create_finance(request: Request, project: str = Form(...), invoice: list[UploadFile] = File(...), payment_record: Optional[list[UploadFile]] = File(None), expense_group_id: Optional[str] = Form(None), invoice_fields: Optional[str] = Form(None), payer_user_id: Optional[str] = Form(None), application_note: str = Form(""), draft_id: Optional[str] = Form(None), draft_revision: Optional[int] = Form(None)):
         actor = current_user(request)
         draft = draft_reference(draft_id, draft_revision, actor)
         if request.url.path == '/api/admin/finance/applications':
@@ -1755,17 +1849,18 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         try:
             project = store._text(project, "报销项目", MAX_FINANCE_PROJECT, required=True)
             application_note = store._text(application_note, "申请备注", MAX_FINANCE_NOTE)
-            uploads = [("invoice", invoice)] + ([('payment', payment_record)] if payment_record else [])
+            uploads = [('invoice',file) for file in invoice] + [('payment',file) for file in payment_record or []]
             saved = await save_finance_uploads(uploads)
         except TestFeatureError as error:
             raise HTTPException(error.status_code, str(error)) from error
         try:
-            fields, recognition = await prepare_invoice(saved,invoice_fields,actor['id'])
-            amount_cents = application_amount(fields, saved)
+            invoices, _ = await prepare_invoices(saved,invoice_fields,actor['id'])
+            payments = payment_files(saved,None)
+            amount_cents = application_amount(invoices,payments)
             item = store.create_finance_application(user_id=account["id"], username=account["username"],
                                                     user_note=account.get("note", ""), groups=groups,
                                                     project=project, amount_cents=amount_cents, files=saved,
-                                                    expense_group_id=group_id, expense_group_name=group_name, invoice_fields=fields, recognition=recognition,
+                                                    expense_group_id=group_id, expense_group_name=group_name, invoices=invoices,
                                                     submitted_by=actor, application_note=application_note, draft=draft)
         except Exception:
             for entry in saved:
@@ -1774,7 +1869,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         return {"item": public_application(request, item)}
 
     @router.put("/api/finance/applications/{app_id}")
-    async def update_finance(app_id: str, request: Request, project: str = Form(...), invoice: Optional[UploadFile] = File(None), payment_record: Optional[UploadFile] = File(None), expense_group_id: Optional[str] = Form(None), version: Optional[int] = Form(None), invoice_fields: Optional[str] = Form(None), application_note: Optional[str] = Form(None), draft_id: Optional[str] = Form(None), draft_revision: Optional[int] = Form(None)):
+    async def update_finance(app_id: str, request: Request, project: str = Form(...), invoice: Optional[list[UploadFile]] = File(None), payment_record: Optional[list[UploadFile]] = File(None), expense_group_id: Optional[str] = Form(None), version: Optional[int] = Form(None), invoice_fields: Optional[str] = Form(None), application_note: Optional[str] = Form(None), draft_id: Optional[str] = Form(None), draft_revision: Optional[int] = Form(None), payment_ids: Optional[str] = Form(None)):
         user = current_user(request)
         draft = draft_reference(draft_id, draft_revision, user)
         try:
@@ -1789,20 +1884,17 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         if existing["status"] not in {"pending", "rejected"}:
             raise HTTPException(409, "只有待审核或已驳回申请可以修改")
         group = expense_group(request, expense_group_id, existing)
-        uploads = []
-        if invoice:
-            uploads.append(("invoice", invoice))
-        if payment_record:
-            uploads.append(("payment", payment_record))
+        uploads = [('invoice',file) for file in invoice or []] + [('payment',file) for file in payment_record or []]
         try:
             saved = await save_finance_uploads(uploads)
         except TestFeatureError as error:
             raise HTTPException(error.status_code, str(error)) from error
         try:
-            fields, recognition = await prepare_invoice(saved,invoice_fields,user['id'],existing)
-            amount_cents = application_amount(fields, saved, existing)
+            invoices, invoice_files = await prepare_invoices(saved,invoice_fields,user['id'],existing)
+            payments = payment_files(saved,payment_ids,existing)
+            amount_cents = application_amount(invoices,payments)
             updated = store.update_finance_application(app_id, user["id"], project, amount_cents, {item["kind"]: item for item in saved},
-                                                       expense_group=group, expected_version=version if version is not None else existing["version"],invoice_fields=fields,recognition=recognition,application_note=application_note,draft=draft)
+                                                       expense_group=group, expected_version=version if version is not None else existing["version"],invoices=invoices,files=invoice_files+payments,application_note=application_note,draft=draft)
         except Exception:
             for item in saved:
                 (store.files / item["stored_name"]).unlink(missing_ok=True)
@@ -1852,7 +1944,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         except ValueError as error:
             raise HTTPException(400,str(error)) from None
         item = store.verify_finance_invoice(app_id,actor,payload.get('status'),payload.get('note'),
-            version=payload.get('version'),revision=payload.get('revision'),fields=fields)
+                version=payload.get('version'),revision=payload.get('revision'),fields=fields,file_id=payload.get('file_id'))
         if not item:
             raise HTTPException(409,'申请或查验记录已变化，请刷新后重试')
         return {'item':public_application(request,item)}
@@ -1939,6 +2031,9 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         group = "、".join(item["groups"]) if item["groups"] else "未分组"
         identity = item["username"] + (f"({item['user_note']})" if item["user_note"] else "")
         label = "发票" if file_item["kind"] == "invoice" else "支付记录"
+        siblings = [file for file in item['files'] if file['kind']==file_item['kind']]
+        if len(siblings)>1:
+            label += '-' + str(next(index for index,file in enumerate(siblings,1) if file['id']==file_item['id']))
         suffix = Path(file_item["stored_name"]).suffix.lower() or ".bin"
         return f"{_safe_component(group)}_{_safe_component(identity)}_{_safe_component(item['project'])}_{label}{suffix}"
 
@@ -1963,9 +2058,12 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         return output.getvalue()
 
     @router.get("/api/finance/applications/{app_id}/download")
-    def download_finance_file(app_id: str, request: Request, kind: str, event_id: Optional[str] = None):
+    def download_finance_file(app_id: str, request: Request, kind: str, event_id: Optional[str] = None, file_id: Optional[str] = None):
         item = get_allowed_application(request, app_id, event_id)
-        file_item = next((entry for entry in item["files"] if entry["kind"] == kind), None)
+        choices = [entry for entry in item['files'] if entry['kind']==kind]
+        if not file_id and len(choices)>1:
+            raise HTTPException(400,'请选择要下载的附件')
+        file_item = next((entry for entry in choices if not file_id or entry['id']==file_id),None)
         if not file_item:
             raise HTTPException(404, "未找到文件")
         path = store.files / file_item["stored_name"]
@@ -1977,12 +2075,15 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
     @router.get('/api/finance/applications/{app_id}/attachment-preview')
     async def preview_finance_attachment(app_id: str, request: Request, event_id: Optional[str] = None,
                                       kind: Literal['invoice','payment'] = 'invoice',
-                                      page: Optional[int] = Query(None,ge=1,le=5), thumbnail: bool = False):
+                                      page: Optional[int] = Query(None,ge=1,le=5), thumbnail: bool = False, file_id: Optional[str] = None):
         from .finance_previews import attachment_preview
         import subprocess
         item = get_allowed_application(request,app_id,event_id)
         label = '发票' if kind == 'invoice' else '支付记录'
-        file = next((entry for entry in item['files'] if entry['kind']==kind),None)
+        choices = [entry for entry in item['files'] if entry['kind']==kind]
+        if not file_id and len(choices)>1:
+            raise HTTPException(400,'请选择要预览的附件')
+        file = next((entry for entry in choices if not file_id or entry['id']==file_id),None)
         if not file:
             raise HTTPException(404,f'未找到{label}附件')
         source = store.files/file['stored_name']
@@ -1999,6 +2100,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
             reference = event_id or next((event['id'] for event in store.finance_history(app_id)
                 if event['version']==item['version']),None)
             base = f'/api/finance/applications/{quote(app_id,safe="")}/attachment-preview?kind={kind}&'
+            if file_id:
+                base += 'file_id='+quote(file_id,safe='')+'&'
             if reference:
                 base += 'event_id='+quote(reference,safe='')+'&'
             return JSONResponse({'pages':[dict(size,src=base+f'page={index}',thumbnail=base+f'page={index}&thumbnail=true')

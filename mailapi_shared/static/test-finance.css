@@ -18,6 +18,31 @@ body.test-ui-features #view-finance { padding-top:0; }
   color:var(--fin-text); font-size:14px; line-height:1.5; font-weight:400;
 }
 #view-finance * { box-sizing:border-box; }
+#view-finance .fin-attachment-cards { display:flex; gap:10px; overflow-x:auto; padding:2px 2px 8px; scroll-snap-type:x proximity; }
+#view-finance .fin-attachment-card { position:relative; flex:0 0 218px; min-width:0; border:1px solid var(--fin-line); border-radius:10px; background:var(--fin-panel); scroll-snap-align:start; }
+#view-finance .fin-attachment-card.is-active { border-color:var(--fin-accent); box-shadow:0 0 0 1px var(--fin-accent); background:var(--fin-accent-bg); }
+#view-finance .fin-attachment-card > [role="tab"], #view-finance .fin-payment-card > div { display:flex; flex-direction:column; align-items:flex-start; gap:7px; width:100%; min-height:112px; padding:14px 38px 14px 14px; border:0; background:transparent; text-align:left; white-space:normal; }
+#view-finance .fin-attachment-card strong { font-weight:600; }
+#view-finance .fin-attachment-card span { font-size:12px; color:var(--fin-muted); }
+#view-finance .fin-attachment-card .fin-attachment-name { display:block; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#view-finance .fin-attachment-card .fin-attachment-remove { position:absolute; top:7px; right:7px; min-height:28px; width:28px; padding:0; border:0; background:transparent; font-size:20px; }
+#view-finance .fin-attachment-add { flex:0 0 104px; flex-direction:column; border-style:dashed; min-height:112px; }
+#view-finance .fin-attachment-add > span { font-size:25px; }
+#view-finance .fin-invoice-total { display:flex; justify-content:space-between; gap:14px; padding:14px 16px; border:1px solid var(--fin-line); border-radius:10px; background:var(--fin-soft); }
+#view-finance .fin-invoice-total strong { margin-left:8px; font-size:19px; font-variant-numeric:tabular-nums; }
+#view-finance .fin-invoice-breakdown { margin:18px 0; }
+#view-finance .fin-invoice-breakdown h4 { margin-bottom:10px; }
+#view-finance .fin-invoice-breakdown table { min-width:490px; width:100%; }
+#view-finance .fin-invoice-breakdown tfoot { background:var(--fin-soft); font-weight:600; }
+#view-finance .fin-preview-attachment + .fin-preview-attachment { margin-top:20px; padding-top:16px; border-top:1px solid var(--fin-line); }
+#view-finance .fin-check-picker { display:grid; gap:7px; margin:12px 0; }
+@media(max-width:680px) {
+  #view-finance .fin-invoice-breakdown table { min-width:0; table-layout:fixed; }
+  #view-finance .fin-invoice-breakdown th, #view-finance .fin-invoice-breakdown td { padding:8px 5px; white-space:normal; overflow-wrap:anywhere; font-size:11px; }
+  #view-finance .fin-invoice-breakdown thead th:first-child { width:42px; }
+  #view-finance .fin-invoice-breakdown thead th:nth-child(3) { width:68px; }
+  #view-finance .fin-invoice-breakdown thead th:last-child { width:80px; }
+}
 #view-finance [hidden] { display:none !important; }
 #view-finance h2, #view-finance h3, #view-finance p { margin:0; }
 #view-finance h2 { font-size:21px; font-weight:600; letter-spacing:normal; }

@@ -18,7 +18,7 @@ LOGIN_ATTEMPTS_PER_IP = 30
 MAX_LOGIN_BUCKETS = 10_000
 SMALL_BODY_LIMIT = 8192
 BODY_LIMIT = 1024 * 1024
-FINANCE_BODY_LIMIT = 22 * 1024 * 1024
+FINANCE_BODY_LIMIT = 102 * 1024 * 1024
 
 
 def client_ip(scope):
@@ -113,7 +113,7 @@ class BodyLimitMiddleware:
         if scope["path"] == "/api/admin/codex-tip-images":
             limit = 9 * 1024 * 1024
         elif (scope["path"].startswith(("/api/finance/applications", "/api/finance/drafts/")) or scope["path"] == "/api/admin/finance/applications") and scope["method"] in {"POST", "PUT"}:
-            # Two 10 MB files plus multipart headers and form fields.
+            # Five invoices and five payment records, 10 MB each, plus form headers.
             limit = FINANCE_BODY_LIMIT
         length = Headers(scope=scope).get("content-length")
         if length is not None:
@@ -129,7 +129,7 @@ class BodyLimitMiddleware:
                 return
         body = bytearray()
         try:
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(120 if limit == FINANCE_BODY_LIMIT else 15):
                 while True:
                     message = await receive()
                     if message["type"] == "http.disconnect":

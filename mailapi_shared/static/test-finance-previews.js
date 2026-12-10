@@ -31,16 +31,24 @@ window.FinancePreviews = (() => {
     }
     function select(kind){for(const panel of panels){const active=panel.kind===kind;panel.section.hidden=!active;panel.tab.setAttribute('aria-selected',String(active));panel.tab.tabIndex=active?0:-1;}}
     select(kinds[0]);
-    await Promise.all(panels.map(({section,kind})=>renderAttachment(section,item,event,kind,seq,request)));
+    await Promise.all(panels.map(async({section,kind})=>{
+      const files=item.files.filter(file=>file.kind===kind);
+      for(const [index,file] of files.entries()){
+        if(request.signal.aborted||seq!==sequence)return;
+        const attachment=document.createElement('article');attachment.className='fin-preview-attachment';section.append(attachment);
+        await renderAttachment(attachment,item,event,kind,seq,request,file,index,files.length);
+      }
+    }));
   }
-  async function renderAttachment(host,item,event,kind,seq,request){
+  async function renderAttachment(host,item,event,kind,seq,request,file,index,count){
     const labels=kind==='payment'?{heading:'支付记录预览',loading:'正在加载支付记录预览…',zoom:'放大支付记录',thumbnail:'支付记录缩略图',full:'支付记录大图',error:'支付记录预览加载失败，请下载原文件查看'}:
       {heading:'发票预览',loading:'正在加载发票预览…',zoom:'放大发票',thumbnail:'发票缩略图',full:'发票大图',error:'发票预览加载失败，请下载原文件查看'};
-    const heading=document.createElement('h4');heading.textContent=t(labels.heading);host.append(heading);
+    const heading=document.createElement('h4');heading.textContent=t(labels.heading)+(count>1?` · ${index+1} / ${count}`:'');host.append(heading);
+    if(count>1){const name=document.createElement('p');name.className='fin-secondary';name.textContent=file.original_name;host.append(name);}
     const status=document.createElement('p');status.className='fin-secondary';status.setAttribute('role','status');
     status.textContent=t(labels.loading);host.append(status);
     try{
-      const response=await fetch(`/api/finance/applications/${encodeURIComponent(item.id)}/attachment-preview?kind=${kind}${event?'&event_id='+encodeURIComponent(event.id):''}`,{cache:'no-store',signal:request.signal});
+      const response=await fetch(`/api/finance/applications/${encodeURIComponent(item.id)}/attachment-preview?kind=${kind}${event?'&event_id='+encodeURIComponent(event.id):''}${count>1?'&file_id='+encodeURIComponent(file.id):''}`,{cache:'no-store',signal:request.signal});
       const data=await response.json();if(!response.ok)throw new Error(typeof data.detail==='string'?t(data.detail):t(labels.error));
       if(request.signal.aborted||seq!==sequence||!dialog.open)return;
       const grid=document.createElement('div');grid.className='fin-invoice-thumbnails';host.append(grid);

@@ -4,12 +4,12 @@ window.FinanceDrafts = (() => {
   let adapter, current=null, baseline='', savedFiles={}, restored={}, timer, saving=null, submitting=false, conflict=false;
   let items=[], leaveDecision=null, restoring=false;
   const fileIds=new WeakMap();let fileSequence=0;
-  const file=kind=>$(kind==='invoice'?'finance-invoice':'finance-payment').files[0]||restored[kind];
-  const snapshot=()=>({fields:adapter.read(),files:{invoice:file('invoice'),payment:file('payment')}});
-  const fingerprint=value=>JSON.stringify([value.fields,...['invoice','payment'].map(kind=>{
-    const valueFile=value.files[kind];if(!valueFile)return null;
-    if(!fileIds.has(valueFile))fileIds.set(valueFile,++fileSequence);return fileIds.get(valueFile);
-  })]);
+  const files=kind=>window.FinanceInvoices?.files?window.FinanceInvoices.files(kind):[...$(kind==='invoice'?'finance-invoice':'finance-payment').files].map((file,index)=>({key:index?kind+'-'+index:kind,file}));
+  const file=kind=>files(kind)[0]?.file||restored[kind];
+  const snapshot=()=>({fields:adapter.read(),files:{invoice:files('invoice'),payment:files('payment')}});
+  const fingerprint=value=>JSON.stringify([value.fields,...['invoice','payment'].map(kind=>value.files[kind].map(({key,file})=>{
+    if(!fileIds.has(file))fileIds.set(file,++fileSequence);return [key,fileIds.get(file)];
+  }))]);
   const dirty=()=>!!current&&fingerprint(snapshot())!==baseline;
   const message=(text,error=false)=>{ $('fin-draft-status').textContent=t(text);$('fin-draft-status').classList.toggle('fin-feedback',error); };
   async function api(url,options={}) {
@@ -36,7 +36,12 @@ window.FinanceDrafts = (() => {
     if(conflict)throw new Error(t('草稿已在其他页面更新，请关闭后重新打开草稿'));
     const value=snapshot(),key=fingerprint(value),entry=current;
     const body=new FormData();body.set('fields',JSON.stringify(value.fields));body.set('revision',entry.revision);
-    for(const kind of ['invoice','payment'])if(value.files[kind]&&value.files[kind]!==savedFiles[kind])body.set(kind==='invoice'?'invoice':'payment_record',value.files[kind]);
+    for(const kind of ['invoice','payment']){
+      const prior=new Map((savedFiles[kind]||[]).map(entry=>[entry.key,entry.file]));
+      const uploads=value.files[kind].filter(entry=>prior.get(entry.key)!==entry.file);
+      for(const entry of uploads)body.append(kind==='invoice'?'invoice':'payment_record',entry.file);
+      body.set(kind==='invoice'?'invoice_keys':'payment_keys',JSON.stringify(uploads.map(entry=>entry.key)));
+    }
     message('正在保存草稿…');
     const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),30000);
     saving=(async()=>{
@@ -88,12 +93,14 @@ window.FinanceDrafts = (() => {
       const {item}=await api('/api/finance/drafts/'+encodeURIComponent(id));
       const files={};
       await Promise.all(item.files.map(async info=>{
-        const response=await fetch(`/api/finance/drafts/${encodeURIComponent(id)}/files/${info.kind}?revision=${item.revision}`,{cache:'no-store'});
+        const response=await fetch(`/api/finance/drafts/${encodeURIComponent(id)}/files/${info.kind}?revision=${item.revision}${info.id?'&file_id='+encodeURIComponent(info.id):''}`,{cache:'no-store'});
         if(!response.ok)throw new Error(t('草稿附件恢复失败，请重新打开草稿'));
-        files[info.kind]=new File([await response.blob()],info.original_name,{type:info.content_type});
+        const file=new File([await response.blob()],info.original_name,{type:info.content_type});
+        files[info.kind+':'+(info.slot||info.kind)]=file;
+        if(!((info.kind==='invoice'?'invoices':'payments') in item.fields))files[info.kind]=file;
       }));
       await adapter.restore(item.fields,files);
-      current={id:item.id,revision:item.revision};restored=files;savedFiles={...files};conflict=false;
+      current={id:item.id,revision:item.revision};restored=files;savedFiles=snapshot().files;conflict=false;
       baseline=fingerprint(snapshot());remember(id);message(window.SitePreview?.readOnly?'只读预览，不会保存草稿修改':'草稿已恢复，请核对后提交');
       $('fin-drafts-dialog').close();$('fin-draft-list-status').textContent='';
     }catch(error){$('fin-draft-list-status').textContent=error.message;if(!$('fin-drafts-dialog').open)$('fin-drafts-dialog').showModal();}

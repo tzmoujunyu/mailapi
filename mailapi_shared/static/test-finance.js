@@ -77,11 +77,13 @@ const financeController = (() => {
     });
   }
   function fileLink(item, kind, event=null) {
-    const file = (item.files || []).find(file => file.kind === kind);
-    if (!file) return `<span class="fin-secondary" data-ui-text>${t('未上传')}</span>`;
-    const url = `/api/finance/applications/${encodeURIComponent(item.id)}/download?kind=${kind}${event ? `&event_id=${encodeURIComponent(event.id)}` : ''}`;
-    const label = kind === 'payment' ? '支付记录' : /\.pdf$/i.test(file.original_name) ? 'PDF 发票' : '图片发票';
-    return `<a class="fin-file" title="${html(file.original_name)}" href="${url}"><span data-ui-text>${t(label)}</span> ↓</a>`;
+    const files = (item.files || []).filter(file => file.kind === kind);
+    if (!files.length) return `<span class="fin-secondary" data-ui-text>${t('未上传')}</span>`;
+    return files.map((file,index)=>{
+      const url = `/api/finance/applications/${encodeURIComponent(item.id)}/download?kind=${kind}${event ? `&event_id=${encodeURIComponent(event.id)}` : ''}${files.length>1?'&file_id='+encodeURIComponent(file.id):''}`;
+      const label = kind === 'payment' ? '支付记录' : /\.pdf$/i.test(file.original_name) ? 'PDF 发票' : '图片发票';
+      return `<a class="fin-file" title="${html(file.original_name)}" href="${url}"><span data-ui-text>${t(label)}${files.length>1?' '+(index+1):''}</span> ↓</a>`;
+    }).join(' ');
   }
   function emptyResults(title) {
     const active = $('fin-search').value.trim() || $('fin-status').value !== (tab === 'review' ? 'pending' : 'all')
@@ -295,15 +297,15 @@ const financeController = (() => {
     $('finance-project').value=item?.project || '';
     $('finance-note').value=item?.application_note || '';
     $('finance-invoice').required=!item;
-    $('fin-invoice-label').textContent=t(item?'发票（不选则保留原文件）':'发票（必选）');
+    $('fin-invoice-label').textContent=t('发票（必选，最多 5 张）');
     $('finance-dialog-title').textContent=t(item ? item.status==='rejected'?'修改并重提':'编辑报销申请':proxyActive?'替用户提交申请':'提交报销申请');
     $('finance-submit').textContent=t(item ? item.status==='rejected'?'修改并重提':'保存修改':'提交申请');
-    $('finance-file-hint').textContent=t(item?'支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。不选择文件则保留原文件。':'支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。');
+    $('finance-file-hint').textContent=t('发票和支付记录各最多 5 个文件；支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。');
     for(const kind of ['invoice','payment']) {
       const existing=item?.files?.find(file=>file.kind===kind);
       $('fin-'+kind+'-name').textContent=existing?.original_name || '';
       $('fin-'+kind+'-name').title=existing?.original_name || '';
-      $('fin-'+kind+'-prompt').textContent=t(existing ? (kind==='invoice'?'保留现有发票 / 替换':'保留现有支付记录 / 替换') : (kind==='invoice'?'＋ 选择发票 · PDF / JPG / PNG / WebP':'＋ 选择支付记录'));
+      $('fin-'+kind+'-prompt').textContent=t(kind==='invoice'?'＋ 添加发票 · 最多 5 张':'＋ 添加支付记录 · 最多 5 个');
     }
     applicationGroups(proxyActive?[]:groups,item);
     show('finance-dialog');
@@ -314,7 +316,7 @@ const financeController = (() => {
   function draftFields() {
     return {project:$('finance-project').value,application_note:$('finance-note').value,expense_group_id:$('fin-expense-group').value,
       payer_user_id:proxyActive?$('fin-payer-user').value:'',on_behalf:proxyActive,application_id:$('finance-edit-id').value,version:$('finance-version').value,
-      invoice_fields:Object.fromEntries(['number','code','date','total','check_code'].map(key=>[key,$('fin-inv-'+key.replace('_','-')).value]))};
+      ...(window.FinanceInvoices?.draft?window.FinanceInvoices.draft():{invoice_fields:Object.fromEntries(['number','code','date','total','check_code'].map(key=>[key,$('fin-inv-'+key.replace('_','-')).value]))})};
   }
   async function restoreDraft(fields, files) {
     await load();
@@ -332,6 +334,7 @@ const financeController = (() => {
     }
     $('finance-project').value=fields.project;$('finance-note').value=fields.application_note;
     if([...$('fin-expense-group').options].some(option=>option.value===fields.expense_group_id))$('fin-expense-group').value=fields.expense_group_id;
+    if(window.FinanceInvoices?.restoreDraft){window.FinanceInvoices.restoreDraft(fields,files);return;}
     for(const [kind,file] of Object.entries(files)){
       $('fin-'+kind+'-name').textContent=file.name;$('fin-'+kind+'-name').title=file.name;
       $('fin-'+kind+'-prompt').textContent=t(kind==='invoice'?'保留现有发票 / 替换':'保留现有支付记录 / 替换');
@@ -360,7 +363,7 @@ const financeController = (() => {
       const currentEvent=data.items.find(event=>event.version===item?.version);
       const summary=item?`<section class="fin-detail-summary"><h4 data-i18n-skip>${html(item.project)}</h4><dl>${[['申请编号',item.id],['付款人',identity(item)],['费用归属',item.expense_group_name],['金额',currency(cents(item))],['状态',t(names[item.status])],['提交时间',date(item.created_at)]].map(([label,value])=>`<div><dt>${t(label)}</dt><dd data-i18n-skip>${label==='付款人'?payer(item):html(value)}</dd></div>`).join('')}</dl>${applicationNote(item.application_note)}<div class="actions">${fileLink(item,'invoice',currentEvent)} ${item.files?.some(file=>file.kind==='payment')?fileLink(item,'payment',currentEvent):`<span class="fin-secondary">${t('未上传支付记录')}</span>`}</div></section>`:'';
       const events=data.items.map(event=>`<article class="fin-event"><strong>${event.supersedes_event_id ? ui('再审核')+' · '+ui(names[event.previous_status])+' → ' : ''}${ui(names[event.action] || event.action)} · v${event.version}</strong><small class="muted"> ${html(date(event.created_at))}</small><p data-i18n-skip>${html(event.actor_name)} · ${html(event.snapshot.project)} · ${html(money(cents(event.snapshot)))} · ${html(event.snapshot.expense_group_name)}</p>${event.note?`<p data-i18n-skip>${html(event.note)}</p>`:''}${applicationNote(event.snapshot.application_note)}<div class="actions">${fileLink(event.snapshot,'invoice',event)} ${fileLink(event.snapshot,'payment',event)}</div></article>`).join('');
-      $('fin-detail-content').innerHTML=`<div class="fin-detail-information">${summary}<section class="fin-detail-history"><h4>${t('操作历史')}</h4>${events}</section></div><section id="fin-detail-previews" aria-label="${t('申请附件')}"></section>`;
+      $('fin-detail-content').innerHTML=`<div class="fin-detail-information">${summary}${window.FinanceInvoices?.breakdown?.(item)||''}<section class="fin-detail-history"><h4>${t('操作历史')}</h4>${events}</section></div><section id="fin-detail-previews" aria-label="${t('申请附件')}"></section>`;
       if(admin&&!window.SitePreview?.readOnly&&item?.payer_user_id){
         const profile=document.createElement('details');profile.className='fin-payer-profile';
         profile.innerHTML=`<summary>${t('付款人财务个人信息')}</summary><p class="fin-secondary">${t('显示付款人当前保存的信息；身份复核对本次会话有效 10 分钟。')}</p><div role="status"></div>`;
@@ -441,6 +444,7 @@ const financeController = (() => {
   $('finance-dialog').addEventListener('close',()=>{payerAbort?.abort();payerSequence++;proxyActive=false;payers=[];$('fin-payer-user').replaceChildren();$('fin-payer-search').value='';});
   $('fin-new-notice').addEventListener('click',()=>openNoticeForm());
   for(const kind of ['invoice','payment']) $(kind==='invoice'?'finance-invoice':'finance-payment').addEventListener('change',event=>{
+    if(window.FinanceInvoices?.files)return;
     const name=event.target.files[0]?.name || '';
     $('fin-'+kind+'-name').textContent=name;
     $('fin-'+kind+'-name').title=name;
@@ -530,7 +534,11 @@ const financeController = (() => {
     for(const [key,field] of [['project','finance-project'],['expense_group_id','fin-expense-group'],['application_note','finance-note']])form.set(key,$(field).value);
     if(id)form.set('version',$('finance-version').value);
     if(window.FinanceInvoices)form.set('invoice_fields',JSON.stringify(window.FinanceInvoices.getFields()));
-    for(const [key,field,kind] of [['invoice','finance-invoice','invoice'],['payment_record','finance-payment','payment']]){const file=window.FinanceDrafts?.file(kind)||$(field).files[0];if(file){if(file.size>10*1024*1024)throw new Error(t('单个报销文件不能超过 10 MB'));form.set(key,file);}}
+    for(const [key,field,kind] of [['invoice','finance-invoice','invoice'],['payment_record','finance-payment','payment']]){
+      const files=window.FinanceInvoices?.files?window.FinanceInvoices.files(kind).map(entry=>entry.file):[window.FinanceDrafts?.file(kind)||$(field).files[0]].filter(Boolean);
+      for(const file of files){if(file.size>10*1024*1024)throw new Error(t('单个报销文件不能超过 10 MB'));form.append(key,file);}
+    }
+    if(window.FinanceInvoices?.paymentIds)form.set('payment_ids',JSON.stringify(window.FinanceInvoices.paymentIds()));
     try {
       const draft=await window.FinanceDrafts?.beforeSubmit();if(draft){form.set('draft_id',draft.id);form.set('draft_revision',draft.revision);}
       await request((proxyActive?'/api/admin/finance/applications':'/api/finance/applications')+(id?`/${encodeURIComponent(id)}`:''),{method:id?'PUT':'POST',body:form});
