@@ -82,8 +82,34 @@
   }
   function codes(values) {
     if (!values?.length) return;
-    const view = modal('请保存恢复码', '<p>恢复码只显示这一次。每个只能使用一次；使用时仍需先验证密码，且只能重新绑定验证方式。请保存在离线安全位置，不要发送给他人。</p><pre></pre><form><label><input type="checkbox" required>我已保存在安全位置</label><div class="account-profile-actions"><button type="submit">完成</button></div></form>', {closable:false});
+    const view = modal('请保存恢复码', '<p>恢复码仅在生成时显示和下载。仅在通行密钥或验证器无法使用时使用，仍需先验证网站密码。使用后旧验证方式和整批旧恢复码会失效，请重新绑定并保存新码。请保存在安全位置，不要发送给他人。</p><pre></pre><button type="button" data-download-codes class="primary">下载恢复码（TXT）</button><p data-download-message class="account-profile-hint" role="status" aria-live="polite"></p><form><label><input type="checkbox" required>我已保存在安全位置</label><div class="account-profile-actions"><button type="submit">完成</button></div></form>', {closable:false});
     view.querySelector('pre').textContent = values.join('\n');
+    let downloadUrl;
+    const releaseDownload = () => { if (downloadUrl) { URL.revokeObjectURL(downloadUrl); downloadUrl = null; } };
+    view.addEventListener('close', releaseDownload, {once:true});
+    view.querySelector('[data-download-codes]').addEventListener('click', () => {
+      const message = view.querySelector('[data-download-message]');
+      let link;
+      try {
+        releaseDownload();
+        const username = node('profile-username')?.textContent.trim();
+        const text = ['MILVLG 账户恢复码（请保密）', `网站：${location.origin}`,
+          ...(username && username !== '—' ? [`账户：${username}`] : []), `保存时间：${new Date().toISOString()}`, '',
+          view.querySelector('pre').textContent, '', '使用方法：',
+          '1. 在上述网站登录页输入用户名，选择“无法验证？恢复验证方式”。',
+          '2. 输入网站密码，再输入其中一条完整恢复码。',
+          '3. 重新绑定通行密钥或验证器，保存新生成的恢复码。', '',
+          '恢复码不能直接进入业务页面。使用后旧验证方式和整批旧恢复码会失效。',
+          '重新生成恢复码也会让旧码全部失效。请妥善保管，不要发送给他人。', ''].join('\r\n');
+        downloadUrl = URL.createObjectURL(new Blob(['\ufeff', text], {type:'text/plain;charset=utf-8'}));
+        link = document.createElement('a'); link.href = downloadUrl;
+        link.download = `MILVLG-recovery-codes-${location.host.replace(/[^a-zA-Z0-9.-]/g, '-')}-${new Date().toISOString().slice(0,10)}.txt`;
+        view.append(link); link.click();
+        message.textContent = '已发起下载，请确认文件已保存后勾选。'; message.dataset.error = 'false';
+      } catch {
+        releaseDownload(); message.textContent = '未能发起下载，请重试，或手动保存上方恢复码。'; message.dataset.error = 'true';
+      } finally { link?.remove(); }
+    });
     view.addEventListener('cancel', event => event.preventDefault());
     view.querySelector('form').addEventListener('submit', event => { event.preventDefault(); view.close(); });
     values.fill('');

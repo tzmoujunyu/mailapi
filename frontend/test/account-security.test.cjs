@@ -28,6 +28,81 @@ function setup(t, {enabled = true, state = {}, api} = {}) {
   return {w, d, calls, status, el:id => d.getElementById(id)};
 }
 
+async function recoveryDownload(t) {
+  const values = ['11111111-22222222-33333333-44444444', 'aaaaaaaa-bbbbbbbb-cccccccc-dddddddd'];
+  const expected = [...values], downloads = [], blobs = [], revoked = [];
+  let status;
+  const app = setup(t, {state:{enforced:true, totp:true, recovery_remaining:10}, api:async url =>
+    url === '/api/auth/security/manage' ? {recovery_codes:values} : status});
+  status = app.status;
+  const {w,d,el} = app;
+  el('profile-username').textContent = 'fixture-user';
+  w.SiteSecurity.confirmIdentity = async () => ({verification_ticket:'fixture-proof'});
+  w.Blob = Blob;
+  w.URL.createObjectURL = blob => { blobs.push(blob); return `blob:fixture-${blobs.length}`; };
+  w.URL.revokeObjectURL = url => revoked.push(url);
+  w.HTMLAnchorElement.prototype.click = function() { downloads.push({href:this.href, filename:this.download}); };
+  w.eval(read('account-security.js')); await tick();
+  el('security-regenerate').click(); await tick(); await tick();
+  return {...app, expected, values, downloads, blobs, revoked, dialog:d.querySelector('.account-security-dialog')};
+}
+
+test('recovery download contains the shown codes and account instructions without new requests or storage', async t => {
+  const {w,d,calls,dialog,expected,values,downloads,blobs,revoked} = await recoveryDownload(t);
+  assert.ok(dialog.open);
+  assert.equal(dialog.querySelector('pre').textContent,expected.join('\n'));
+  assert.ok(values.every(value => value === ''),'the response array is cleared after rendering');
+  const requestsBefore = calls.length;
+  const download = dialog.querySelector('[data-download-codes]');
+  assert.equal(download.type,'button'); download.click();
+  assert.equal(downloads.length,1);
+  assert.match(downloads[0].filename,/^MILVLG-recovery-codes-localhost-8001-\d{4}-\d\d-\d\d\.txt$/);
+  assert.equal(blobs[0].type,'text/plain;charset=utf-8');
+  const text = await blobs[0].text();
+  for(const code of expected) assert.ok(text.includes(code));
+  assert.match(text,/网站：http:\/\/localhost:8001/);
+  assert.match(text,/账户：fixture-user/);
+  assert.match(text,/网站密码/); assert.match(text,/旧验证方式和整批旧恢复码会失效/);
+  assert.doesNotMatch(text,/fixture-proof/);
+  assert.equal(calls.length,requestsBefore);
+  assert.equal(w.localStorage.length,0); assert.equal(w.sessionStorage.length,0);
+  assert.equal(dialog.querySelector('input[type="checkbox"]').checked,false);
+  assert.equal(dialog.open,true,'starting a download does not acknowledge successful saving');
+  download.click(); assert.deepEqual(revoked,['blob:fixture-1']);
+  assert.equal(dialog.querySelectorAll('a[download]').length,0);
+  dialog.querySelector('input').checked = true;
+  dialog.querySelector('form').requestSubmit();
+  assert.deepEqual(revoked,['blob:fixture-1','blob:fixture-2']);
+  assert.equal(d.querySelector('.account-security-dialog'),null);
+  assert.ok(expected.every(code => !d.body.textContent.includes(code)));
+});
+
+test('failed recovery download preserves the shown codes for retry and does not auto-confirm saving', async t => {
+  const {w,dialog,expected,downloads} = await recoveryDownload(t);
+  const create = w.URL.createObjectURL;
+  w.URL.createObjectURL = () => { throw new Error('unavailable'); };
+  dialog.querySelector('[data-download-codes]').click();
+  assert.equal(downloads.length,0);
+  assert.match(dialog.querySelector('[data-download-message]').textContent,/未能发起下载/);
+  assert.equal(dialog.querySelector('[data-download-message]').dataset.error,'true');
+  assert.equal(dialog.querySelector('pre').textContent,expected.join('\n'));
+  assert.equal(dialog.querySelector('input').checked,false);
+  assert.equal(dialog.open,true);
+  w.URL.createObjectURL = create;
+  dialog.querySelector('[data-download-codes]').click();
+  assert.equal(downloads.length,1);
+  assert.equal(dialog.querySelector('[data-download-message]').dataset.error,'false');
+});
+
+test('leaving the account page clears recovery code text and revokes its temporary download', async t => {
+  const {w,d,dialog,revoked,expected} = await recoveryDownload(t);
+  dialog.querySelector('[data-download-codes]').click();
+  w.dispatchEvent(new w.Event('pagehide'));
+  assert.deepEqual(revoked,['blob:fixture-1']);
+  assert.equal(d.querySelector('.account-security-dialog'),null);
+  assert.ok(expected.every(code => !d.body.textContent.includes(code)));
+});
+
 test('fresh identity confirmation returns only a one-use proof and clears entered passwords', async t => {
   const {w,d,calls} = setup(t);
   const result = w.SiteSecurity.confirmIdentity('profile.update', '请确认身份'); await tick();

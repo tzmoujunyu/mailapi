@@ -49,7 +49,7 @@
         password:recovering ? '先验证网站密码，再使用一次性恢复码。' : '输入当前账户的网站密码。',
         totp:'密码已通过。输入验证器中的 6 位动态验证码。',
         passkey:verifiedPassword ? '密码已通过，请继续使用已绑定的通行密钥。' : '使用已绑定的通行密钥，也可以选择其他方式。',
-        recovery:'恢复码仅用于重新绑定验证方式，不能直接进入业务页面。', done:'正在进入网站…',
+        recovery:'恢复码仅用于重新绑定验证方式。提交后旧验证方式和整批旧恢复码将失效，重新绑定后才能进入网站。', done:'正在进入网站…',
       }[step];
       let alternative = '';
       if (step === 'passkey') alternative = verifiedPassword ? flow?.totp ? '使用验证器' : '' : '使用密码登录';

@@ -72,6 +72,7 @@
 .account-security-dialog input[type="checkbox"] { width:16px; height:16px; display:inline; margin-right:8px; accent-color:var(--theme-link,#5346eb); vertical-align:middle; }
 .account-security-dialog .account-otp-input { height:48px; text-align:center; font-size:22px; font-variant-numeric:tabular-nums; letter-spacing:.4em; }
 .account-security-dialog [role="status"] { color:var(--theme-danger-text,#b91c1c); font-size:13px; overflow-wrap:anywhere; }
+.account-security-dialog [data-download-message][data-error="false"] { color:var(--theme-muted); }
 .account-security-dialog .account-dialog-close { position:absolute; top:18px; right:18px; min-height:30px; width:30px; padding:6px; border:0; box-shadow:none; background:transparent; color:var(--theme-muted); }
 .account-dialog-close svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; }
 .account-device-options { display:grid; gap:10px; padding:16px; margin-top:20px; border:1px solid var(--theme-border); border-radius:8px; background:var(--theme-page-bg); color:var(--theme-muted); font-size:13px; }
