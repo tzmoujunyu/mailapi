@@ -9,6 +9,7 @@ let editingGroup = null;
 let batchResource = null;
 let batchSaving = false;
 let loadVersion = 0;
+let accountPage = 1, accountSort = '', accountDescending = false, accountGlobalQuery = '', accountMatchCount = 0;
 const byId = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const tags = values => values.length ? values.map(value => `<span class="tag">${escapeHtml(value)}</span>`).join('') : '<span class="muted" data-ui-text>暂无</span>';
@@ -122,15 +123,64 @@ function renderGroupOverview(groupMembers, resourceNames) {
     </td></tr></tfoot>`;
 }
 
-function render() {
-  byId('users').innerHTML = users.map(user => {
+function renderUsers() {
+  const normalize = value => String(value || '').normalize('NFKC').toLocaleLowerCase();
+  const localTerms = normalize(byId('accounts-search').value).trim().split(/\s+/).filter(Boolean);
+  const globalTerms = normalize(accountGlobalQuery).trim().split(/\s+/).filter(Boolean);
+  const role = byId('accounts-role').value, groupId = byId('accounts-group').value;
+  const memberships = new Map(users.map(user => [user.id, groups.filter(group => group.member_ids.includes(user.id))]));
+  const matches = users.filter(user => {
+    const assigned = memberships.get(user.id), text = normalize([user.username, user.note, roleNames[user.role], user.must_change_password ? '需修改初始密码' : '正常', ...assigned.map(group => group.name)].join(' '));
+    return [...localTerms, ...globalTerms].every(term => text.includes(term)) && (!role || user.role === role)
+      && (!groupId || (groupId === 'ungrouped' ? !assigned.length : assigned.some(group => group.id === groupId)));
+  });
+  if (accountSort) matches.sort((a, b) => String(accountSort === 'role' ? roleNames[a.role] : a.username).localeCompare(
+    String(accountSort === 'role' ? roleNames[b.role] : b.username), 'zh-CN', {numeric:true, sensitivity:'base'}) * (accountDescending ? -1 : 1));
+  const size = [10,25,50,100].includes(Number(byId('accounts-size').value)) ? Number(byId('accounts-size').value) : 25;
+  const pages = Math.max(1, Math.ceil(matches.length / size));
+  accountPage = Math.max(1, Math.min(accountPage, pages)); accountMatchCount = matches.length;
+  byId('users').innerHTML = matches.slice((accountPage - 1) * size, accountPage * size).map(user => {
     const actions = currentUser.role === 'admin' && !window.SitePreview?.readOnly ? [`<a href="/preview?user_id=${encodeURIComponent(user.id)}">按此账户预览</a>`] : [];
     if (currentUser.role === 'admin' || user.role === 'user') actions.push(`<button type="button" data-edit-user="${escapeHtml(user.id)}">${user.role === 'admin' ? '编辑备注' : '编辑'}</button>`);
     if (currentUser.role === 'admin' && user.role !== 'admin') actions.push(`<button type="button" class="danger" data-delete-user="${escapeHtml(user.id)}">删除</button>`);
     const displayName = user.note ? `${user.username}（${user.note}）` : user.username;
     const passwordStatus = user.must_change_password ? ' <small class="muted" data-ui-text>需修改初始密码</small>' : '';
-    return `<tr${currentUser.role === 'admin' || user.role === 'user' ? ' data-item-action="[data-edit-user]" title="编辑账户"' : ''}><td>${escapeHtml(displayName)}${passwordStatus}</td><td><span data-ui-text>${roleNames[user.role]}</span></td><td>${tags(groups.filter(group => group.member_ids.includes(user.id)).map(group => group.name))}</td><td><div class="actions">${actions.join('')}</div></td></tr>`;
-  }).join('');
+    return `<tr${currentUser.role === 'admin' || user.role === 'user' ? ' data-item-action="[data-edit-user]" title="编辑账户"' : ''}><td>${escapeHtml(displayName)}${passwordStatus}</td><td class="account-col-role"><span class="account-role" data-ui-text>${roleNames[user.role]}</span></td><td class="account-col-group">${tags(memberships.get(user.id).map(group => group.name))}</td><td class="account-col-status"><span class="account-state${user.must_change_password ? ' account-state-pending' : ''}">${user.must_change_password ? '待修改初始密码' : '正常'}</span></td><td><div class="actions">${actions.join('')}</div></td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="accounts-empty"><span>没有匹配的账户，请调整筛选条件。</span></td></tr>';
+  byId('accounts-count').textContent = matches.length ? `${(accountPage-1)*size+1}–${Math.min(accountPage*size,matches.length)} / ${matches.length} 个账户` : '0 个账户';
+  byId('accounts-page').textContent = `${accountPage} / ${pages}`;
+  byId('accounts-prev').disabled = accountPage === 1;
+  byId('accounts-next').disabled = accountPage === pages;
+  document.querySelectorAll('[data-account-sort]').forEach(button => {
+    const active = button.dataset.accountSort === accountSort;
+    button.closest('th').setAttribute('aria-sort', active ? accountDescending ? 'descending' : 'ascending' : 'none');
+    button.querySelector('span').textContent = active ? accountDescending ? '↓' : '↑' : '↕';
+  });
+}
+
+window.AccessAccounts = {search(query) {
+  if (accountGlobalQuery !== query) { accountGlobalQuery = query; accountPage = 1; if (currentUser) renderUsers(); }
+  return accountMatchCount;
+}};
+for (const id of ['accounts-search', 'accounts-role', 'accounts-group', 'accounts-size']) byId(id).addEventListener(id === 'accounts-search' ? 'input' : 'change', () => { accountPage = 1; renderUsers(); });
+byId('accounts-reset').addEventListener('click', () => {
+  for (const id of ['accounts-search','accounts-role','accounts-group']) byId(id).value = '';
+  accountPage = 1; renderUsers(); byId('accounts-search').focus();
+});
+for (const [id, delta] of [['accounts-prev', -1], ['accounts-next', 1]]) byId(id).addEventListener('click', () => { accountPage += delta; renderUsers(); });
+document.querySelectorAll('[data-account-sort]').forEach(button => button.addEventListener('click', () => {
+  accountDescending = accountSort === button.dataset.accountSort ? !accountDescending : false;
+  accountSort = button.dataset.accountSort; accountPage = 1; renderUsers();
+}));
+document.querySelectorAll('[data-account-column]').forEach(input => input.addEventListener('change', () => {
+  byId('users-table').toggleAttribute('data-hide-' + input.dataset.accountColumn, !input.checked);
+}));
+
+function render() {
+  const groupFilter = byId('accounts-group'), previousGroup = groupFilter.value;
+  groupFilter.innerHTML = '<option value="">全部分组</option><option value="ungrouped">未分组</option>' + groups.map(group => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join('');
+  groupFilter.value = previousGroup;
+  renderUsers();
   const usersById = new Map(users.map(user => [user.id, user]));
   const groupMembers = group => group.member_ids.map(id => usersById.get(id) || { username: '已删除账户' });
   const resourceNames = new Map(resources.map(item => [item.key, `${kindNames[item.kind]} · ${item.name}${item.listed === false ? '（已下架）' : ''}`]));

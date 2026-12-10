@@ -13,6 +13,45 @@ table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 14p
 th, td { padding: 12px; text-align: left; border-bottom: 1px solid var(--theme-border, #e5e7eb); vertical-align: top; overflow-wrap: anywhere; }
 th { background: var(--theme-surface-muted, #f7f8fa); font-size: 13px; }
 tbody tr:last-child td { border-bottom: 0; }
+.accounts-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 18px 0 12px; }
+.accounts-toolbar > input { flex: 1 1 240px; max-width: 420px; }
+.accounts-toolbar input, .accounts-toolbar select, .accounts-pagination select { min-height: 36px; padding: 7px 10px; border: 1px solid var(--theme-border, #e2e8f0); border-radius: 7px; background: var(--theme-surface, #fff); color: var(--theme-text, #172033); font: inherit; font-size: 13px; }
+.accounts-toolbar > input, .accounts-toolbar > select { width: auto; margin: 0; }
+.accounts-toolbar > select { min-width: 140px; }
+.accounts-columns { position: relative; margin-left: auto; }
+.accounts-columns > summary { padding: 8px 12px; border: 1px solid var(--theme-border, #e2e8f0); border-radius: 7px; font-size: 13px; cursor: pointer; }
+.accounts-columns > div { position: absolute; right: 0; top: calc(100% + 6px); min-width: 160px; padding: 6px; border: 1px solid var(--theme-border, #e2e8f0); border-radius: 8px; background: var(--theme-surface, #fff); box-shadow: 0 6px 20px #00000014; z-index: 5; }
+.accounts-columns label { display: flex; align-items: center; gap: 9px; padding: 7px; font-size: 13px; }
+.accounts-columns input { width: 15px; height: 15px; min-height: 0; margin: 0; accent-color: var(--theme-focus, #6558ed); }
+.accounts-table-wrap { max-height: 64vh; overflow: auto; border-radius: 9px; }
+#users-table { min-width: 780px; border-collapse: separate; border-spacing: 0; }
+#users-table th { position: sticky; top: 0; z-index: 2; padding: 10px 14px; color: var(--theme-muted, #64748b); font-weight: 500; background: var(--theme-surface-muted, #f8fafc); white-space: nowrap; }
+#users-table td { padding: 14px; vertical-align: middle; }
+#users-table tbody tr:hover td { background: var(--theme-hover, #f8fafc); }
+#users-table th:first-child, #users-table td:first-child { position: sticky; left: 0; min-width: 170px; background: var(--theme-surface, #fff); z-index: 1; }
+#users-table th:first-child { z-index: 3; background: var(--theme-surface-muted, #f8fafc); }
+#users-table th button { display: inline-flex; align-items: center; gap: 12px; padding: 0; border: 0; background: transparent; color: inherit; }
+#users-table th button span { color: var(--theme-subtle, #94a3b8); }
+#users-table .actions { flex-wrap: nowrap; align-items: center; white-space: nowrap; }
+#users-table .actions button, #users-table .actions a { font-size: 12px; }
+#users-table .tag { margin-bottom: 0; border-radius: 5px; }
+.account-role, .account-state { display: inline-flex; padding: 3px 8px; border: 1px solid var(--theme-border, #e2e8f0); border-radius: 5px; font-size: 12px; white-space: nowrap; }
+.account-state { color: var(--theme-success-text, #15803d); background: var(--theme-success-bg, #f0fdf4); border-color: transparent; }
+.account-state-pending { color: var(--theme-warning-text, #a16207); background: var(--theme-warning-bg, #fefce8); }
+#users-table .accounts-empty { position: static; padding: 36px 16px; color: var(--theme-muted, #64748b); text-align: left; }
+#users-table .accounts-empty span { display: block; max-width: 235px; line-height: 1.7; }
+#users-table[data-hide-role] .account-col-role, #users-table[data-hide-group] .account-col-group, #users-table[data-hide-status] .account-col-status { display: none; }
+.accounts-pagination, .accounts-pagination > div, .accounts-pagination label { display: flex; align-items: center; gap: 10px; }
+.accounts-pagination { justify-content: space-between; flex-wrap: wrap; margin-top: 14px; color: var(--theme-muted, #64748b); font-size: 13px; }
+.accounts-pagination select { width: 66px; }
+.accounts-pagination button:disabled { cursor: default; }
+@media (max-width: 680px) {
+  .accounts-toolbar > input { max-width: none; flex-basis: 100%; }
+  .accounts-toolbar select { flex: 1 1 calc(50% - 4px); width: calc(50% - 4px); min-width: 0; max-width: none; }
+  .accounts-pagination > div { flex-wrap: wrap; justify-content: space-between; width: 100%; }
+  .accounts-pagination label { flex: 1 0 100%; }
+  .accounts-table-wrap { max-height: 60vh; }
+}
 .group-overview { text-align: center; }
 .overview-heading { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .group-overview .table-wrap { margin: 18px auto 0; border: 0; border-radius: 8px; max-height: min(64vh, 640px); overflow: auto; overscroll-behavior: contain; }

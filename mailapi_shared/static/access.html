@@ -54,7 +54,15 @@
         <section id="users-panel" class="management-panel" role="tabpanel" aria-labelledby="users-tab">
           <div class="section-head"><h2>账户管理</h2><div class="actions"><button id="add-user" type="button" class="primary">创建账户</button><button id="batch-users" type="button">批量</button><button id="scan-initial-password" type="button">检测统一初始密码</button></div></div>
           <p class="muted">用户按所属分组使用资源。admin 和普通管理员可创建账户和管理分组；财务管理员负责财务管理；仅 admin 可删除账户、调整角色或重置管理员密码。</p>
-          <div class="table-wrap" tabindex="0" role="region" aria-label="账户列表，可横向滚动"><table><thead><tr><th>用户名</th><th>角色</th><th>所属分组</th><th>操作</th></tr></thead><tbody id="users" data-search-scope="账户管理" data-search-tab="users-tab"></tbody></table></div>
+          <div class="accounts-toolbar" role="search" aria-label="筛选账户">
+            <input id="accounts-search" type="search" aria-label="搜索用户名、备注或分组" placeholder="搜索用户名、备注或分组…" autocomplete="off">
+            <select id="accounts-role" aria-label="筛选账户角色"><option value="">全部角色</option><option value="user">用户</option><option value="manager">普通管理员</option><option value="finance_manager">财务管理员</option><option value="admin">admin</option></select>
+            <select id="accounts-group" aria-label="筛选所属分组"><option value="">全部分组</option></select>
+            <button id="accounts-reset" type="button">重置</button>
+            <details class="accounts-columns"><summary>显示列</summary><div><label><input type="checkbox" data-account-column="role" checked>角色</label><label><input type="checkbox" data-account-column="group" checked>所属分组</label><label><input type="checkbox" data-account-column="status" checked>账户状态</label></div></details>
+          </div>
+          <div class="table-wrap accounts-table-wrap" tabindex="0" role="region" aria-label="账户列表，可横向滚动"><table id="users-table"><thead><tr><th scope="col" aria-sort="none"><button type="button" data-account-sort="username">用户名 <span aria-hidden="true">↕</span></button></th><th scope="col" class="account-col-role" aria-sort="none"><button type="button" data-account-sort="role">角色 <span aria-hidden="true">↕</span></button></th><th scope="col" class="account-col-group">所属分组</th><th scope="col" class="account-col-status">账户状态</th><th scope="col">操作</th></tr></thead><tbody id="users" data-search-scope="账户管理" data-search-tab="users-tab"></tbody></table></div>
+          <div class="accounts-pagination"><span id="accounts-count" role="status" aria-live="polite"></span><div><label>每页<select id="accounts-size" aria-label="每页账户数"><option value="10">10</option><option value="25" selected>25</option><option value="50">50</option><option value="100">100</option></select></label><button id="accounts-prev" type="button" aria-label="上一页账户">上一页</button><span id="accounts-page"></span><button id="accounts-next" type="button" aria-label="下一页账户">下一页</button></div></div>
         </section>
         <section id="groups-panel" class="management-panel" role="tabpanel" aria-labelledby="groups-tab" aria-hidden="true" inert>
           <div class="section-head"><h2>Group 分组</h2><div class="actions"><button id="batch-resources" type="button">批量分配</button><button id="add-group" type="button" class="primary">创建分组</button></div></div>
