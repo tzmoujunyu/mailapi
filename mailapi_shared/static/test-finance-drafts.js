@@ -128,7 +128,7 @@ window.FinanceDrafts = (() => {
   $('fin-drafts-open').addEventListener('click',()=>{$('fin-draft-list-status').textContent='';$('fin-drafts-dialog').showModal();load().catch(error=>{$('fin-draft-list-status').textContent=error.message;});});
   $('finance-form').addEventListener('input',schedule);$('finance-form').addEventListener('change',schedule);
   document.addEventListener('finance:invoice-filled',schedule);
-  $('finance-dialog').addEventListener('cancel',event=>{event.preventDefault();close();});
+  $('finance-dialog').addEventListener('cancel',event=>{if(event.target!==event.currentTarget)return;event.preventDefault();close();});
   $('finance-dialog').addEventListener('close',reset);
   window.addEventListener('beforeunload',event=>{if(!window.SitePreview?.readOnly&&(dirty()||saving||submitting)){event.preventDefault();event.returnValue='';}});
   async function close(){if(await decideLeave())$('finance-dialog').close();}

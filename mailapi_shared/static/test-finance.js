@@ -300,7 +300,7 @@ const financeController = (() => {
     $('fin-invoice-label').textContent=t('发票（必选，最多 5 张）');
     $('finance-dialog-title').textContent=t(item ? item.status==='rejected'?'修改并重提':'编辑报销申请':proxyActive?'替用户提交申请':'提交报销申请');
     $('finance-submit').textContent=t(item ? item.status==='rejected'?'修改并重提':'保存修改':'提交申请');
-    $('finance-file-hint').textContent=t('发票和支付记录各最多 5 个文件；支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。');
+    $('finance-file-hint').textContent=t('申请总金额不超过 10000 元。发票和支付记录各最多 5 个文件；支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。');
     for(const kind of ['invoice','payment']) {
       const existing=item?.files?.find(file=>file.kind===kind);
       $('fin-'+kind+'-name').textContent=existing?.original_name || '';

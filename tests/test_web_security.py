@@ -254,6 +254,19 @@ class WebSecurityTests(unittest.TestCase):
             self.assertIn("no-store", response.headers["cache-control"])
             login.assert_not_called()
 
+    def test_invoice_recognition_and_preview_accept_file_sized_bodies_with_a_bounded_limit(self):
+        @self.app.post('/api/finance/invoices/{operation}')
+        async def upload(request: Request):
+            return {'bytes':len(await request.body())}
+        with TestClient(self.app) as client:
+            for operation in ('analyze','preview'):
+                path='/api/finance/invoices/'+operation
+                response=client.post(path,content=b'x'*(2*1024*1024))
+                self.assertEqual(response.status_code,200)
+                self.assertEqual(response.json()['bytes'],2*1024*1024)
+                self.assertEqual(client.post(path,content=b'',headers={'Content-Length':str(11*1024*1024+1)}).status_code,413)
+            self.assertEqual(client.post('/api/finance/invoices/unrelated',content=b'x'*(2*1024*1024)).status_code,413)
+
     def test_only_trusted_socket_peer_can_supply_public_proxy_headers(self):
         @self.app.get("/peer")
         def peer(request: Request):

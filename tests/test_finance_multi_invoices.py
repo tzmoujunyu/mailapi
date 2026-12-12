@@ -73,6 +73,27 @@ class MultipleInvoiceTests(unittest.TestCase):
         response=self.create([fields(3,'1000.00'),fields(4,'1.00')],payment=True,contents=[b'new-3',b'new-4'])
         self.assertEqual(response.status_code,201,response.text)
 
+    def test_total_limit_includes_exactly_ten_thousand_and_rejects_one_more_cent_atomically(self):
+        response=self.create([fields(1,'6000.00'),fields(2,'4000.00')],payment=True)
+        self.assertEqual(response.status_code,201,response.text)
+        item=response.json()['item']
+        self.assertEqual(item['amount_cents'],1_000_000)
+        before=set(self.store.files.iterdir())
+        response=self.create([fields(3,'6000.00'),fields(4,'4000.01')],payment=True,contents=[b'limit-3',b'limit-4'])
+        self.assertEqual(response.status_code,400,response.text)
+        self.assertEqual(response.json()['detail'],'申请总金额不能超过 10000 元')
+        self.assertEqual(set(self.store.files.iterdir()),before)
+        history=self.store.finance_history(item['id'])
+        response=self.client.put(f"/api/finance/applications/{item['id']}",headers={'x-test-user':'alice-id'},
+            data={'project':'超额修改','version':'1','invoice_fields':json.dumps([
+                {'file_id':row['file_id'],'fields':{**row['fields'],'total':total}}
+                for row,total in zip(item['invoices'],['6000.00','4000.01'])])})
+        self.assertEqual(response.status_code,400,response.text)
+        self.assertEqual(response.json()['detail'],'申请总金额不能超过 10000 元')
+        self.assertEqual(self.store.finance_application(item['id'])['version'],1)
+        self.assertEqual(self.store.finance_history(item['id']),history)
+        self.assertEqual(set(self.store.files.iterdir()),before)
+
     def test_duplicate_in_the_same_application_or_in_a_secondary_invoice_is_rejected(self):
         for entries, contents in (([fields(1),fields(1)],[b'a',b'b']),([fields(1),fields(2)],[b'a',b'a'])):
             response=self.create(entries,contents=contents)

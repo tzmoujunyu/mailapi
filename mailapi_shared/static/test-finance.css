@@ -28,6 +28,14 @@ body.test-ui-features #view-finance { padding-top:0; }
 #view-finance .fin-attachment-card .fin-attachment-remove { position:absolute; top:7px; right:7px; min-height:28px; width:28px; padding:0; border:0; background:transparent; font-size:20px; }
 #view-finance .fin-attachment-add { flex:0 0 104px; flex-direction:column; border-style:dashed; min-height:112px; }
 #view-finance .fin-attachment-add > span { font-size:25px; }
+#view-finance .fin-attachment-card .fin-drop-label { display:none; }
+#finance-dialog.is-file-drag::before { content:""; position:fixed; inset:0; z-index:2; background:#0f172a99; pointer-events:none; }
+#finance-dialog.is-file-drag #fin-invoice-cards { position:relative; z-index:3; }
+#finance-dialog.is-file-drag .fin-attachment-card { border:2px dashed var(--fin-accent); background:var(--fin-panel); }
+#finance-dialog.is-file-drag .fin-attachment-card.is-drop-target { background:var(--fin-accent-bg); border-style:solid; box-shadow:0 0 0 3px var(--fin-accent); }
+#finance-dialog.is-file-drag .fin-attachment-card :is(.fin-attachment-name,.fin-attachment-action) { display:none; }
+#finance-dialog.is-file-drag .fin-attachment-card .fin-drop-label { display:block; color:var(--fin-accent); font-size:14px; font-weight:600; }
+#view-finance #fin-inv-editor:disabled { opacity:.55; }
 #view-finance .fin-invoice-total { display:flex; justify-content:space-between; gap:14px; padding:14px 16px; border:1px solid var(--fin-line); border-radius:10px; background:var(--fin-soft); }
 #view-finance .fin-invoice-total strong { margin-left:8px; font-size:19px; font-variant-numeric:tabular-nums; }
 #view-finance .fin-invoice-breakdown { margin:18px 0; }

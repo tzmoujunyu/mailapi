@@ -54,7 +54,7 @@ async function setup(t,{drafts=new Map(),active='',admin=false,preview=false}={}
   w.fc.start(admin,'admin');await w.fc.load();await tick();await tick();
   const input=(id,value)=>{el(id).value=value;el(id).dispatchEvent(new w.Event('input',{bubbles:true}));};
   const open=()=>{el('finance-open-form').click();if(admin)el('fin-apply-self').click();};
-  const upload=(id,name)=>{const value=new w.File(['attachment'],name,{type:'application/pdf'});Object.defineProperty(el(id),'files',{configurable:true,value:[value]});el(id).dispatchEvent(new w.Event('change',{bubbles:true}));return value;};
+  const upload=(id,name)=>{if(id==='finance-invoice'&&w.FinanceInvoices.draft().invoices.every(entry=>entry.file_id||w.FinanceInvoices.files('invoice').some(file=>file.key===entry.key)))el('fin-invoice-cards').querySelector('[data-invoice-add]').click();const value=new w.File(['attachment'],name,{type:'application/pdf'});Object.defineProperty(el(id),'files',{configurable:true,value:[value]});el(id).dispatchEvent(new w.Event('change',{bubbles:true}));return value;};
   return {w,el,requests,drafts,input,open,upload,fail:value=>fail=value,hold:value=>hold=value};
 }
 const autosave=()=>new Promise(resolve=>setTimeout(resolve,50));
@@ -89,6 +89,18 @@ test('unsaved cancel and Escape offer stay, save-and-close, and discard; saved d
   assert.equal(f.el('fin-draft-leave-dialog').open,true);f.el('fin-draft-stay').click();await tick();assert.equal(f.el('finance-dialog').open,true);
   const close=f.w.FinanceDrafts.close();await tick();f.el('fin-draft-discard-changes').click();await close;assert.equal(f.el('finance-dialog').open,false);
   f.open();f.input('finance-project','保存后关闭');await autosave();await f.w.FinanceDrafts.close();assert.equal(f.el('fin-draft-leave-dialog').open,false);
+});
+test('cancelling either file picker never closes the reimbursement dialog or opens a leave prompt',async t=>{
+  const f=await setup(t);f.open();
+  f.el('finance-invoice').click=()=>{};f.el('fin-invoice-cards').querySelector('[data-invoice-select]').click();
+  for(const id of ['finance-invoice','finance-payment']){
+    f.el(id).dispatchEvent(new f.w.Event('cancel',{bubbles:true}));await tick();
+    assert.equal(f.el('finance-dialog').open,true);assert.equal(f.el('fin-draft-leave-dialog').open,false);
+  }
+  f.input('finance-project','取消选择后保留');
+  f.el('finance-invoice').dispatchEvent(new f.w.Event('cancel',{bubbles:true}));await tick();
+  assert.equal(f.el('finance-dialog').open,true);assert.equal(f.el('fin-draft-leave-dialog').open,false);
+  assert.equal(f.el('finance-project').value,'取消选择后保留');assert.equal(f.w.FinanceInvoices.draft().invoices.length,1);
 });
 test('failed autosave guards refresh and closing; retry saves before closing without losing fields',async t=>{
   const f=await setup(t);f.open();f.fail(true);f.input('finance-note','断网时保留');await autosave();
@@ -150,4 +162,18 @@ test('all invoice and payment files survive refresh and text edits do not reuplo
   assert.equal(last.getAll('invoice').length,0);assert.equal(last.getAll('payment_record').length,0);
   restored.el('fin-payment-cards').querySelector('[data-payment-remove]').click();await autosave();
   assert.equal(Object.keys(f.drafts.get(id).blobs).filter(key=>key.startsWith('payment:')).length,1);
+});
+
+test('blank invoice windows survive draft restore but are excluded from submission',async t=>{
+  const f=await setup(t);f.open();f.input('finance-project','保留空白窗口');f.input('fin-expense-group','g1');f.upload('finance-invoice','invoice.pdf');await tick();await tick();
+  f.input('fin-inv-number','20261124000000000001');f.input('fin-inv-date','2026-11-24');f.input('fin-inv-total','600.00');
+  f.el('fin-invoice-cards').querySelector('[data-invoice-add]').click();await autosave();
+  const id=[...f.drafts.keys()][0],restored=await setup(t,{drafts:f.drafts,active:id});
+  assert.equal(restored.w.FinanceInvoices.draft().invoices.length,2);assert.equal(restored.w.FinanceInvoices.files('invoice').length,1);
+  assert.equal(restored.el('fin-inv-confirm').checked,false);restored.el('fin-inv-confirm').checked=true;
+  restored.el('fin-invoice-cards').querySelectorAll('[data-invoice-select]')[1].click();
+  assert.equal(restored.el('finance-form').checkValidity(),true);
+  restored.el('finance-form').dispatchEvent(new restored.w.Event('submit',{cancelable:true}));await tick();await tick();
+  const form=restored.requests.find(([url,o])=>url==='/api/finance/applications'&&o.method==='POST')[1].body;
+  assert.equal(form.getAll('invoice').length,1);assert.equal(JSON.parse(form.get('invoice_fields')).length,1);
 });

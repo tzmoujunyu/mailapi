@@ -112,6 +112,8 @@ class BodyLimitMiddleware:
         limit = SMALL_BODY_LIMIT if scope["path"] in {"/login", "/api/auth/login"} else BODY_LIMIT
         if scope["path"] == "/api/admin/codex-tip-images":
             limit = 9 * 1024 * 1024
+        elif scope["path"] in {"/api/finance/invoices/analyze", "/api/finance/invoices/preview"}:
+            limit = 11 * 1024 * 1024
         elif (scope["path"].startswith(("/api/finance/applications", "/api/finance/drafts/")) or scope["path"] == "/api/admin/finance/applications") and scope["method"] in {"POST", "PUT"}:
             # Five invoices and five payment records, 10 MB each, plus form headers.
             limit = FINANCE_BODY_LIMIT

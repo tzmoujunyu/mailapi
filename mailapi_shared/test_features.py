@@ -46,6 +46,7 @@ MAX_FINANCE_NOTE = 500
 MAX_FINANCE_FILE_BYTES = 10 * 1024 * 1024
 MAX_FINANCE_ATTACHMENTS = 5
 MAX_FINANCE_AMOUNT_CENTS = 100_000_000
+MAX_FINANCE_APPLICATION_CENTS = 1_000_000
 API_KEY_PATTERN = re.compile(r"^(?:mk_|sk-)[A-Za-z0-9_-]{24,256}$")
 
 
@@ -1255,14 +1256,14 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
     def application_amount(invoices, payments):
         try:
             amounts = [_parse_amount(entry['fields']['total']) for entry in invoices]
-            cents = sum(amounts)
-            if cents > MAX_FINANCE_AMOUNT_CENTS:
-                raise TestFeatureError('申请合计金额不能超过 1000000.00')
         except TestFeatureError:
             raise TestFeatureError('价税合计须大于 0 且不超过 1000000.00') from None
+        cents = sum(amounts)
+        if cents > MAX_FINANCE_APPLICATION_CENTS:
+            raise TestFeatureError('申请总金额不能超过 10000 元')
         if any(amount >= 100_000 for amount in amounts):
             if not any((store.files / file['stored_name']).is_file() and (store.files / file['stored_name']).stat().st_size > 0 for file in payments):
-                raise TestFeatureError('单张发票价税合计满 1000 元，必须上传支付记录')
+                raise TestFeatureError('若至少一张发票的金额≥1000元，必须提交支付记录')
         return cents
 
     @router.get("/test-features")
@@ -1751,6 +1752,27 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
     def finance_payers(request: Request):
         actor = require_finance_admin(request)
         return {'items': request.app.state.site_accounts.finance_payers(actor['id'])}
+
+    @router.post('/api/finance/invoices/preview')
+    async def preview_uploaded_invoice(request: Request, invoice: UploadFile = File(...)):
+        from base64 import b64encode
+        from .finance_previews import attachment_preview
+        import subprocess
+        current_user(request)
+        saved = await save_finance_uploads([('invoice',invoice)])
+        try:
+            with tempfile.TemporaryDirectory(prefix='.invoice-preview-',dir=store.root) as temporary:
+                async with preview_limiter:
+                    directory,pages = await anyio.to_thread.run_sync(lambda: attachment_preview(
+                        store.files/saved[0]['stored_name'],Path(temporary),'pages'))
+                return JSONResponse({'pages':[dict(size,src='data:image/png;base64,'+
+                    b64encode((directory/f'{index}.png').read_bytes()).decode('ascii'))
+                    for index,size in enumerate(pages,1)]},headers={'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff'})
+        except (subprocess.SubprocessError,OSError,ValueError):
+            raise HTTPException(422,'无法预览此发票；PDF 预览最多支持 5 页') from None
+        finally:
+            for file in saved:
+                (store.files/file['stored_name']).unlink(missing_ok=True)
 
     @router.post('/api/finance/invoices/analyze')
     async def analyze_finance_invoice(request: Request, invoice: Optional[UploadFile] = File(None), app_id: Optional[str] = Form(None), file_id: Optional[str] = Form(None)):
