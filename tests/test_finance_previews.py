@@ -21,6 +21,50 @@ class FinancePreviewTests(unittest.TestCase):
             image.save(output,format='PDF' if pdf else 'PNG',save_all=pdf,append_images=[image]*(pages-1) if pdf else [])
             return output.getvalue()
 
+    def test_uploaded_pdf_preview_uses_private_temporary_images_without_persisting_files(self):
+        from base64 import b64decode
+        self.validation_patcher.stop()
+        before=set(self.store.files.iterdir())
+        with patch('mailapi_shared.finance_invoices.recognize_file',side_effect=AssertionError('Preview must not run OCR')):
+            response=self.client.post('/api/finance/invoices/preview',headers={'x-test-user':'alice-id'},
+                files={'invoice':('../../untrusted.pdf',self.image(pdf=True,pages=2),'application/octet-stream')})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertIn('no-store',response.headers['cache-control'])
+        self.assertEqual(len(response.json()['pages']),2)
+        for page in response.json()['pages']:
+            self.assertTrue(page['src'].startswith('data:image/png;base64,'))
+            with Image.open(io.BytesIO(b64decode(page['src'].split(',',1)[1]))) as image:
+                self.assertEqual(image.size,(page['width'],page['height']))
+        self.assertEqual(set(self.store.files.iterdir()),before)
+        self.assertEqual(list(self.store.root.glob('.invoice-preview-*')),[])
+
+    def test_uploaded_preview_rejects_bad_content_and_oversized_pdfs_without_residue(self):
+        self.validation_patcher.stop()
+        before=set(self.store.files.iterdir())
+        for content in (b'<html>not a PDF</html>',self.image(pdf=True,pages=6),b'x'*(10*1024*1024+1)):
+            response=self.client.post('/api/finance/invoices/preview',headers={'x-test-user':'alice-id'},
+                files={'invoice':('invoice.pdf',content,'application/pdf')})
+            self.assertIn(response.status_code,(400,422),response.text)
+            self.assertEqual(set(self.store.files.iterdir()),before)
+            self.assertEqual(list(self.store.root.glob('.invoice-preview-*')),[])
+
+    def test_uploaded_preview_cleans_up_after_renderer_failure(self):
+        before=set(self.store.files.iterdir())
+        with patch('mailapi_shared.finance_previews.attachment_preview',side_effect=ValueError('render failed')):
+            response=self.client.post('/api/finance/invoices/preview',files={'invoice':('invoice.pdf',b'fixture','application/pdf')})
+        self.assertEqual(response.status_code,422,response.text)
+        self.assertEqual(set(self.store.files.iterdir()),before)
+        self.assertEqual(list(self.store.root.glob('.invoice-preview-*')),[])
+
+    def test_uploaded_preview_requires_a_session_before_saving_any_attachment(self):
+        self.site.users['anonymous']={}
+        with patch('mailapi_shared.finance_uploads.validated_type') as validate:
+            response=self.client.post('/api/finance/invoices/preview',headers={'x-test-user':'anonymous'},
+                files={'invoice':('invoice.pdf',b'fixture','application/pdf')})
+        self.assertEqual(response.status_code,401)
+        validate.assert_not_called()
+        self.assertEqual(list(self.store.files.iterdir()),[])
+
     def file(self, content, pdf=False, kind='invoice'):
         key=secrets.token_hex(12);name=key+('.pdf' if pdf else '.png')
         (self.store.files/name).write_bytes(content)

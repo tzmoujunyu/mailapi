@@ -416,7 +416,8 @@ test('entering preview replaces the document so administrator shell state cannot
   await router.ready;
   await settle();
   const header = w.document.querySelector('.test-ui-header');
-  const link = w.document.querySelector('#users a[href="/preview?user_id=alice"]');
+  w.document.querySelector('[data-account-details="alice"]').click();
+  const link = w.document.querySelector('#account-summary-preview[href="/preview?user_id=alice"]');
   assert.ok(link);
   link.click();
   await settle(); await settle();
@@ -483,6 +484,8 @@ test('account information joins persistent navigation and unsaved edits can stop
   assert.equal(w.location.pathname, '/account');
   const student=w.document.getElementById('profile-student');
   assert.equal(student.value, '0012345');
+  assert.equal(w.document.getElementById('account-finance-form').hidden,true);
+  w.document.getElementById('profile-edit').click();
   student.value='unsaved';student.dispatchEvent(new w.Event('input'));
   let leaving=router.navigate('/');await settle();
   assert.equal(w.document.getElementById('profile-leave-dialog').open,true);

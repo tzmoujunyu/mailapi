@@ -30,7 +30,12 @@ const apiController = (() => {
   }
   function showTab(name) {
     activeTab = name;
-    document.querySelectorAll('[data-api-tab]').forEach(node => node.setAttribute('aria-pressed',String(node.dataset.apiTab === name)));
+    document.querySelectorAll('[data-api-tab]').forEach(node => {
+      const selected = node.dataset.apiTab === name;
+      node.setAttribute('aria-pressed', String(selected));
+      node.setAttribute('aria-selected', String(selected));
+      node.tabIndex = selected ? 0 : -1;
+    });
     document.querySelectorAll('[data-api-panel]').forEach(node => { node.hidden = node.dataset.apiPanel !== name; });
     apiRecordsController.activate(name);
     window.ApiFlowView?.activate(name);
@@ -67,7 +72,7 @@ const apiController = (() => {
       const expiry=row.expired_at===-1?t('永不'):typeof row.expired_at==='number'?new Date(row.expired_at*1000).toLocaleDateString(document.documentElement.lang==='en'?'en-US':'zh-CN'):'—';
       const copy=row.can_copy?`<button type="button" class="api-icon-button api-key-inline-copy" data-copy-key="${esc(row.id)}" title="${esc(t('复制密钥'))}" aria-label="${esc(t('复制密钥')+' '+row.name)}">${icon('copy')}</button>`:'';
       return `<tr${row.can_edit?` data-item-action="[data-edit-key]" title="${esc(t('编辑'))}"`:""}><td><span data-i18n-skip>${esc(row.name)}</span><div class="api-key-secret-line"><small data-i18n-skip>${esc(row.key_prefix)}…</small>${copy}</div></td><td><span class="${row.enabled?'api-good':'api-dim'}" data-ui-text>${esc(t(status))}</span></td><td class="api-number">${row.internal_cost?num(row.used_tokens):row.provider==='newapi'?num(row.used_quota):'—'}</td><td><span class="api-key-limits" title="${esc(models)}" data-ui-text>${esc(models)}</span></td><td><span class="api-key-limits" title="${esc(ips)}" data-ui-text>${esc(ipLabel)}</span></td><td class="api-key-time"><small><span>${esc(t('创建时间'))}</span><time title="${esc(date(row.created_at))}" data-i18n-skip>${esc(relative(row.created_at))}</time></small><small><span>${esc(t('最后使用'))}</span><time title="${esc(date(row.last_used_at))}" data-i18n-skip>${esc(relative(row.last_used_at))}</time></small></td><td class="api-key-expiry" data-ui-text>${esc(expiry)}</td><td><div class="api-key-actions">${actions || '—'}</div></td></tr>`;
-    }).join('') || `<tr><td colspan="8" class="api-empty" data-ui-text>${esc(t('没有符合条件的密钥。'))}</td></tr>`;
+    }).join('') || `<tr><td colspan="8"><div class="api-empty-state"><strong>${esc(t(keys.length ? '没有符合条件的密钥。' : '尚未创建 API 密钥'))}</strong><p>${esc(t(keys.length ? '调整关键词或状态筛选后重试。' : '创建密钥后，即可使用本站地址调用模型。'))}</p>${keys.length ? `<button type="button" data-reset-key-filters>${esc(t('清空筛选'))}</button>` : ''}</div></td></tr>`;
     $('api-active-keys').textContent = num(keys.filter(row => row.enabled).length);
     $('dashboard-keys').textContent = keys.filter(row => row.enabled).length;
     apiRecordsController.setKeys(keys);
@@ -241,6 +246,17 @@ const apiController = (() => {
   $('api-copy-key').addEventListener('click',() => copy($('new-api-key').textContent,'api-key-copy-status'));
   $('api-copy-example').addEventListener('click',() => copy($('api-example').textContent,'api-example-status'));
   document.querySelectorAll('[data-api-tab]').forEach(node => node.addEventListener('click',() => tab(node.dataset.apiTab)));
+  document.querySelector('.api-tabs').addEventListener('keydown', event => {
+    const current = event.target.closest('[data-api-tab]');
+    if (!current || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const available = [...document.querySelectorAll('[data-api-tab]')].filter(node => !node.hidden && !node.disabled);
+    const index = available.indexOf(current);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1
+      : (index + (event.key === 'ArrowRight' ? 1 : -1) + available.length) % available.length;
+    event.preventDefault();
+    available.forEach((node, position) => { node.tabIndex = position === next ? 0 : -1; });
+    available[next].focus();
+  });
   document.querySelectorAll('[data-api-go]').forEach(node => node.addEventListener('click',() => tab(node.dataset.apiGo)));
   document.querySelectorAll('[data-api-close]').forEach(node => node.addEventListener('click',() => $(node.dataset.apiClose).close()));
   $('api-channel-dialog').addEventListener('close',() => $('api-channel-form').reset());
@@ -258,6 +274,10 @@ const apiController = (() => {
   $('api-refresh').addEventListener('click',async () => { const button = $('api-refresh'); button.disabled = true; message('api-key-status',''); try { await Promise.all([load(),isAdmin && activeTab==='settings' ? loadAdmin() : null]); } catch(error) { message('api-key-status',error.message); } finally { button.disabled = false; } });
   async function keyAction(event) {
     const button=event.target.closest('button');
+    if (button?.hasAttribute('data-reset-key-filters')) {
+      $('api-key-search').value = ''; $('api-key-filter').value = 'all';
+      renderKeys(); $('api-key-search').focus(); return;
+    }
     if(!button || button.disabled)return;
     if(button.dataset.moreKey){
       const row=keys.find(row=>row.id===button.dataset.moreKey);if(!row)return;

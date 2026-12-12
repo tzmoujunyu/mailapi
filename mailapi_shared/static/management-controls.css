@@ -1,0 +1,39 @@
+/* Shared form treatment; dedicated editors and security dialogs keep their layouts. */
+dialog.management-dialog {
+  --dialog-pad: 24px;
+  padding: var(--dialog-pad);
+  border-color: var(--theme-border, #e2e8f0);
+  border-radius: 12px;
+  color: var(--theme-text, #172033);
+  background: var(--theme-surface, #fff);
+  box-shadow: 0 20px 70px #0f172a33;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.management-dialog::backdrop { background: #0f172a70; backdrop-filter: blur(3px); }
+.management-dialog h2 { margin: 0 0 20px; font-size: 19px; letter-spacing: -.025em; line-height: 1.4; }
+.management-dialog :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  border-radius: 8px;
+  border: 1px solid var(--theme-border-strong, #cbd5e1);
+  background: var(--theme-surface, #fff);
+  color: var(--theme-text, #172033);
+  box-shadow: 0 1px 2px #0f172a08;
+}
+.management-dialog :is(button, input, select, textarea):focus-visible,
+.test-ui-access .table-wrap:focus-visible {
+  outline: 2px solid var(--theme-focus, #6366f1);
+  outline-offset: 3px;
+}
+.management-dialog button { border-radius: 8px; }
+.management-dialog form > .dialog-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--dialog-pad));
+  z-index: 2;
+  margin: 20px calc(-1 * var(--dialog-pad)) calc(-1 * var(--dialog-pad));
+  padding: 16px var(--dialog-pad);
+  border-top: 1px solid var(--theme-border, #e2e8f0);
+  background: var(--theme-surface, #fff);
+}
+.management-dialog .dialog-actions button { min-height: 36px; }
+.management-dialog form[aria-busy="true"] button[type="submit"] { cursor: progress; }
+@media (max-width: 680px) { dialog.management-dialog { --dialog-pad: 18px; } }

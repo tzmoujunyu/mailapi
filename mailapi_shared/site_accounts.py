@@ -285,8 +285,28 @@ class SiteAccountStore:
 
     def list_users(self, actor_id):
         with self._lock:
-            self._administrator(self._data, actor_id)
-            return [self._public(user, include_note=True, include_status=True) for user in self._data["users"].values()]
+            actor = self._administrator(self._data, actor_id)
+            items = []
+            for user in self._data["users"].values():
+                item = self._public(user, include_note=True, include_status=True)
+                if actor["role"] == "admin":
+                    profile = user.get("finance_profile", {})
+                    student = profile.get("student_number", "")
+                    card = profile.get("bank_card_number", "")
+                    bank = profile.get("bank_name", "")
+                    item["profile_summary"] = {
+                        "has_student_number": bool(student), "has_bank_card": bool(card), "has_bank_name": bool(bank),
+                        "student_number_masked": student[:2] + "*" * min(6, len(student)-4) + student[-2:] if len(student) > 4 else "*" * len(student),
+                        "bank_card_masked": "•••• " + card[-4:] if card else "",
+                        "bank_name_masked": bank[:4] + "…" if len(bank) > 4 else "已填写" if bank else "",
+                        "updated_at": profile.get("updated_at"),
+                    }
+                    security = user.get("account_security", {})
+                    item["security_summary"] = {"totp_enabled": bool(user.get("totp_secret")),
+                        "passkey_count": len(security.get("passkeys", [])),
+                        "recovery_configured": bool(security.get("recovery_codes"))}
+                items.append(item)
+            return items
 
     def require_admin(self, actor_id):
         with self._lock:

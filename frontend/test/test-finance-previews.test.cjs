@@ -106,3 +106,27 @@ test('late preview responses never populate a closed dialog and failures leave t
   w.fetch=async()=>({ok:false,json:async()=>({detail:'无法预览此发票，请下载原文件查看；PDF 预览最多支持 5 页'})});
   await w.FinancePreviews.render(item);assert.match(host.textContent,/下载原文件/);assert.equal(link.getAttribute('href'),'/download');
 });
+
+test('local PDF uses private rendered pages and image previews revoke temporary URLs on close',async t=>{
+  const {w,calls,viewers}=setup(t),owner=w.document.getElementById('finance-dialog');owner.open=true;
+  const revoked=[],blobs=[];w.URL.createObjectURL=blob=>{blobs.push(blob);return 'blob:local-'+blobs.length;};w.URL.revokeObjectURL=url=>revoked.push(url);
+  await w.FinancePreviews.openFile({file:new w.File(['pdf'],'invoice.pdf',{type:''}),owner});
+  assert.equal(calls[0][0],'/api/finance/invoices/preview');assert.equal(calls[0][1].method,'POST');
+  assert.equal(calls[0][1].body.get('invoice').name,'invoice.pdf');assert.equal(viewers[0].options.dataSource.length,2);
+  assert.equal(w.document.querySelector('iframe'),null);viewers[0].close();assert.equal(owner.open,true);
+  w.Image=class{async decode(){}naturalWidth=1600;naturalHeight=900;};
+  await w.FinancePreviews.openFile({file:new w.File(['image'],'invoice.png',{type:'image/png'}),owner});
+  assert.equal(viewers[1].options.dataSource[0].width,1600);assert.equal(viewers[1].options.dataSource[0].src,'blob:local-1');
+  assert.equal(calls.length,1);owner.close();assert.equal(viewers[1].open,false);assert.deepEqual(revoked,['blob:local-1']);
+});
+
+test('retained invoices preview through the scoped attachment endpoint and discard late responses',async t=>{
+  const {w,calls,viewers}=setup(t),owner=w.document.getElementById('finance-dialog');owner.open=true;
+  await w.FinancePreviews.openFile({appId:'app/1',fileId:'file+2',owner});
+  assert.equal(calls[0][0],'/api/finance/applications/app%2F1/attachment-preview?kind=invoice&file_id=file%2B2');
+  assert.equal(viewers[0].options.dataSource.length,2);w.FinancePreviews.reset();
+  let done;w.fetch=()=>new Promise(resolve=>{done=resolve;});
+  const pending=w.FinancePreviews.openFile({appId:'app-1',fileId:'old',owner});owner.close();
+  done({ok:true,json:async()=>({pages:[{src:'/late',width:100,height:100}]})});await pending;
+  assert.equal(viewers.length,1);assert.equal(w.document.getElementById('fin-invoice-viewer').open,false);
+});

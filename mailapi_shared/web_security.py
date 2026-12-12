@@ -18,7 +18,7 @@ LOGIN_ATTEMPTS_PER_IP = 30
 MAX_LOGIN_BUCKETS = 10_000
 SMALL_BODY_LIMIT = 8192
 BODY_LIMIT = 1024 * 1024
-FINANCE_BODY_LIMIT = 22 * 1024 * 1024
+FINANCE_BODY_LIMIT = 102 * 1024 * 1024
 
 
 def client_ip(scope):
@@ -50,13 +50,14 @@ class UICompressionMiddleware:
 
 
 class LoginThrottle:
-    def __init__(self):
+    def __init__(self, *, account_limit=LOGIN_ATTEMPTS_PER_ACCOUNT, ip_limit=LOGIN_ATTEMPTS_PER_IP):
         self._lock = threading.Lock()
         self._buckets = {}
+        self.account_limit, self.ip_limit = account_limit, ip_limit
 
     def begin(self, address, username):
         name = username.strip().lower()[:64] if isinstance(username, str) else ""
-        limits = (("ip", address, LOGIN_ATTEMPTS_PER_IP), ("user", name, LOGIN_ATTEMPTS_PER_ACCOUNT))
+        limits = (("ip", address, self.ip_limit), ("user", name, self.account_limit))
         now = time.monotonic()
         with self._lock:
             pending = {}
@@ -111,8 +112,10 @@ class BodyLimitMiddleware:
         limit = SMALL_BODY_LIMIT if scope["path"] in {"/login", "/api/auth/login"} else BODY_LIMIT
         if scope["path"] == "/api/admin/codex-tip-images":
             limit = 9 * 1024 * 1024
+        elif scope["path"] in {"/api/finance/invoices/analyze", "/api/finance/invoices/preview"}:
+            limit = 11 * 1024 * 1024
         elif (scope["path"].startswith(("/api/finance/applications", "/api/finance/drafts/")) or scope["path"] == "/api/admin/finance/applications") and scope["method"] in {"POST", "PUT"}:
-            # Two 10 MB files plus multipart headers and form fields.
+            # Five invoices and five payment records, 10 MB each, plus form headers.
             limit = FINANCE_BODY_LIMIT
         length = Headers(scope=scope).get("content-length")
         if length is not None:
@@ -128,7 +131,7 @@ class BodyLimitMiddleware:
                 return
         body = bytearray()
         try:
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(120 if limit == FINANCE_BODY_LIMIT else 15):
                 while True:
                     message = await receive()
                     if message["type"] == "http.disconnect":

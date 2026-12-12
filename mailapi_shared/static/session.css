@@ -2,14 +2,25 @@
 .site-session strong { background: var(--theme-warning-bg, #fef3c7); padding: 3px 7px; border-radius: 4px; }
 .site-session a { color: var(--theme-link, #1d4ed8); text-decoration: none; }
 .site-session .site-session-actions { margin-left: auto; display: flex; gap: 8px; }
-.site-session button, .site-password button { border: 1px solid var(--theme-border-strong, #c7ced6); background: var(--theme-surface, white); color: var(--theme-text, #1f2937); border-radius: 5px; padding: 5px 9px; font: inherit; cursor: pointer; }
-.site-password { width: min(400px, calc(100vw - 24px)); padding: 22px; border: 1px solid var(--theme-border-strong, #c7ced6); border-radius: 8px; color: var(--theme-text, #1f2937); }
-.site-password::backdrop { background: var(--theme-backdrop, #11182770); }
-.site-password h2 { font-size: 18px; margin: 0 0 16px; }
-.site-password label { display: grid; gap: 6px; margin: 12px 0; font-size: 14px; }
-.site-password input { min-width: 0; padding: 9px; border: 1px solid var(--theme-border-strong, #c7ced6); border-radius: 5px; font: inherit; }
-.site-password .site-password-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.site-password .site-password-error { color: var(--theme-danger-text, #b91c1c); font-size: 13px; }
+.site-session button { border:1px solid var(--theme-border-strong, #c7ced6); background:var(--theme-surface,white); color:var(--theme-text,#1f2937); border-radius:8px; padding:6px 10px; font:inherit; cursor:pointer; }
+/* Shared authentication controls follow the site's theme with shadcn-style spacing and states. */
+.site-password { box-sizing:border-box; width:min(460px,calc(100vw - 32px)); max-height:calc(100dvh - 48px); overflow:auto; padding:26px; border:1px solid var(--theme-border,#e4e4e7); border-radius:14px; background:var(--theme-surface,#fff); color:var(--theme-text,#18181b); box-shadow:0 20px 60px #0003; }
+.site-password::backdrop { background:var(--theme-backdrop,#09090b80); backdrop-filter:blur(3px); }
+.site-password h2 { font-size:18px; font-weight:600; letter-spacing:-.02em; margin:0 0 10px; }
+.site-password p { margin:10px 0 20px; color:var(--theme-muted,#71717a); font-size:14px; line-height:1.65; }
+.site-password label { display:grid; gap:8px; margin:20px 0; font-size:14px; font-weight:500; }
+.site-password input { box-sizing:border-box; width:100%; min-width:0; height:40px; padding:9px 12px; border:1px solid var(--theme-border-strong,#d4d4d8); border-radius:8px; background:var(--theme-surface,#fff); color:var(--theme-text,#18181b); box-shadow:0 1px 2px #00000006; font:inherit; font-weight:400; outline:none; }
+.site-password input:focus-visible { border-color:var(--theme-link,#5346eb); box-shadow:0 0 0 3px color-mix(in srgb,var(--theme-link,#5346eb) 18%,transparent); }
+.site-password button { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:38px; padding:8px 14px; border:1px solid var(--theme-border-strong,#d4d4d8); border-radius:8px; background:var(--theme-surface,#fff); color:var(--theme-text,#18181b); box-shadow:0 1px 2px #00000008; font:inherit; font-size:14px; font-weight:500; cursor:pointer; transition:background .15s,box-shadow .15s; }
+.site-password button:hover { background:var(--theme-surface-muted,#f4f4f5); }
+.site-password button[type="submit"] { background:var(--test-primary-fill,#4f46e5); color:#fff; border-color:transparent; }
+.site-password button[type="submit"]:hover { filter:brightness(.94); }
+.site-password button:focus-visible { outline:2px solid var(--theme-link,#5346eb); outline-offset:2px; }
+.site-password button:disabled { opacity:.5; cursor:not-allowed; }
+.site-password .site-password-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:22px; }
+.site-password .site-password-error, .site-password [role="status"] { color:var(--theme-danger-text,#b91c1c); font-size:13px; overflow-wrap:anywhere; }
+.site-password [hidden] { display:none !important; }
+@media(max-width:520px) { .site-password { padding:22px; } .site-password .site-password-actions > button { flex:1; } }
 
 /* The native primary button remains the keyboard entry point for each item. */
 [data-item-action] { cursor: pointer; }

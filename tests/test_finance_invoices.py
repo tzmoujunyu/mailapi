@@ -89,7 +89,7 @@ class FinanceInvoiceHttpTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 201, response.text)
             else:
                 self.assertEqual(response.status_code, 400, response.text)
-                self.assertIn('必须上传支付记录', response.json()['detail'])
+                self.assertIn('必须提交支付记录', response.json()['detail'])
                 self.assertEqual(set(self.store.files.iterdir()), before)
                 data.pop('amount')
                 upload['payment_record'] = ('支付记录.png', b'payment-image', 'image/png')

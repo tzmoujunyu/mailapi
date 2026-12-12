@@ -214,6 +214,7 @@
     <link rel="stylesheet" href="/static/session.css">
     <link rel="stylesheet" href="/static/help-hints.css">
     <link rel="stylesheet" href="/static/management-tabs.css">
+  <link rel="stylesheet" href="/static/management-controls.css">
     <link rel="stylesheet" href="/static/management-search.css">
     <link rel="stylesheet" href="/static/quota.css">
     <link rel="stylesheet" href="/static/coding-plan-config.css">
@@ -394,7 +395,7 @@
         </div>
       </form>
     </dialog>
-    <dialog id="gpt-account-dialog">
+    <dialog id="gpt-account-dialog" class="management-dialog" aria-labelledby="gpt-account-title">
       <form id="gpt-account-form" class="password-form">
         <h2 id="gpt-account-title">添加 GPT 账号</h2>
         <label>登录账号（邮箱或用户名）<input id="gpt-login" autocomplete="off" maxlength="120" required /></label>
@@ -438,9 +439,9 @@
         <button class="btn" type="button" data-close-pool="gpt-changes-dialog">关闭</button>
       </div>
     </dialog>
-    <dialog id="mailbox-dialog">
+    <dialog id="mailbox-dialog" class="management-dialog" aria-labelledby="mailbox-dialog-title">
       <form id="mailbox-form" class="password-form">
-        <h2>监听邮箱</h2>
+        <h2 id="mailbox-dialog-title">监听邮箱</h2>
         <div id="mailbox-account" class="muted"></div>
         <p class="muted" data-console-public>可选择多个邮箱。一个邮箱仅可关联一个 GPT 账号，清空选择可关闭该账号的邮箱接码。</p><p class="muted" data-console-private hidden>仅显示本组邮箱，可选择多个。清空选择可解除当前账号的邮箱关联。</p>
         <label>查找邮箱<input id="mailbox-search" type="search" placeholder="搜索邮箱或服务商" autocomplete="off" /></label>
@@ -450,9 +451,9 @@
         <div class="dialog-actions"><button class="btn" type="button" data-close-pool="mailbox-dialog">取消</button><button id="mailbox-save" class="btn btn-primary" type="submit">保存关联</button></div>
       </form>
     </dialog>
-    <dialog id="codex-auth-dialog">
+    <dialog id="codex-auth-dialog" class="management-dialog" aria-labelledby="codex-auth-dialog-title">
       <div class="password-form">
-        <h2>登录 Codex</h2>
+        <h2 id="codex-auth-dialog-title">登录 Codex</h2>
         <p id="codex-auth-status" class="muted" role="status"></p>
         <label>授权链接<input id="codex-auth-url" type="text" readonly autocomplete="off" /></label>
         <p class="muted" data-console-public>点击下方按钮打开 OpenAI 登录页。若内置浏览器显示空白，请复制链接到 Chrome、Edge 等浏览器打开。授权结束后，请复制浏览器地址栏的完整返回链接，回到本控制台的“Codex 授权返回链接”输入框提交。</p>
@@ -464,9 +465,9 @@
       </div>
     </dialog>
 
-    <dialog id="mail-note-dialog">
+    <dialog id="mail-note-dialog" class="management-dialog" aria-labelledby="mail-note-dialog-title">
       <form id="mail-note-form" class="password-form">
-        <h2>编辑接码说明</h2>
+        <h2 id="mail-note-dialog-title">编辑接码说明</h2>
         <div id="mail-note-account" class="muted"></div>
         <label>接码说明（用户可见）<textarea id="mail-note-input" rows="4" maxlength="500" placeholder="例如：接收硅基流动登录码、Kimi 验证码"></textarea></label>
         <p class="muted" data-console-public>显示在主页邮箱地址下方，最多 500 个字符，留空清除。实际收件范围请在“收件设置”中配置。</p><p class="muted" data-console-private hidden>说明仅供本组成员查看，最多 500 个字符。收件规则由站点管理员维护。</p>
@@ -475,9 +476,9 @@
       </form>
     </dialog>
 
-    <dialog id="password-dialog">
+    <dialog id="password-dialog" class="management-dialog" aria-labelledby="password-dialog-title">
       <form id="password-form" class="password-form">
-        <h2>设置 GPT 密码</h2>
+        <h2 id="password-dialog-title">设置 GPT 密码</h2>
         <div id="password-account" class="muted"></div>
         <div id="password-error" class="bad" role="alert"></div>
         <label>
@@ -495,9 +496,9 @@
       </form>
     </dialog>
 
-    <dialog id="totp-dialog">
+    <dialog id="totp-dialog" class="management-dialog" aria-labelledby="totp-dialog-title">
       <form id="totp-form" class="password-form">
-        <h2>设置身份验证器(2FA)</h2>
+        <h2 id="totp-dialog-title">设置身份验证器(2FA)</h2>
         <div id="totp-account" class="muted"></div>
         <div id="totp-error" class="bad" role="alert"></div>
         <label>
@@ -512,7 +513,7 @@
       </form>
     </dialog>
 
-    <dialog id="coding-plan-dialog">
+    <dialog id="coding-plan-dialog" class="management-dialog" aria-labelledby="coding-plan-title">
       <form id="coding-plan-form" class="password-form">
         <h2 id="coding-plan-title">添加 Coding Plan</h2>
         <div id="coding-plan-error" class="bad" role="alert"></div>
@@ -529,7 +530,7 @@
       </form>
     </dialog>
 
-    <dialog id="relay-account-dialog">
+    <dialog id="relay-account-dialog" class="management-dialog" aria-labelledby="relay-account-title">
       <form id="relay-account-form" class="password-form">
         <h2 id="relay-account-title">添加中转站账号</h2>
         <div id="relay-account-error" class="bad" role="alert"></div>
@@ -550,7 +551,7 @@
       </form>
     </dialog>
 
-    <dialog id="filter-dialog">
+    <dialog id="filter-dialog" class="management-dialog" aria-labelledby="filter-title">
       <form id="filter-form" class="password-form filter-form">
         <h2 id="filter-title">新增收件箱</h2>
         <div id="filter-error" class="bad" role="alert"></div>

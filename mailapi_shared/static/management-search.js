@@ -26,6 +26,13 @@
     let total = 0;
     for (const scope of scopes) {
       const { root, button } = scope;
+      if (root.id === 'users' && window.AccessAccounts) {
+        const count = window.AccessAccounts.search(input.value);
+        total += count;
+        button.textContent = `${root.dataset.searchScope} · ${count}`;
+        button.disabled = count === 0;
+        continue;
+      }
       const overview = root.hasAttribute('data-search-overview');
       const items = scope.index ||= [...root.querySelectorAll(overview ? '.matrix-cell' : ':scope > tr')]
         .filter(item => !item.hasAttribute('data-search-empty') && !item.querySelector('td[colspan]'))

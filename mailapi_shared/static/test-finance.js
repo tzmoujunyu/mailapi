@@ -77,11 +77,18 @@ const financeController = (() => {
     });
   }
   function fileLink(item, kind, event=null) {
-    const file = (item.files || []).find(file => file.kind === kind);
-    if (!file) return `<span class="fin-secondary" data-ui-text>${t('未上传')}</span>`;
-    const url = `/api/finance/applications/${encodeURIComponent(item.id)}/download?kind=${kind}${event ? `&event_id=${encodeURIComponent(event.id)}` : ''}`;
-    const label = kind === 'payment' ? '支付记录' : /\.pdf$/i.test(file.original_name) ? 'PDF 发票' : '图片发票';
-    return `<a class="fin-file" title="${html(file.original_name)}" href="${url}"><span data-ui-text>${t(label)}</span> ↓</a>`;
+    const files = (item.files || []).filter(file => file.kind === kind);
+    if (!files.length) return `<span class="fin-secondary" data-ui-text>${t('未上传')}</span>`;
+    return files.map((file,index)=>{
+      const url = `/api/finance/applications/${encodeURIComponent(item.id)}/download?kind=${kind}${event ? `&event_id=${encodeURIComponent(event.id)}` : ''}${files.length>1?'&file_id='+encodeURIComponent(file.id):''}`;
+      const label = kind === 'payment' ? '支付记录' : /\.pdf$/i.test(file.original_name) ? 'PDF 发票' : '图片发票';
+      return `<a class="fin-file" title="${html(file.original_name)}" href="${url}"><span data-ui-text>${t(label)}${files.length>1?' '+(index+1):''}</span> ↓</a>`;
+    }).join(' ');
+  }
+  function emptyResults(title) {
+    const active = $('fin-search').value.trim() || $('fin-status').value !== (tab === 'review' ? 'pending' : 'all')
+      || $('fin-period').value !== 'all' || ['min','max','group','user','reviewer'].some(key => $('fin-'+key).value);
+    return `<div class="fin-empty-state"><strong>${html(t(title))}</strong><p>${t(active ? '调整筛选条件后重试。' : '新的记录会显示在这里。')}</p>${active ? `<button type="button" data-fin-reset-filters>${t('重置筛选')}</button>` : ''}</div>`;
   }
   function tableRows(items, own) {
     return items.map(item => `<tr data-item-action="[data-history]" title="${html(t('查看申请详情'))}">
@@ -93,7 +100,7 @@ const financeController = (() => {
       ${own && ['pending','rejected'].includes(item.status) ? `<button type="button" data-edit-finance="${html(item.id)}">${t(item.status === 'rejected' ? '修改并重提' : '编辑')}</button>` : ''}
       ${own && item.status === 'pending' ? `<button type="button" data-cancel-finance="${html(item.id)}">${t('撤销')}</button>` : ''}
       ${!own && item.status === 'pending' ? `<button type="button" data-review="${html(item.id)}" data-result="approved">${t('通过')}</button><button type="button" data-review="${html(item.id)}" data-result="rejected">${t('驳回')}</button>` : ''}
-      <button type="button" data-history="${html(item.id)}">${t('详情')}</button></div></td></tr>`).join('') || `<tr><td colspan="${own ? 7 : 8}" class="fin-secondary" data-ui-text>${t('没有匹配的申请。')}</td></tr>`;
+      <button type="button" data-history="${html(item.id)}">${t('详情')}</button></div></td></tr>`).join('') || `<tr><td colspan="${own ? 7 : 8}">${emptyResults('没有匹配的申请。')}</td></tr>`;
   }
   function historyRows(items) {
     const days = new Map();
@@ -107,7 +114,7 @@ const financeController = (() => {
         const event = item.event;
         return `<tr data-item-action="[data-history]" title="${html(t('查看申请详情'))}"><td>${event.action === 'approved' && event.is_current_review ? `<input class="fin-check" type="checkbox" aria-label="${html(t('选择审批记录'))}" data-select-event="${html(event.id)}" ${selected.has(event.id) ? 'checked' : ''} />` : '—'}</td>
           <td data-i18n-skip>${payer(item)}<span class="fin-date">${html(item.expense_group_name)}</span></td><td class="fin-project" data-i18n-skip>${html(item.project)}<span class="fin-date">${html(item.id.slice(0,8))} · v${event.version}</span></td><td class="fin-money">${html(currency(cents(item)))}</td><td>${pill(event.action)}${event.supersedes_event_id ? `<small data-ui-text>${t('再审核')} · ${t(names[event.previous_status])} → ${t(names[event.action])}</small>` : ''}${event.is_current_review === false ? `<small data-ui-text>${t('已被后续操作替代')}</small>` : ''}<small data-i18n-skip>${html(event.note)}</small></td><td data-i18n-skip>${html(event.actor_name)}<span class="fin-date">${html(date(event.created_at))}</span></td><td><div class="actions">${fileLink(item,'invoice',event)} ${fileLink(item,'payment',event)}${event.is_current_review ? `<button type="button" data-re-review="${html(event.id)}">${t('再审核')}</button>` : ''}<button type="button" data-history="${html(item.id)}">${t('详情')}</button></div></td></tr>`;
-      }).join('')}</tbody></table></div>`).join('') || `<p class="fin-secondary" data-ui-text>${t('暂无审批记录。')}</p>`;
+      }).join('')}</tbody></table></div>`).join('') || emptyResults('暂无审批记录。');
   }
   function stats(items) {
     const counted = items.filter(item => item.status !== 'cancelled');
@@ -153,7 +160,7 @@ const financeController = (() => {
     const target = $(tab==='mine' ? 'finance-rows' : tab==='review' ? 'admin-finance-rows' : 'fin-history-rows');
     target.innerHTML = tab==='history' ? historyRows(rows) : tableRows(rows,tab==='mine');
     const card = tab==='history' ? $('fin-panel-history') : target.closest('.card');card.querySelector('.fin-pager')?.remove();
-    if (pages>1) card.insertAdjacentHTML('beforeend',`<div class="fin-pager"><button type="button" data-fin-page="-1" ${page===1?'disabled':''}>${t('上一页')}</button><span>${page} / ${pages}</span><button type="button" data-fin-page="1" ${page===pages?'disabled':''}>${t('下一页')}</button></div>`);
+    if (pages>1) card.insertAdjacentHTML('beforeend',`<nav class="fin-pager" aria-label="${t('报销列表分页')}"><span class="fin-page-count" role="status" aria-live="polite">${(page-1)*25+1}–${Math.min(page*25,items.length)} / ${items.length} ${t('条记录')}</span><button type="button" data-fin-page="-1" ${page===1?'disabled':''}>${t('上一页')}</button><span aria-label="${t('当前页')}">${page} / ${pages}</span><button type="button" data-fin-page="1" ${page===pages?'disabled':''}>${t('下一页')}</button></nav>`);
     const eligible = items.filter(item=>item.event?.action==='approved' && item.event.is_current_review).map(item=>item.event.id);
     selected=new Set([...selected].filter(id=>eligible.includes(id)));
     $('fin-select-all').checked=eligible.length>0 && eligible.every(id=>selected.has(id));
@@ -184,7 +191,12 @@ const financeController = (() => {
     $('fin-export-menu').hidden=tab==='notices';$('fin-export-menu').open=false;
     $('fin-export-description').textContent=t(tab==='stats'?'导出当前筛选的分组统计':tab==='history'?'导出当前筛选的全部审批记录':'导出当前筛选的全部申请');
     for (const name of ['mine','review','stats','history','notices']) $('fin-panel-'+name).hidden = tab!==name;
-    for (const button of $('finance-tabs').querySelectorAll('button')) button.setAttribute('aria-pressed',String(button.dataset.finTab===tab));
+    for (const button of $('finance-tabs').querySelectorAll('button')) {
+      const selected = button.dataset.finTab === tab;
+      button.setAttribute('aria-pressed', String(selected));
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
     $('finance-filter-card').hidden=tab==='notices';
     $('fin-search').closest('label').hidden=tab==='notices';
     const destination=tab==='notices' ? $('fin-filter-parking') : $('fin-panel-'+tab).querySelector('.fin-filter-slot');
@@ -285,15 +297,15 @@ const financeController = (() => {
     $('finance-project').value=item?.project || '';
     $('finance-note').value=item?.application_note || '';
     $('finance-invoice').required=!item;
-    $('fin-invoice-label').textContent=t(item?'发票（不选则保留原文件）':'发票（必选）');
+    $('fin-invoice-label').textContent=t('发票（必选，最多 5 张）');
     $('finance-dialog-title').textContent=t(item ? item.status==='rejected'?'修改并重提':'编辑报销申请':proxyActive?'替用户提交申请':'提交报销申请');
     $('finance-submit').textContent=t(item ? item.status==='rejected'?'修改并重提':'保存修改':'提交申请');
-    $('finance-file-hint').textContent=t(item?'支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。不选择文件则保留原文件。':'支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。');
+    $('finance-file-hint').textContent=t('申请总金额不超过 10000 元。发票和支付记录各最多 5 个文件；支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。');
     for(const kind of ['invoice','payment']) {
       const existing=item?.files?.find(file=>file.kind===kind);
       $('fin-'+kind+'-name').textContent=existing?.original_name || '';
       $('fin-'+kind+'-name').title=existing?.original_name || '';
-      $('fin-'+kind+'-prompt').textContent=t(existing ? (kind==='invoice'?'保留现有发票 / 替换':'保留现有支付记录 / 替换') : (kind==='invoice'?'＋ 选择发票 · PDF / JPG / PNG / WebP':'＋ 选择支付记录'));
+      $('fin-'+kind+'-prompt').textContent=t(kind==='invoice'?'＋ 添加发票 · 最多 5 张':'＋ 添加支付记录 · 最多 5 个');
     }
     applicationGroups(proxyActive?[]:groups,item);
     show('finance-dialog');
@@ -304,7 +316,7 @@ const financeController = (() => {
   function draftFields() {
     return {project:$('finance-project').value,application_note:$('finance-note').value,expense_group_id:$('fin-expense-group').value,
       payer_user_id:proxyActive?$('fin-payer-user').value:'',on_behalf:proxyActive,application_id:$('finance-edit-id').value,version:$('finance-version').value,
-      invoice_fields:Object.fromEntries(['number','code','date','total','check_code'].map(key=>[key,$('fin-inv-'+key.replace('_','-')).value]))};
+      ...(window.FinanceInvoices?.draft?window.FinanceInvoices.draft():{invoice_fields:Object.fromEntries(['number','code','date','total','check_code'].map(key=>[key,$('fin-inv-'+key.replace('_','-')).value]))})};
   }
   async function restoreDraft(fields, files) {
     await load();
@@ -322,6 +334,7 @@ const financeController = (() => {
     }
     $('finance-project').value=fields.project;$('finance-note').value=fields.application_note;
     if([...$('fin-expense-group').options].some(option=>option.value===fields.expense_group_id))$('fin-expense-group').value=fields.expense_group_id;
+    if(window.FinanceInvoices?.restoreDraft){window.FinanceInvoices.restoreDraft(fields,files);return;}
     for(const [kind,file] of Object.entries(files)){
       $('fin-'+kind+'-name').textContent=file.name;$('fin-'+kind+'-name').title=file.name;
       $('fin-'+kind+'-prompt').textContent=t(kind==='invoice'?'保留现有发票 / 替换':'保留现有支付记录 / 替换');
@@ -350,7 +363,7 @@ const financeController = (() => {
       const currentEvent=data.items.find(event=>event.version===item?.version);
       const summary=item?`<section class="fin-detail-summary"><h4 data-i18n-skip>${html(item.project)}</h4><dl>${[['申请编号',item.id],['付款人',identity(item)],['费用归属',item.expense_group_name],['金额',currency(cents(item))],['状态',t(names[item.status])],['提交时间',date(item.created_at)]].map(([label,value])=>`<div><dt>${t(label)}</dt><dd data-i18n-skip>${label==='付款人'?payer(item):html(value)}</dd></div>`).join('')}</dl>${applicationNote(item.application_note)}<div class="actions">${fileLink(item,'invoice',currentEvent)} ${item.files?.some(file=>file.kind==='payment')?fileLink(item,'payment',currentEvent):`<span class="fin-secondary">${t('未上传支付记录')}</span>`}</div></section>`:'';
       const events=data.items.map(event=>`<article class="fin-event"><strong>${event.supersedes_event_id ? ui('再审核')+' · '+ui(names[event.previous_status])+' → ' : ''}${ui(names[event.action] || event.action)} · v${event.version}</strong><small class="muted"> ${html(date(event.created_at))}</small><p data-i18n-skip>${html(event.actor_name)} · ${html(event.snapshot.project)} · ${html(money(cents(event.snapshot)))} · ${html(event.snapshot.expense_group_name)}</p>${event.note?`<p data-i18n-skip>${html(event.note)}</p>`:''}${applicationNote(event.snapshot.application_note)}<div class="actions">${fileLink(event.snapshot,'invoice',event)} ${fileLink(event.snapshot,'payment',event)}</div></article>`).join('');
-      $('fin-detail-content').innerHTML=`<div class="fin-detail-information">${summary}<section class="fin-detail-history"><h4>${t('操作历史')}</h4>${events}</section></div><section id="fin-detail-previews" aria-label="${t('申请附件')}"></section>`;
+      $('fin-detail-content').innerHTML=`<div class="fin-detail-information">${summary}${window.FinanceInvoices?.breakdown?.(item)||''}<section class="fin-detail-history"><h4>${t('操作历史')}</h4>${events}</section></div><section id="fin-detail-previews" aria-label="${t('申请附件')}"></section>`;
       if(admin&&!window.SitePreview?.readOnly&&item?.payer_user_id){
         const profile=document.createElement('details');profile.className='fin-payer-profile';
         profile.innerHTML=`<summary>${t('付款人财务个人信息')}</summary><p class="fin-secondary">${t('显示付款人当前保存的信息；密码复核对本次会话有效 10 分钟。')}</p><div role="status"></div>`;
@@ -429,11 +442,22 @@ const financeController = (() => {
   $('finance-dialog').addEventListener('close',()=>{payerAbort?.abort();payerSequence++;proxyActive=false;payers=[];$('fin-payer-user').replaceChildren();$('fin-payer-search').value='';});
   $('fin-new-notice').addEventListener('click',()=>openNoticeForm());
   for(const kind of ['invoice','payment']) $(kind==='invoice'?'finance-invoice':'finance-payment').addEventListener('change',event=>{
+    if(window.FinanceInvoices?.files)return;
     const name=event.target.files[0]?.name || '';
     $('fin-'+kind+'-name').textContent=name;
     $('fin-'+kind+'-name').title=name;
   });
   $('finance-tabs').addEventListener('click',event=>{const button=event.target.closest('[data-fin-tab]');if(button)selectTab(button.dataset.finTab);});
+  $('finance-tabs').addEventListener('keydown', event => {
+    const current = event.target.closest('[data-fin-tab]');
+    if (!current || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const buttons = [...$('finance-tabs').querySelectorAll('[data-fin-tab]')];
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+      : (buttons.indexOf(current) + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+    event.preventDefault();
+    buttons.forEach((button, index) => { button.tabIndex = index === next ? 0 : -1; });
+    buttons[next].focus();
+  });
   $('fin-reset').addEventListener('click',()=>{selectTab(tab,true,false);saveFinancePreferences();});
   $('fin-refresh').addEventListener('click',()=>load().catch(e=>error('finance-status',e.message)));
   $('fin-period').addEventListener('change',()=>{period();page=1;render();saveFinancePreferences();});
@@ -449,7 +473,13 @@ const financeController = (() => {
       if(button.dataset.finExport){await exportReport(button.dataset.finExport);return;}
       if(button.dataset.finPeriod){$('fin-period').value=button.dataset.finPeriod;period();page=1;render();saveFinancePreferences();}
       if(button.dataset.closeDialog)hide(button.dataset.closeDialog);
-      if(button.dataset.finPage){page+=Number(button.dataset.finPage);render();}
+      if(button.hasAttribute('data-fin-reset-filters')) { $('fin-reset').click(); $('fin-search').focus(); }
+      if(button.dataset.finPage){
+        const direction=button.dataset.finPage;
+        page+=Number(direction);render();
+        const pager=$('fin-panel-'+tab).querySelector('.fin-pager');
+        (pager?.querySelector(`[data-fin-page="${direction}"]:not(:disabled)`) || pager?.querySelector('button:not(:disabled)'))?.focus({preventScroll:true});
+      }
       if(button.dataset.history)await detail(button.dataset.history);
       if(button.dataset.editFinance)openApplication(mine.find(item=>item.id===button.dataset.editFinance));
       if(button.dataset.cancelFinance){const item=mine.find(item=>item.id===button.dataset.cancelFinance);if(confirm(t('撤销这条待审核申请？'))){await request(`/api/finance/applications/${encodeURIComponent(item.id)}/cancel?version=${item.version}`,{method:'POST'});await load();}}
@@ -502,7 +532,11 @@ const financeController = (() => {
     for(const [key,field] of [['project','finance-project'],['expense_group_id','fin-expense-group'],['application_note','finance-note']])form.set(key,$(field).value);
     if(id)form.set('version',$('finance-version').value);
     if(window.FinanceInvoices)form.set('invoice_fields',JSON.stringify(window.FinanceInvoices.getFields()));
-    for(const [key,field,kind] of [['invoice','finance-invoice','invoice'],['payment_record','finance-payment','payment']]){const file=window.FinanceDrafts?.file(kind)||$(field).files[0];if(file){if(file.size>10*1024*1024)throw new Error(t('单个报销文件不能超过 10 MB'));form.set(key,file);}}
+    for(const [key,field,kind] of [['invoice','finance-invoice','invoice'],['payment_record','finance-payment','payment']]){
+      const files=window.FinanceInvoices?.files?window.FinanceInvoices.files(kind).map(entry=>entry.file):[window.FinanceDrafts?.file(kind)||$(field).files[0]].filter(Boolean);
+      for(const file of files){if(file.size>10*1024*1024)throw new Error(t('单个报销文件不能超过 10 MB'));form.append(key,file);}
+    }
+    if(window.FinanceInvoices?.paymentIds)form.set('payment_ids',JSON.stringify(window.FinanceInvoices.paymentIds()));
     try {
       const draft=await window.FinanceDrafts?.beforeSubmit();if(draft){form.set('draft_id',draft.id);form.set('draft_revision',draft.revision);}
       await request((proxyActive?'/api/admin/finance/applications':'/api/finance/applications')+(id?`/${encodeURIComponent(id)}`:''),{method:id?'PUT':'POST',body:form});

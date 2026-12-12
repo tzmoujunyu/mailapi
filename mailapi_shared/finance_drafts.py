@@ -9,6 +9,8 @@ from fastapi.responses import FileResponse
 
 from .site_accounts import FINANCE_ADMIN_ROLES
 
+MAX_ATTACHMENTS = 5
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS finance_drafts (
@@ -77,6 +79,33 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
                 if not isinstance(text, str) or len(text) > 80:
                     raise ValueError()
                 fields['invoice_fields'][key] = text
+            for collection in ('invoices','payments'):
+                if collection not in value:
+                    continue
+                entries = value[collection]
+                if not isinstance(entries,list) or len(entries)>MAX_ATTACHMENTS:
+                    raise ValueError()
+                fields[collection] = []
+                keys = set()
+                for entry in entries:
+                    if not isinstance(entry,dict) or set(entry)-{'key','file_id','fields'}:
+                        raise ValueError()
+                    key, file_id = entry.get('key'), entry.get('file_id','')
+                    if not isinstance(key,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',key) or key in keys or not isinstance(file_id,str) or len(file_id)>128:
+                        raise ValueError()
+                    keys.add(key)
+                    row = {'key':key,'file_id':file_id}
+                    if collection=='invoices':
+                        invoice = entry.get('fields',{})
+                        if not isinstance(invoice,dict) or set(invoice)-{'number','code','date','total','check_code'}:
+                            raise ValueError()
+                        row['fields'] = {}
+                        for name in ('number','code','date','total','check_code'):
+                            text = invoice.get(name,'')
+                            if not isinstance(text,str) or len(text)>80:
+                                raise ValueError()
+                            row['fields'][name] = text
+                    fields[collection].append(row)
             fields['on_behalf'] = value.get('on_behalf') is True
         except (ValueError, TypeError):
             raise HTTPException(400, '草稿内容格式无效或过长') from None
@@ -92,6 +121,12 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
                 raise HTTPException(404, '未找到报销申请')
             if app['status'] not in {'pending', 'rejected'} or str(app['version']) != fields['version']:
                 raise HTTPException(409, '申请已变化，请重新查看申请后编辑；草稿仍保留')
+            allowed = {file['id']:file['kind'] for file in app['files']}
+            for collection,kind in (('invoices','invoice'),('payments','payment')):
+                if any(entry['file_id'] and allowed.get(entry['file_id'])!=kind for entry in fields.get(collection,[])):
+                    raise HTTPException(400,'草稿引用的申请附件无效')
+        elif any(entry['file_id'] for collection in ('invoices','payments') for entry in fields.get(collection,[])):
+            raise HTTPException(400,'新申请草稿不能引用其他申请的附件')
         return fields
 
     @router.get('/api/finance/drafts')
@@ -108,7 +143,8 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
 
     @router.put('/api/finance/drafts/{draft_id}')
     async def save_draft(draft_id: str, request: Request, fields: str = Form(...), revision: int = Form(...),
-                         invoice: UploadFile | None = File(None), payment_record: UploadFile | None = File(None)):
+                         invoice: list[UploadFile] | None = File(None), payment_record: list[UploadFile] | None = File(None),
+                         invoice_keys: str | None = Form(None), payment_keys: str | None = Form(None)):
         user = current_user(request)
         if not re.fullmatch(r'[a-zA-Z0-9-]{16,64}', draft_id) or revision < 0:
             raise HTTPException(400, '草稿编号或版本无效')
@@ -119,7 +155,21 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
                 owned_draft(db, draft_id, user['id'], revision)
             elif db.execute('SELECT 1 FROM finance_drafts WHERE id=?', (draft_id,)).fetchone():
                 raise HTTPException(409, '草稿已存在，请重新打开草稿')
-        saved = await save_uploads([(kind, file) for kind, file in [('invoice', invoice), ('payment', payment_record)] if file])
+        uploads, slots = [], []
+        for kind,part,raw in (('invoice',invoice or [],invoice_keys),('payment',payment_record or [],payment_keys)):
+            try:
+                keys = json.loads(raw) if raw is not None else [kind] * len(part)
+                if not isinstance(keys,list) or len(keys)!=len(part) or len(set(keys))!=len(keys) or any(not isinstance(key,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',key) for key in keys):
+                    raise ValueError()
+                collection = 'invoices' if kind=='invoice' else 'payments'
+                if collection in payload and any(key not in {entry['key'] for entry in payload[collection]} for key in keys):
+                    raise ValueError()
+            except (ValueError,TypeError):
+                raise HTTPException(400,'草稿附件与信息不匹配') from None
+            uploads.extend((kind,file) for file in part);slots.extend(keys)
+        saved = await save_uploads(uploads)
+        for file,key in zip(saved,slots):
+            file['slot'] = key
         obsolete = []
         try:
             with store._lock, closing(store._connect()) as db, db:
@@ -127,11 +177,18 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
                 previous = owned_draft(db, draft_id, user['id'], revision) if revision else None
                 if not previous and db.execute('SELECT 1 FROM finance_drafts WHERE id=?', (draft_id,)).fetchone():
                     raise HTTPException(409, '草稿已存在，请重新打开草稿')
-                files = {file['kind']: file for file in previous['files']} if previous else {}
+                files = {(file['kind'],file.get('slot',file['kind'])):file for file in previous['files']} if previous else {}
+                for collection,kind in (('invoices','invoice'),('payments','payment')):
+                    if collection in payload:
+                        allowed = {entry['key'] for entry in payload[collection]}
+                        for key in list(files):
+                            if key[0]==kind and key[1] not in allowed:
+                                obsolete.append(files.pop(key))
                 for file in saved:
-                    if file['kind'] in files:
-                        obsolete.append(files[file['kind']])
-                    files[file['kind']] = file
+                    key = (file['kind'],file['slot'])
+                    if key in files:
+                        obsolete.append(files[key])
+                    files[key] = file
                 db.execute('INSERT INTO finance_drafts VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, fields_json=excluded.fields_json, files_json=excluded.files_json, updated_at=excluded.updated_at',
                            (draft_id, user['id'], revision + 1, json.dumps(payload, ensure_ascii=False), json.dumps(list(files.values())), now()))
                 result = public_draft(owned_draft(db, draft_id, user['id']))
@@ -142,10 +199,10 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
         return {'item': result}
 
     @router.get('/api/finance/drafts/{draft_id}/files/{kind}')
-    def download_draft_file(draft_id: str, kind: str, request: Request, revision: int):
+    def download_draft_file(draft_id: str, kind: str, request: Request, revision: int, file_id: str | None = None):
         with closing(store._connect()) as db:
             item = owned_draft(db, draft_id, current_user(request)['id'], revision)
-        file = next((file for file in item['files'] if file['kind'] == kind), None)
+        file = next((file for file in item['files'] if file['kind']==kind and (not file_id or file['id']==file_id)),None)
         if not file or not (store.files / file['stored_name']).is_file():
             raise HTTPException(404, '未找到草稿附件')
         return FileResponse(store.files / file['stored_name'], media_type=file['content_type'],

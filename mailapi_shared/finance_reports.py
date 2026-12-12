@@ -66,11 +66,14 @@ def report_rows(items, report):
                  item.get('reviewer_name') or '',item.get('reviewed_at') or '',item.get('review_note','')] for item in items]
         headers += ['发票代码','发票号码','开票日期','价税合计（元）','税务查验登记','查验说明']
         for row,item in zip(rows,items):
-            invoice = item.get('invoice') or {}
-            fields, check = invoice.get('fields',{}), invoice.get('verification',{})
-            row.extend([fields.get('code',''),fields.get('number',''),fields.get('date',''),
-                        Decimal(fields['total']) if fields.get('total') else '',
-                        INVOICE_STATUS.get(check.get('status'),'待税务查验'),check.get('note','')])
+            invoices = item.get('invoices') or ([item['invoice']] if item.get('invoice') else [{}])
+            details = []
+            for invoice in invoices:
+                fields, check = invoice.get('fields',{}), invoice.get('verification',{})
+                details.append([fields.get('code',''),fields.get('number',''),fields.get('date',''),
+                    Decimal(fields['total']) if fields.get('total') else '',
+                    INVOICE_STATUS.get(check.get('status'),'待税务查验'),check.get('note','')])
+            row.extend(details[0] if len(details)==1 else ['\n'.join(str(detail[index]) for detail in details) for index in range(6)])
         return '报销明细', headers, rows
     if report == 'history':
         headers = ['审批编号','申请编号','资料版本','审批时间','审核人','结果','审核意见','当前有效审批','被替代审批编号','账户','账户备注','费用归属','报销项目','报销金额（元）']

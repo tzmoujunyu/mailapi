@@ -9,9 +9,18 @@ let editingGroup = null;
 let batchResource = null;
 let batchSaving = false;
 let loadVersion = 0;
+let accountPage = 1, accountSort = '', accountDescending = false, accountGlobalQuery = '', accountMatchCount = 0;
 const byId = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const tags = values => values.length ? values.map(value => `<span class="tag">${escapeHtml(value)}</span>`).join('') : '<span class="muted" data-ui-text>暂无</span>';
+const accountDate = value => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toLocaleString('zh-CN', {hour12:false}) : '—';
+const profileState = user => {
+  const profile = user.profile_summary;
+  if (!profile) return 'unknown';
+  const count = ['has_student_number','has_bank_card','has_bank_name'].filter(key => profile[key]).length;
+  return count === 3 ? 'complete' : count ? 'partial' : 'empty';
+};
+const profileLabels = {complete:'资料齐全',partial:'待补充',empty:'未填写',unknown:'未提供摘要'};
 
 async function api(url, options = {}) {
   const response = await fetch(url, { cache: 'no-store', ...options });
@@ -122,15 +131,69 @@ function renderGroupOverview(groupMembers, resourceNames) {
     </td></tr></tfoot>`;
 }
 
-function render() {
-  byId('users').innerHTML = users.map(user => {
-    const actions = currentUser.role === 'admin' && !window.SitePreview?.readOnly ? [`<a href="/preview?user_id=${encodeURIComponent(user.id)}">按此账户预览</a>`] : [];
-    if (currentUser.role === 'admin' || user.role === 'user') actions.push(`<button type="button" data-edit-user="${escapeHtml(user.id)}">${user.role === 'admin' ? '编辑备注' : '编辑'}</button>`);
-    if (currentUser.role === 'admin' && user.role !== 'admin') actions.push(`<button type="button" class="danger" data-delete-user="${escapeHtml(user.id)}">删除</button>`);
+function renderUsers() {
+  const extended = currentUser.role === 'admin';
+  byId('accounts-profile').hidden = !extended;
+  byId('users-table').classList.toggle('accounts-admin-view', extended);
+  document.querySelectorAll('[data-account-admin-column]').forEach(label => { label.hidden = !extended; });
+  const normalize = value => String(value || '').normalize('NFKC').toLocaleLowerCase();
+  const localTerms = normalize(byId('accounts-search').value).trim().split(/\s+/).filter(Boolean);
+  const globalTerms = normalize(accountGlobalQuery).trim().split(/\s+/).filter(Boolean);
+  const role = byId('accounts-role').value, groupId = byId('accounts-group').value;
+  const memberships = new Map(users.map(user => [user.id, groups.filter(group => group.member_ids.includes(user.id))]));
+  const matches = users.filter(user => {
+    const assigned = memberships.get(user.id), text = normalize([user.username, user.note, roleNames[user.role], user.must_change_password ? '需修改初始密码' : '正常', ...assigned.map(group => group.name), ...(extended ? [profileLabels[profileState(user)], ...Object.values(user.profile_summary || {}).filter(value => typeof value === 'string')] : [])].join(' '));
+    return [...localTerms, ...globalTerms].every(term => text.includes(term)) && (!role || user.role === role)
+      && (!extended || !byId('accounts-profile').value || profileState(user) === byId('accounts-profile').value)
+      && (!groupId || (groupId === 'ungrouped' ? !assigned.length : assigned.some(group => group.id === groupId)));
+  });
+  if (accountSort) matches.sort((a, b) => String(accountSort === 'role' ? roleNames[a.role] : a[accountSort] || '').localeCompare(
+    String(accountSort === 'role' ? roleNames[b.role] : b[accountSort] || ''), 'zh-CN', {numeric:true, sensitivity:'base'}) * (accountDescending ? -1 : 1));
+  const size = [10,25,50,100].includes(Number(byId('accounts-size').value)) ? Number(byId('accounts-size').value) : 25;
+  const pages = Math.max(1, Math.ceil(matches.length / size));
+  accountPage = Math.max(1, Math.min(accountPage, pages)); accountMatchCount = matches.length;
+  byId('users').innerHTML = matches.slice((accountPage - 1) * size, accountPage * size).map(user => {
+    const rowActions = extended ? `<button type="button" data-account-details="${escapeHtml(user.id)}" title="查看账户资料">详情</button><button type="button" data-edit-user="${escapeHtml(user.id)}">${user.role === 'admin' ? '编辑备注' : '编辑'}</button>` : user.role === 'user' ? `<button type="button" data-edit-user="${escapeHtml(user.id)}">编辑</button>` : '';
     const displayName = user.note ? `${user.username}（${user.note}）` : user.username;
     const passwordStatus = user.must_change_password ? ' <small class="muted" data-ui-text>需修改初始密码</small>' : '';
-    return `<tr${currentUser.role === 'admin' || user.role === 'user' ? ' data-item-action="[data-edit-user]" title="编辑账户"' : ''}><td>${escapeHtml(displayName)}${passwordStatus}</td><td><span data-ui-text>${roleNames[user.role]}</span></td><td>${tags(groups.filter(group => group.member_ids.includes(user.id)).map(group => group.name))}</td><td><div class="actions">${actions.join('')}</div></td></tr>`;
-  }).join('');
+    const financial = extended ? `<td class="account-col-profile account-admin-column"><span class="account-profile-state profile-${profileState(user)}">${profileLabels[profileState(user)]}</span>${user.profile_summary?.bank_card_masked ? `<small class="account-card-tail">${escapeHtml(user.profile_summary.bank_card_masked)}</small>` : ''}</td><td class="account-col-login account-admin-column account-time">${escapeHtml(accountDate(user.last_login_at))}</td><td class="account-col-created account-admin-column account-time">${escapeHtml(accountDate(user.created_at))}</td>` : '';
+    return `<tr${extended ? ' data-item-action="[data-account-details]" title="查看账户资料"' : user.role === 'user' ? ' data-item-action="[data-edit-user]" title="编辑账户"' : ''}><td>${escapeHtml(displayName)}${passwordStatus}</td><td class="account-col-role"><span class="account-role" data-ui-text>${roleNames[user.role]}</span></td><td class="account-col-group">${tags(memberships.get(user.id).map(group => group.name))}</td><td class="account-col-status"><span class="account-state${user.must_change_password ? ' account-state-pending' : ''}">${user.status && user.status !== 'active' ? '已停用' : user.must_change_password ? '待修改初始密码' : '正常'}</span></td>${financial}<td><div class="actions">${rowActions}</div></td></tr>`;
+  }).join('') || '<tr><td colspan="8" class="accounts-empty"><span>没有匹配的账户，请调整筛选条件。</span></td></tr>';
+  byId('accounts-count').textContent = matches.length ? `${(accountPage-1)*size+1}–${Math.min(accountPage*size,matches.length)} / ${matches.length} 个账户` : '0 个账户';
+  byId('accounts-page').textContent = `${accountPage} / ${pages}`;
+  byId('accounts-prev').disabled = accountPage === 1;
+  byId('accounts-next').disabled = accountPage === pages;
+  document.querySelectorAll('[data-account-sort]').forEach(button => {
+    const active = button.dataset.accountSort === accountSort;
+    button.closest('th').setAttribute('aria-sort', active ? accountDescending ? 'descending' : 'ascending' : 'none');
+    button.querySelector('span').textContent = active ? accountDescending ? '↓' : '↑' : '↕';
+  });
+}
+
+window.AccessAccounts = {search(query) {
+  if (accountGlobalQuery !== query) { accountGlobalQuery = query; accountPage = 1; if (currentUser) renderUsers(); }
+  return accountMatchCount;
+}};
+for (const id of ['accounts-search', 'accounts-role', 'accounts-group', 'accounts-profile', 'accounts-size']) byId(id).addEventListener(id === 'accounts-search' ? 'input' : 'change', () => { accountPage = 1; renderUsers(); });
+byId('accounts-reset').addEventListener('click', () => {
+  for (const id of ['accounts-search','accounts-role','accounts-group','accounts-profile']) byId(id).value = '';
+  accountPage = 1; renderUsers(); byId('accounts-search').focus();
+});
+for (const [id, delta] of [['accounts-prev', -1], ['accounts-next', 1]]) byId(id).addEventListener('click', () => { accountPage += delta; renderUsers(); });
+document.querySelectorAll('[data-account-sort]').forEach(button => button.addEventListener('click', () => {
+  accountDescending = accountSort === button.dataset.accountSort ? !accountDescending : false;
+  accountSort = button.dataset.accountSort; accountPage = 1; renderUsers();
+}));
+document.querySelectorAll('[data-account-column]').forEach(input => input.addEventListener('change', () => {
+  byId('users-table').toggleAttribute('data-hide-' + input.dataset.accountColumn, !input.checked);
+}));
+
+function render() {
+  if (byId('account-summary-dialog').open) byId('account-summary-dialog').close();
+  const groupFilter = byId('accounts-group'), previousGroup = groupFilter.value;
+  groupFilter.innerHTML = '<option value="">全部分组</option><option value="ungrouped">未分组</option>' + groups.map(group => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join('');
+  groupFilter.value = previousGroup;
+  renderUsers();
   const usersById = new Map(users.map(user => [user.id, user]));
   const groupMembers = group => group.member_ids.map(id => usersById.get(id) || { username: '已删除账户' });
   const resourceNames = new Map(resources.map(item => [item.key, `${kindNames[item.kind]} · ${item.name}${item.listed === false ? '（已下架）' : ''}`]));
@@ -141,6 +204,36 @@ function render() {
   </tr>`).join('') : '<tr><td colspan="4" class="muted" data-ui-text>暂无分组，创建后即可分配成员和资源。</td></tr>';
   renderGroupOverview(groupMembers, resourceNames);
 }
+
+function openAccountSummary(user) {
+  if (!user || currentUser.role !== 'admin') return;
+  const dialog = byId('account-summary-dialog'), profile = user.profile_summary, security = user.security_summary;
+  const field = (label, value) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value || '未填写')}</dd></div>`;
+  byId('account-summary-title').textContent = user.username;
+  byId('account-summary-edit').dataset.userId = user.id;
+  byId('account-summary-edit').disabled = Boolean(window.SitePreview?.readOnly);
+  byId('account-summary-delete').dataset.userId = user.id;
+  byId('account-summary-delete').hidden = user.role === 'admin' || Boolean(window.SitePreview?.readOnly);
+  byId('account-summary-status').textContent = '';
+  byId('account-summary-preview').href = '/preview?user_id=' + encodeURIComponent(user.id);
+  byId('account-summary-preview').hidden = Boolean(window.SitePreview?.readOnly);
+  byId('account-summary-content').innerHTML = `<section><h3>基本信息</h3><dl class="account-summary-fields">${field('用户名',user.username)}${field('备注',user.note)}${field('角色',roleNames[user.role])}${field('所属分组',groups.filter(group => group.member_ids.includes(user.id)).map(group => group.name).join('、') || '未分组')}${field('账户状态',user.status && user.status !== 'active' ? '已停用' : user.must_change_password ? '待修改初始密码' : '正常')}</dl></section>
+    <section><div class="account-summary-section-head"><h3>财务个人资料</h3><span class="account-profile-state profile-${profileState(user)}">${profileLabels[profileState(user)]}</span></div>${profile ? `<dl class="account-summary-fields">${field('学号（脱敏）',profile.student_number_masked)}${field('银行卡号（尾号）',profile.bank_card_masked)}${field('开户行（脱敏）',profile.bank_name_masked)}${field('资料更新',accountDate(profile.updated_at))}</dl>` : '<p class="muted">请刷新以获取资料摘要。</p>'}<p class="muted">仅展示脱敏资料；完整付款资料请在财务申请详情中核验身份后查看。</p></section>
+    <section><h3>账户安全与活动</h3><dl class="account-summary-fields">${field('通行密钥',security ? `${security.passkey_count} 个` : '未提供摘要')}${field('验证器',security ? security.totp_enabled ? '已绑定' : '未绑定' : '未提供摘要')}${field('恢复码',security ? security.recovery_configured ? '已生成' : '未生成' : '未提供摘要')}${field('初始密码',user.must_change_password ? '需要更换' : '无需更换')}${field('创建时间',accountDate(user.created_at))}${field('最近登录',accountDate(user.last_login_at))}${field('密码更新',accountDate(user.password_changed_at))}</dl></section>`;
+  dialog.showModal();
+}
+byId('account-summary-dialog').addEventListener('close', () => { if (!byId('account-summary-dialog').open) byId('account-summary-content').replaceChildren(); });
+byId('account-summary-edit').addEventListener('click', () => {
+  const user = users.find(item => item.id === byId('account-summary-edit').dataset.userId);
+  if (user && currentUser.role === 'admin') { byId('account-summary-dialog').close(); openUser(user); }
+});
+byId('account-summary-delete').addEventListener('click', event => {
+  const user = users.find(item => item.id === event.currentTarget.dataset.userId);
+  if (user && user.role !== 'admin' && currentUser.role === 'admin' && !window.SitePreview?.readOnly) {
+    byId('account-summary-status').textContent = '';
+    remove(event.currentTarget, `/api/admin/users/${encodeURIComponent(user.id)}`, `删除网站账户“${user.username}”？其登录会话和分组成员身份将一并移除。`);
+  }
+});
 
 async function load() {
   const version = ++loadVersion;
@@ -338,14 +431,26 @@ function batchUsernames(value) {
   return [...new Set(value.split(/[\s,，;；]+/).map(item => item.trim().toLowerCase()).filter(Boolean))];
 }
 
+const submittingForms = new WeakSet();
 async function submitForm(event, errorId, action) {
   event.preventDefault();
-  const button = event.target.querySelector('[type="submit"]');
+  const form = event.target;
+  if (submittingForms.has(form)) return;
+  submittingForms.add(form);
+  const button = form.querySelector('[type="submit"]');
+  const label = button.textContent;
+  form.setAttribute('aria-busy', 'true');
   button.disabled = true;
+  button.textContent = '正在提交…';
   byId(errorId).textContent = '';
   try { await action(); await load(); }
   catch (error) { byId(errorId).textContent = error.message; }
-  finally { button.disabled = false; }
+  finally {
+    submittingForms.delete(form);
+    form.removeAttribute('aria-busy');
+    button.disabled = false;
+    button.textContent = label;
+  }
 }
 
 byId('user-form').addEventListener('submit', event => submitForm(event, 'user-error', async () => {
@@ -409,18 +514,15 @@ async function remove(button, url, description) {
     byId('message').className = '';
     byId('message').textContent = '已删除';
     await load();
-  } catch (error) { byId('message').className = 'error'; byId('message').textContent = error.message; }
+  } catch (error) { byId('message').className = 'error'; byId('message').textContent = error.message; if(button.id === 'account-summary-delete')byId('account-summary-status').textContent = error.message; }
   finally { button.disabled = false; }
 }
 
 byId('users').addEventListener('click', event => {
+  const details = event.target.closest('[data-account-details]');
+  if (details) { openAccountSummary(users.find(user => user.id === details.dataset.accountDetails)); return; }
   const edit = event.target.closest('[data-edit-user]');
   if (edit) openUser(users.find(user => user.id === edit.dataset.editUser));
-  const button = event.target.closest('[data-delete-user]');
-  if (button) {
-    const user = users.find(user => user.id === button.dataset.deleteUser);
-    remove(button, `/api/admin/users/${encodeURIComponent(user.id)}`, `删除网站账户“${user.username}”？其登录会话和分组成员身份将一并移除。`);
-  }
 });
 function handleGroupAction(event) {
   const button = event.target.closest('[data-delete-group]');
