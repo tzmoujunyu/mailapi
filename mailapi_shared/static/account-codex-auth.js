@@ -24,20 +24,22 @@ function setupAccountCodexAuth(onSaved) {
     if (!response.ok) throw new Error(data.detail || '操作失败，请稍后重试');
     return data;
   }
-  async function start() {
+  async function start(restart = false) {
     if (!target || saving) return;
     const current = target, version = ++generation;
     clearLink(); node('callback').value = ''; node('retry').disabled = true;
     message('正在准备登录链接…');
     try {
       const data = await request(current.base + '/codex-oauth/start', 'POST', {revision: current.revision,
-        ...(current.codexId ? {codex_id: current.codexId} : {})});
+        ...(current.codexId ? {codex_id: current.codexId} : {}), ...(restart ? {restart: true} : {})});
       if (version !== generation) return;
       if (!/^https?:\/\//.test(data.auth_url || '')) throw new Error('未取得登录链接，请重试');
       node('url').value = data.auth_url;
       node('open').href = data.auth_url; node('open').hidden = false; node('copy').disabled = false;
       node('identity').textContent = data.target_email ? `请登录对应的 Codex 账号：${data.target_email}` : '首次授权将把登录后的 Codex 身份关联到当前 GPT 账号。';
-      message('链接 15 分钟内有效。登录后，请回到此窗口提交完整返回链接。');
+      const seconds = Number.isFinite(data.expires_in) ? Math.max(0, Math.ceil(data.expires_in)) : 900;
+      const remaining = seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+      message(`${data.resumed ? '已续用原授权链接。' : ''}链接剩余 ${remaining}。有效期内可关闭后重开同一账号，提交原返回链接；重新获取将作废旧链接。`);
     } catch (error) {
       if (version === generation) message(error.name === 'TimeoutError' ? '获取登录链接超时，请重新获取。' : error.message, true);
     } finally { if (version === generation) node('retry').disabled = false; }
@@ -55,7 +57,7 @@ function setupAccountCodexAuth(onSaved) {
       message(error.name === 'TimeoutError' ? '提交等待超时，请先刷新账号确认结果，再重新获取链接。' : error.message, true);
     } finally { saving = false; controls(); }
   }
-  node('retry').addEventListener('click', start);
+  node('retry').addEventListener('click', () => start(true));
   node('close').addEventListener('click', () => { if (!saving) dialog.close(); });
   dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
   dialog.addEventListener('close', () => {

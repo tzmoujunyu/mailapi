@@ -1,6 +1,7 @@
 """Short-lived Codex OAuth sessions bound to a website user and one GPT pool."""
 import base64
 import hashlib
+import math
 import secrets
 import threading
 import time
@@ -37,20 +38,30 @@ class AccountCodexOAuth:
         self.sessions = {state: value for state, value in self.sessions.items() if value["created"] > cutoff}
 
     def start(self, request, group_id, account_key, payload):
+        restart = payload.get("restart", False)
+        if not isinstance(restart, bool):
+            raise SiteAccountError("重新获取链接参数无效")
         target = self.resolve_target(request, group_id, account_key, payload.get("revision"), payload.get("codex_id"))
-        verifier = secrets.token_urlsafe(64)
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-        state = "gpt." + secrets.token_urlsafe(32)
         owner = request.state.site_user["id"]
         with self.lock:
             self._prune()
-            # Reopening the same target replaces only this user's previous pending link.
-            self.sessions = {key: value for key, value in self.sessions.items()
-                             if not (value["owner"] == owner and value["target"] == target)}
-            if sum(value["owner"] == owner for value in self.sessions.values()) >= 16 or len(self.sessions) >= 512:
-                raise SiteAccountError("待完成的授权过多，请完成已有授权或稍后重试", 429)
-            self.sessions[state] = {"owner": owner, "target": target, "verifier": verifier, "created": time.monotonic()}
-        return {"auth_url": self.authorize_url(challenge, state), "target_email": target["email"], "expires_in": self.lifetime}
+            pending = next(((key, value) for key, value in self.sessions.items()
+                            if value["owner"] == owner and value["target"] == target), None)
+            resumed = pending is not None and not restart
+            if resumed:
+                state, session = pending
+            else:
+                if pending:
+                    self.sessions.pop(pending[0])
+                if sum(value["owner"] == owner for value in self.sessions.values()) >= 16 or len(self.sessions) >= 512:
+                    raise SiteAccountError("待完成的授权过多，请完成已有授权或稍后重试", 429)
+                state = "gpt." + secrets.token_urlsafe(32)
+                session = {"owner": owner, "target": target, "verifier": secrets.token_urlsafe(64), "created": time.monotonic()}
+                self.sessions[state] = session
+            expires_in = max(1, math.ceil(self.lifetime - (time.monotonic() - session["created"])))
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(session["verifier"].encode()).digest()).decode().rstrip("=")
+        return {"auth_url": self.authorize_url(challenge, state), "target_email": target["email"],
+                "expires_in": expires_in, "resumed": resumed}
 
     def complete(self, request, group_id, account_key, callback_url):
         try:
@@ -85,7 +96,7 @@ def create_account_codex_oauth_router(oauth):
     router = APIRouter()
 
     async def start(request, group_id, account_key):
-        payload = await read_payload(request, {"revision", "codex_id"})
+        payload = await read_payload(request, {"revision", "codex_id", "restart"})
         return JSONResponse(oauth.start(request, group_id, account_key, payload), headers=PRIVATE_HEADERS)
 
     async def complete(request, group_id, account_key):
