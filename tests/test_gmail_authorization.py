@@ -5,10 +5,12 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
+from google.auth.exceptions import RefreshError, TransportError
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
+from requests.exceptions import SSLError
 
 from mailapi_shared.google_oauth_callback import parse_google_callback_link
 
@@ -74,6 +76,65 @@ class GmailAuthorizationTests(unittest.TestCase):
         self.app.stop_mail_watcher(self.cfg["name"], cancel_auth=False)
         self.assertFalse(old_thread.is_alive())
         self.assertEqual(self.app.AUTH_SESSIONS, {})
+
+    def test_private_refresh_retries_without_moving_token_or_requesting_new_auth(self):
+        self.cfg["owner_group_id"] = "group-1"
+        path = Path(self.cfg["token_file"])
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(b"fixture")
+        creds = Mock(valid=False, expired=True, refresh_token="fixture")
+        creds.refresh.side_effect = [TransportError("refresh token timeout"),
+                                     SSLError("CERTIFICATE_VERIFY_FAILED"), None]
+        type(creds).valid = PropertyMock(side_effect=lambda: creds.refresh.call_count == 3)
+        stop = threading.Event()
+        waits = []
+
+        def wait(seconds):
+            waits.append(seconds)
+            if self.listening.is_set() or len(waits) >= 3:
+                stop.set()
+
+        stop.wait = wait
+        with (
+            patch.object(self.app, "OAUTH_FILES", None),
+            patch.object(Credentials, "from_authorized_user_file", return_value=creds),
+            patch.object(self.app, "request_gmail_browser_auth") as auth,
+            patch.object(self.app, "backup_token_file") as backup,
+            patch.object(self.app, "write_oauth_json"),
+            patch.object(self.app, "gmail_token_json", return_value={}),
+            patch.object(self.app, "build"),
+            patch.object(self.app, "read_history_id", return_value=10),
+            patch.object(self.app, "scan_unread_once") as unread,
+            patch.object(self.app, "scan_gmail_history", return_value=10),
+        ):
+            self.app.watch_gmail_account(self.cfg, stop)
+        auth.assert_not_called()
+        backup.assert_not_called()
+        self.assertEqual(waits, [5, 10, self.app.CHECK_INTERVAL_SECONDS])
+        self.assertIn("证书", self.app.save_state.call_args_list[2].args[1]["status"])
+        self.assertTrue(self.listening.is_set())
+        self.assertIs(unread.call_args.args[1], self.cfg)
+        self.assertTrue(self.app.should_reauth_after_google_refresh_error(RefreshError("invalid_grant")))
+
+    def test_stop_during_backoff_prevents_duplicate_and_restart(self):
+        waiting = threading.Event()
+        name = self.cfg["name"]
+
+        def observe(_, patch):
+            if "重试" in patch["status"]:
+                waiting.set()
+
+        with patch.object(self.app, "get_gmail_service", side_effect=TimeoutError()) as build, \
+                patch.object(self.app, "save_state", side_effect=observe):
+            self.assertTrue(self.app.start_mail_watcher(self.cfg))
+            self.addCleanup(self.app.stop_mail_watcher, name)
+            self.assertTrue(waiting.wait(2))
+            thread = self.app.MAIL_WATCHERS[name]["thread"]
+            self.assertFalse(self.app.start_mail_watcher(self.cfg))
+            self.app.stop_mail_watcher(name)
+            self.assertFalse(thread.is_alive())
+            build.assert_called_once()
+            self.assertNotIn(name, self.app.MAIL_WATCHERS)
 
     def test_web_reauthorization_retires_old_waiter_and_starts_new_watcher(self):
         old_thread = self.start_waiter()
