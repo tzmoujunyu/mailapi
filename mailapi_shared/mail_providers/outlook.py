@@ -105,6 +105,7 @@ class OutlookAuthorization:
             authority=settings.authority,
             client_credential=settings.client_secret,
             token_cache=self.cache,
+            timeout=(5, 15),
         )
 
     def start(self, state: str) -> Dict[str, Any]:
@@ -141,7 +142,9 @@ class OutlookAuthorization:
             accounts = self.app.get_accounts()
         if not accounts:
             raise OutlookAuthorizationRequired("Outlook token 不存在或已失效，请重新授权")
-        result = self.app.acquire_token_silent(list(OUTLOOK_SCOPES), account=accounts[0])
+        result = self.app.acquire_token_silent_with_error(list(OUTLOOK_SCOPES), account=accounts[0])
+        if (result or {}).get("error") in {"temporarily_unavailable", "server_error", "too_many_requests"}:
+            raise ConnectionError("Microsoft 授权服务暂时不可用")
         access_token = str((result or {}).get("access_token") or "").strip()
         if not access_token:
             detail = (

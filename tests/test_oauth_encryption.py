@@ -143,7 +143,7 @@ gmail, ms = main.ACCOUNTS
 flow = main.gmail_oauth_flow(gmail)
 assert flow.client_config["client_id"] == "gmail-client"
 with patch.object(reauth, "refresh_grant", side_effect=gmail_refresh) as grant, \
-        patch.object(main, "build", side_effect=lambda *a, **kw: kw["credentials"]), \
+        patch.object(main, "build", side_effect=lambda *a, **kw: kw["http"].credentials), \
         patch.object(main, "request_gmail_browser_auth", side_effect=AssertionError("unexpected reauthorization")):
     creds = main.get_gmail_service(gmail, threading.Event())
     assert creds.refresh_token == "gmail-renewed-refresh"

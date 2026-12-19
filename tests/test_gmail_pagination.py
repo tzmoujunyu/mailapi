@@ -97,6 +97,25 @@ class GmailPaginationTests(unittest.TestCase):
         self.assertEqual([call.args[-1] for call in self.mark.call_args_list], ["first", "second"])
         self.assertEqual(self.saved_ids(), ["second", "first"])
 
+    def test_network_recovery_rescans_unread_and_keeps_last_committed_cursor(self):
+        self.history.return_value.execute.side_effect = [
+            history_page(101), TimeoutError(), history_page(103, "during-outage"),
+        ]
+        self.unread.return_value.execute.side_effect = [{}, {"messages": [{"id": "during-outage"}]}]
+        self.app.watch_gmail_account(self.cfg, StopAfterPolls(3))
+        self.assertEqual(self.unread.call_count, 2)
+        self.assertEqual([c.kwargs["startHistoryId"] for c in self.history.call_args_list], [100, 101, 101])
+        self.assertEqual(self.saved_ids(), ["during-outage"])
+        self.assertEqual(self.app.read_history_id(self.cfg), 103)
+
+    def test_rejected_authorization_stops_without_skipping_mail(self):
+        self.history.return_value.execute.side_effect = gmail_error(401)
+        with patch.object(self.app, "save_state") as state:
+            self.app.watch_gmail_account(self.cfg, StopAfterPolls(3))
+        self.assertEqual(state.call_args.args[1]["status"], "需重新授权")
+        self.assertEqual(self.history.call_count, 1)
+        self.assertEqual(self.app.read_history_id(self.cfg), 100)
+
     def test_expired_cursor_uses_baseline_before_rescan_and_retries_failed_catchup(self):
         events = []
         baselines = iter([150, 160])
