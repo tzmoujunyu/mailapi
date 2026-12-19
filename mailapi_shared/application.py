@@ -18,12 +18,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from functools import partial
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import jwt
 import httplib2
+from google.auth.exceptions import RefreshError
 from google_auth_httplib2 import AuthorizedHttp
 from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout as RequestsTimeout
 from google.auth.transport.requests import Request as GoogleRequest
@@ -59,6 +61,7 @@ from .mail_providers.outlook import (
     load_outlook_settings as parse_outlook_settings,
     outlook_incoming_mail,
 )
+from .mail_providers.retry import mail_retry_reason
 from .google_oauth_callback import (
     GoogleCallbackLink,
     GoogleCallbackLinkError,
@@ -610,17 +613,15 @@ def fetch_google_oauth_token(
 
 
 def should_reauth_after_google_refresh_error(error: Exception) -> bool:
+    if mail_retry_reason(error):
+        return False
     detail = str(error).lower()
     return any(
         marker in detail
         for marker in (
             "invalid_grant",
-            "refresh token",
             "token has been expired",
             "revoked",
-            "unauthorized",
-            "certificate_verify_failed",
-            "self-signed certificate",
         )
     )
 
@@ -2954,10 +2955,12 @@ def get_gmail_service(cfg: AccountConfig, stop_event: threading.Event):
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             try:
-                creds.refresh(GoogleRequest())
+                creds.refresh(partial(GoogleRequest(), timeout=(5, 15)))
             except Exception as e:  # noqa: BLE001
                 if stop_event.is_set():
                     raise GmailAuthCancelled from e
+                if mail_retry_reason(e):
+                    raise
                 log_exception(f"刷新 Gmail token account={cfg['name']}", e)
                 if not should_reauth_after_google_refresh_error(e):
                     raise RuntimeError(format_google_auth_error(e)) from e
@@ -2979,7 +2982,7 @@ def get_gmail_service(cfg: AccountConfig, stop_event: threading.Event):
                 creds = EncryptedGmailCredentials.from_authorized_user_info(json.loads(creds.to_json()), SCOPES)
                 creds.token_file, creds.stop_event = token_file, stop_event
 
-    return build("gmail", "v1", credentials=creds)
+    return build("gmail", "v1", http=AuthorizedHttp(creds, http=httplib2.Http(timeout=15)))
 
 
 def backup_token_file(token_file: str) -> Optional[str]:
@@ -3219,19 +3222,30 @@ def scan_gmail_history(service, cfg: AccountConfig, history_id: int, stop_event:
     return None
 
 
+def wait_for_mail_retry(name, stop_event, reason, previous_delay):
+    delay = min(60, previous_delay * 2) if previous_delay else 5
+    save_state(name, {"status": f"{reason}，{delay} 秒后自动重试"})
+    stop_event.wait(delay)
+    return delay
+
+
 def watch_gmail_account(cfg: AccountConfig, stop_event: Optional[threading.Event] = None):
     stop_event = stop_event or threading.Event()
     name = cfg["name"]
     save_state(name, {"status": "启动中"})
 
     try:
-        service = get_gmail_service(cfg, stop_event)
-        if stop_event.is_set():
-            return
+        service = None
+        retry_delay = 0
         history_id = read_history_id(cfg)
         scan_pending = True
         while not stop_event.is_set():
             try:
+                if service is None:
+                    service = get_gmail_service(cfg, stop_event)
+                    if stop_event.is_set():
+                        return
+                catchup = scan_pending
                 if scan_pending:
                     # Get the baseline before scanning so mail arriving during the scan
                     # is still visible to the next incremental query.
@@ -3254,22 +3268,35 @@ def watch_gmail_account(cfg: AccountConfig, stop_event: Optional[threading.Event
                     write_history_id(cfg, next_history_id)
                     history_id = next_history_id
                 save_state(name, {"status": "监听中"})
+                if catchup:
+                    print("[gmail] 邮箱监听补扫完成", flush=True)
+                retry_delay = 0
 
+            except GmailAuthCancelled:
+                return
             except GmailHistoryExpired:
                 save_state(name, {"status": "历史游标过期，补扫"})
                 history_id = 0
                 scan_pending = True
-            except HttpError as error:
-                status = error.resp.status
-                log_exception(f"Gmail API account={name} status={status}", error)
-                save_state(name, {"status": f"API 错误: {status}"})
             except Exception as e:  # noqa: BLE001
+                if stop_event.is_set():
+                    return
+                reason = mail_retry_reason(e)
+                if service is None and not reason:
+                    raise
                 log_exception(f"Gmail 监听 account={name}", e)
-                save_state(name, {"status": f"运行错误: {error_diagnostic(e)}"})
+                if reason:
+                    scan_pending = True
+                    retry_delay = wait_for_mail_retry(name, stop_event, reason, retry_delay)
+                    continue
+                if (isinstance(e, RefreshError) and should_reauth_after_google_refresh_error(e)
+                        or isinstance(e, HttpError) and e.resp.status == 401):
+                    save_state(name, {"status": "需重新授权"})
+                    break
+                status = f"API 错误: {e.resp.status}" if isinstance(e, HttpError) else f"运行错误: {error_diagnostic(e)}"
+                save_state(name, {"status": status})
 
             stop_event.wait(CHECK_INTERVAL_SECONDS)
-    except GmailAuthCancelled:
-        return
     except Exception as e:  # noqa: BLE001
         log_exception(f"启动 Gmail 监听 account={name}", e)
         save_state(name, {"status": f"启动失败: {error_diagnostic(e)}"})
@@ -3319,6 +3346,8 @@ def scan_outlook_unread_once(
         except (OutlookAuthorizationRequired, OutlookAPIError):
             raise
         except Exception as error:  # noqa: BLE001
+            if mail_retry_reason(error):
+                raise
             log_exception(f"Outlook 邮件处理 account={cfg['name']}", error)
     return got
 
@@ -3334,13 +3363,20 @@ def watch_outlook_account(
         settings = load_outlook_settings(
             f"{APP_BASE_URL}/api/admin/outlook/auth/callback"
         )
-        mailbox = OutlookMailbox(settings, str(cfg["token_file"]), cfg["email"], oauth_files=OAUTH_FILES)
+        mailbox = None
+        retry_delay = 0
         connected = False
         first_scan = True
         while not stop_event.is_set():
             try:
+                if mailbox is None:
+                    mailbox = OutlookMailbox(settings, str(cfg["token_file"]), cfg["email"], oauth_files=OAUTH_FILES)
+                    if stop_event.is_set():
+                        return
                 if not connected:
                     profile = mailbox.connect()
+                    if stop_event.is_set():
+                        return
                     if profile["email"].lower() != cfg["email"].lower():
                         raise OutlookAuthorizationRequired(
                             f"Outlook token 账号与记录不一致：{profile['email']}"
@@ -3350,32 +3386,39 @@ def watch_outlook_account(
                 got = scan_outlook_unread_once(
                     mailbox, cfg, status="已完成（补扫）" if first_scan else "监听中"
                 )
+                if stop_event.is_set():
+                    return
+                if first_scan:
+                    print("[outlook] 邮箱监听补扫完成", flush=True)
                 first_scan = False
+                retry_delay = 0
                 if not got:
                     save_state(name, {"status": "监听中"})
             except OutlookAuthorizationRequired as error:
+                if stop_event.is_set():
+                    return
                 log_exception(f"Outlook 授权失效 account={name}", error)
                 save_state(name, {"status": "需重新授权"})
                 break
-            except OutlookAPIError as error:
-                log_exception(
-                    f"Outlook Graph account={name} status={error.status}",
-                    error,
-                )
-                if error.status in {401, 403}:
-                    save_state(name, {"status": f"需重新授权: HTTP {error.status}"})
-                    break
-                if error.status in {429, 500, 502, 503, 504}:
-                    save_state(name, {"status": f"网络暂时异常，稍后重试: HTTP {error.status}"})
-                    stop_event.wait(max(5, OUTLOOK_POLL_INTERVAL_SECONDS))
-                    continue
-                save_state(name, {"status": f"API 错误: {error.status}"})
             except Exception as error:  # noqa: BLE001
+                if stop_event.is_set():
+                    return
+                reason = mail_retry_reason(error)
+                if mailbox is None and not reason:
+                    raise
                 log_exception(f"Outlook 监听 account={name}", error)
-                save_state(name, {"status": f"运行错误: {error_diagnostic(error)}"})
+                if reason:
+                    first_scan = True
+                    retry_delay = wait_for_mail_retry(name, stop_event, reason, retry_delay)
+                    continue
+                if isinstance(error, OutlookAPIError):
+                    if error.status in {401, 403}:
+                        save_state(name, {"status": f"需重新授权: HTTP {error.status}"})
+                        break
+                    save_state(name, {"status": f"API 错误: {error.status}"})
+                else:
+                    save_state(name, {"status": f"运行错误: {error_diagnostic(error)}"})
             stop_event.wait(max(1, OUTLOOK_POLL_INTERVAL_SECONDS))
-    except OutlookAuthorizationRequired as error:
-        save_state(name, {"status": str(error)})
     except Exception as error:  # noqa: BLE001
         log_exception(f"启动 Outlook 监听 account={name}", error)
         save_state(name, {"status": f"启动失败: {error_diagnostic(error)}"})
