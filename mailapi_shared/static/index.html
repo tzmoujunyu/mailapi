@@ -515,8 +515,8 @@
         resourcesRefreshing = true;
         try {
           const [plansResponse, relayResponse] = await Promise.all([
-            fetch(previewUrl('/api/coding-plans'), { cache: 'no-store' }),
-            fetch(previewUrl('/api/relay-accounts'), { cache: 'no-store' }),
+            fetch(previewUrl('/api/coding-plans'), { cache: 'no-store', signal: AbortSignal.timeout(12000) }),
+            fetch(previewUrl('/api/relay-accounts'), { cache: 'no-store', signal: AbortSignal.timeout(12000) }),
           ]);
           if (!plansResponse.ok || !relayResponse.ok) throw new Error('资源加载失败');
           const [plans, relays] = await Promise.all([plansResponse.json(), relayResponse.json()]);
@@ -562,7 +562,7 @@
         refreshing = true;
         try {
           const startedAt = performance.now();
-          const response = await fetch(previewUrl('/api/accounts?include_groups=1'), { cache: 'no-store' });
+          const response = await fetch(previewUrl('/api/accounts?include_groups=1'), { cache: 'no-store', signal: AbortSignal.timeout(12000) });
           if (!response.ok) throw new Error('加载失败');
           const data = await response.json();
           syncServerClock(data, startedAt);
@@ -683,7 +683,7 @@
 
       async function loadCodexTips() {
         try {
-          const response = await fetch(previewUrl('/api/codex-tips'), { cache: 'no-store' });
+          const response = await fetch(previewUrl('/api/codex-tips'), { cache: 'no-store', signal: AbortSignal.timeout(12000) });
           if (!response.ok) throw new Error();
           codexTips = (await response.json()).items;
           codexTipList.innerHTML = codexTips.map(tip => {
