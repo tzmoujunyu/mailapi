@@ -343,6 +343,7 @@ class AccountSecurity:
             else:
                 keys = [{k: key.get(k) for k in ("id", "name", "created_at", "last_used_at")} for key in self.state(user).get("passkeys", [])]
             return {"enabled": True, "required": user["role"] in FINANCE_ADMIN_ROLES,
+                    "must_change_password": bool(user.get("must_change_password")),
                     "enforced": self.required(user), "limited": level, "passkeys": keys,
                     "has_passkey": bool(self.state(user).get("passkeys")), "totp": bool(user.get("totp_secret")),
                     "recovery_remaining": 0 if level else len(self.state(user).get("recovery_codes", [])),

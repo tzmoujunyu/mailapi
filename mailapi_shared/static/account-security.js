@@ -1,7 +1,7 @@
 (() => {
   const root = document.getElementById('security');
   if (!root || document.documentElement.dataset.accountSecurity !== 'enabled' || window.SitePreview?.readOnly || document.documentElement.dataset.userPreviewId) return;
-  root.hidden = false;
+  if (!window.AccountProfile?.setLimited) root.hidden = false;
   const node = id => document.getElementById(id), identity = window.SiteSecurity;
   const abort = new AbortController();
   let state, busy = false, dialog;
@@ -17,11 +17,19 @@
       state = await identity.api('/api/auth/security', undefined, abort.signal);
       if (abort.signal.aborted) return;
       node('security-retry').hidden = true;
+      const guided = ['setup','recovery'].includes(state.limited);
+      const initial = state.limited === 'setup' && state.must_change_password;
+      if (window.AccountProfile?.setLimited) window.AccountProfile.setLimited(state.limited);
+      else document.querySelector('.account-page').dataset.limited = state.limited || '';
+      node('security-steps').hidden = !guided || initial;
+      node('security-change-initial').hidden = !initial;
+      root.querySelector('.setup-logout').hidden = !state.limited;
+      node('account-security-title').lastChild.textContent = initial ? '先修改初始密码' : state.limited === 'setup' ? '为账户添加登录保护' : state.limited === 'recovery' ? '重新绑定验证方式' : '账户安全';
       node('security-badge').textContent = state.limited ? '等待验证' : state.enforced ? '已启用强验证' : '密码登录';
       node('security-badge').dataset.state = state.limited ? 'pending' : state.enforced ? 'active' : 'inactive';
-      node('security-policy').textContent = state.limited === 'recovery' ? '当前仅能重新绑定验证方式。绑定成功后才恢复业务访问。' : state.limited === 'setup' ? '请先绑定通行密钥或验证器，完成后才能使用网站功能。建议再准备一种备用验证方式，并离线保存恢复码。' : state.required ? '管理员必须使用通行密钥，或密码加验证器登录。本人财务资料每次操作需确认身份；财务审核查看完整资料的复核有效期为 10 分钟。' : '建议绑定通行密钥或验证器，启用后登录将要求强验证。恢复码只用于找回验证方式。';
+      node('security-policy').textContent = initial ? '更改密码后重新登录，再选择验证方式。' : state.limited === 'mfa' ? '' : state.limited === 'recovery' ? '当前仅能重新绑定验证方式。绑定成功后才恢复业务访问。' : state.limited === 'setup' ? '请选择一种方式完成首次设置。绑定后请保存恢复码，方便设备丢失时找回账户。' : state.required ? '管理员必须使用通行密钥，或密码加验证器登录。本人财务资料每次操作需确认身份；财务审核查看完整资料的复核有效期为 10 分钟。' : '建议绑定通行密钥或验证器，启用后登录将要求强验证。恢复码只用于找回验证方式。';
       node('security-pending').hidden = state.limited !== 'mfa';
-      node('security-methods').hidden = state.limited === 'mfa';
+      node('security-methods').hidden = Boolean(initial) || state.limited === 'mfa';
       node('security-optional').hidden = state.required || !state.enforced || Boolean(state.limited);
       node('security-admin-recovery').hidden = !state.can_reset_accounts;
       if (state.can_reset_accounts) {
@@ -85,6 +93,17 @@
   function codes(values) {
     if (!values?.length) return;
     const view = modal('请保存恢复码', '<p>恢复码仅在生成时显示和下载。仅在通行密钥或验证器无法使用时使用，仍需先验证网站密码。使用后旧验证方式和整批旧恢复码会失效，请重新绑定并保存新码。请保存在安全位置，不要发送给他人。</p><pre></pre><button type="button" data-download-codes class="primary">下载恢复码（TXT）</button><p data-download-message class="account-profile-hint" role="status" aria-live="polite"></p><form><label><input type="checkbox" required>我已保存在安全位置</label><div class="account-profile-actions"><button type="submit">完成</button></div></form>', {closable:false});
+    if (!node('security-steps').hidden) {
+      const progress = node('security-steps').cloneNode(true);
+      progress.removeAttribute('id'); progress.className = 'security-progress';
+      progress.children[0].removeAttribute('aria-current');
+      progress.children[1].setAttribute('aria-current', 'step');
+      view.querySelector('p').before(progress);
+      view.querySelector('input[type=checkbox]').addEventListener('change', event => {
+        progress.querySelector('[aria-current]').removeAttribute('aria-current');
+        progress.children[event.target.checked ? 2 : 1].setAttribute('aria-current', 'step');
+      });
+    }
     view.querySelector('pre').textContent = values.join('\n');
     let downloadUrl;
     const releaseDownload = () => { if (downloadUrl) { URL.revokeObjectURL(downloadUrl); downloadUrl = null; } };

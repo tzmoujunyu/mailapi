@@ -1,6 +1,6 @@
 (() => {
   const actions = document.querySelector('.test-ui-header-actions');
-  if (!actions) return;
+  if (!actions || document.documentElement.dataset.securityLimited) return;
   const translate = text => window.SiteLanguage?.t(text) || text;
   const button = document.createElement('button');
   button.type = 'button';

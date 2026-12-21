@@ -340,3 +340,36 @@ test('offline writes are never replayed and caller cancellation is not a network
   await assert.rejects(w.SiteSecurity.api('/api/auth/security',undefined,abort.signal), {name:'AbortError'});
   assert.equal(attempts, 1);
 });
+
+for (const limited of ['setup','recovery','mfa']) {
+  test('restricted account shows only the required step: '+limited, async t => {
+    const {w,d,el} = setup(t, {state:{limited, required:true, totp:limited==='mfa'}});
+    w.eval(read('account-security.js')); await tick();
+    assert.equal(el('security-steps').hidden, limited==='mfa');
+    assert.equal(el('security-methods').hidden, limited==='mfa');
+    assert.equal(el('security-pending').hidden, limited!=='mfa');
+    assert(el('security-recovery-section').hidden);
+    assert(el('security-optional').hidden);
+    assert(el('security-admin-recovery').hidden);
+    assert.equal(d.querySelector('.account-page').dataset.limited, limited);
+  });
+}
+
+test('account navigation hides financial data on leave and guides restricted users to security', async t => {
+  const user = {username:'fixture', role:'manager'};
+  const {w,d,el} = setup(t, {api:async () => ({user, groups:[], finance:{editable:true,has_bank_card:true,bank_card_masked:'•••• 6789'}})});
+  w.eval(read('account-profile.js')); await tick();
+  const active = () => d.querySelector('.account-settings-nav [aria-current=page]').hash;
+  assert.equal(active(), '#personal');
+  w.location.hash = '#finance'; w.dispatchEvent(new w.Event('hashchange'));
+  assert.equal(active(), '#finance');
+  el('profile-card-view').textContent = 'visible';
+  w.location.hash = '#security'; w.dispatchEvent(new w.Event('hashchange'));
+  assert.equal(active(), '#security');
+  assert.equal(el('profile-card-view').textContent, '•••• 6789');
+  assert(el('profile-card-view').closest('section').hidden);
+  w.AccountProfile.setLimited('setup');
+  w.location.hash = '#personal'; w.dispatchEvent(new w.Event('hashchange'));
+  assert(!el('security').hidden);
+  assert(d.querySelector('.account-settings-nav').hidden);
+});

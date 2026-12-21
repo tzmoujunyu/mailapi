@@ -33,6 +33,8 @@ def themed_page(page, request):
     user = getattr(request.state, "site_user", None)
     preview = getattr(request.state, 'user_preview', None)
     if getattr(request.app.state.site_accounts, "account_security", None):
+        if user and user.get('security_limited'):
+            page = page.replace('<html ', '<html data-security-limited="' + escape(user['security_limited'], quote=True) + '" ', 1)
         origin = request.app.state.site_accounts.account_security.origin
         page = page.replace('<html ', '<html data-account-security="enabled" data-passkey-origin="' + escape(origin, quote=True) + '" ', 1)
         page = page.replace('</head>', '<script src="/static/vendor/passkeys/passkeys.js" defer></script><script src="/static/account-identity.js" defer></script></head>', 1)

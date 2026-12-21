@@ -47,6 +47,7 @@ def run(root):
             user = seed.create_user(admin, role, password, role)
             with seed._edit() as snapshot:
                 snapshot['users'][user['id']]['must_change_password'] = False
+        seed.create_user(admin, 'initial', password, 'manager')
     write_site_database(data / 'site_accounts.sqlite3', seed._data, keyring=ring)
     create_resource_database(data, keyring=ring)
     with socket.socket() as sock:

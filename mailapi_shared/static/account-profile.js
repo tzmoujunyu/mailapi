@@ -61,7 +61,7 @@
       node('profile-groups').textContent = data.groups.map(group => group.name).join('、') || t('暂未加入分组');
       readOnly = Boolean(data.read_only || data.finance.hidden);
       node('profile-read-only').hidden = !readOnly;
-      node('profile-read-only').textContent = t(data.user.must_change_password ? '请先修改初始密码，再填写财务信息。' : data.user.security_limited ? '请先在下方完成账户安全验证。' : '只读预览中不显示个人财务资料。');
+      node('profile-read-only').textContent = t(data.user.must_change_password ? '请先修改初始密码，再填写财务信息。' : data.user.security_limited ? '请先完成账户安全验证。' : '只读预览中不显示个人财务资料。');
       fill(readOnly ? {editable:false} : data.finance);
       status(!readOnly && !saved.editable ? '当前无法安全保存财务资料，请联系管理员' : '');
     } catch (error) { status(error.message, true); node('profile-retry').hidden = false; }
@@ -140,11 +140,46 @@
   node('profile-retry').addEventListener('click', async () => { if (await canLeave()) await load(); });
   window.addEventListener('beforeunload', event => { if (dirty() || busy) { event.preventDefault(); event.returnValue = ''; } });
   window.addEventListener('pagehide', () => { hideCard(); card.value = ''; cardChanged = false; });
-  window.AccountProfile = {canLeave};
+  const page = document.querySelector('.account-page');
+  const nav = page.querySelector('.account-settings-nav');
+  const settings = document.documentElement.dataset.accountSecurity === 'enabled' && !window.SitePreview?.readOnly && !document.documentElement.dataset.userPreviewId;
+  function selectSection(hash) {
+    if (!settings) return;
+    const links = [...nav.querySelectorAll('a')];
+    const active = page.dataset.limited ? '#security' : links.find(link => link.hash === hash)?.hash || '#personal';
+    nav.hidden = Boolean(page.dataset.limited);
+    for (const link of links) {
+      if (link.hash === active) link.setAttribute('aria-current','page');
+      else link.removeAttribute('aria-current');
+    }
+    if (active !== '#finance') hideCard();
+    for (const section of page.querySelectorAll('[data-account-section]')) {
+      section.hidden = '#' + section.dataset.accountSection !== active;
+    }
+  }
+  function setLimited(level) {
+    if (!settings) return;
+    page.dataset.limited = level || '';
+    selectSection(new URL(window.WorkspacePage?.url || location.href, location.href).hash);
+  }
+  if (settings) {
+    page.classList.add('account-settings');
+    page.querySelector('[data-account-section="personal"] [data-logout]').hidden = true;
+    setLimited(document.documentElement.dataset.securityLimited);
+    window.addEventListener('hashchange', () => {
+      if (!window.WorkspacePage || location.href === window.WorkspacePage.url) selectSection(location.hash);
+    });
+  }
+  window.AccountProfile = {canLeave, setLimited};
   const ready = load();
   if (window.WorkspacePage) {
     window.WorkspacePage.waitUntil(ready);
     let entered = false;
-    window.WorkspacePage.prepare = async () => { if (entered) await load(); entered = true; };
+    window.WorkspacePage.prepare = async url => {
+      if (entered && !document.body.isConnected) await load();
+      window.WorkspacePage.url = url?.href || location.href;
+      selectSection(url?.hash || '');
+      entered = true;
+    };
   }
 })();

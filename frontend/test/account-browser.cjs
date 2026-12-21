@@ -24,6 +24,10 @@ async function check(channel, username) {
       await page.click('#login-submit');
     };
     const enroll = async recovery => {
+      await page.waitForSelector('#security-steps');
+      assert(!await page.isVisible('.account-settings-nav'));
+      assert(!await page.isVisible('#profile-edit'));
+      assert.equal(await page.locator('.account-page').getAttribute('data-limited'), recovery ? 'recovery' : 'setup');
       await page.click('#security-add-passkey');
       if (recovery) await page.click('dialog[open] [data-methods] button');
       else {
@@ -40,6 +44,7 @@ async function check(channel, username) {
       await download.delete();
       assert(!await page.isChecked('dialog[open] input[type=checkbox]'));
       await page.check('dialog[open] input[type=checkbox]');
+      assert.equal(await page.textContent('.security-progress [aria-current]'), '完成');
       await page.click('dialog[open] [type=submit]');
       await page.waitForSelector('.account-security-key');
       assert(!await page.isVisible('#security-optional'));
@@ -48,6 +53,14 @@ async function check(channel, username) {
     await page.goto(url+'/login');
     await login();
     await pwd();
+    if (username === 'initial') {
+      await page.waitForSelector('.site-password[open] [data-initial-password]');
+      await page.waitForSelector('#security-change-initial');
+      assert(!await page.isVisible('#security-methods'));
+      assert(!await page.isVisible('.account-settings-nav'));
+      console.log(channel, 'initial password takes precedence');
+      return;
+    }
     const codes = await enroll(false);
     await cdp.send('WebAuthn.clearCredentials', {authenticatorId});
     await page.locator('[data-logout]:visible').first().click();
@@ -60,11 +73,24 @@ async function check(channel, username) {
     const replacements = await enroll(true);
     assert(replacements.every(code => !codes.includes(code)));
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.click('.account-settings-nav a[href$=finance]');
+    await page.click('#profile-edit');
+    await page.fill('#profile-student','1234');
+    await page.click('.account-settings-nav a[href$=personal]');
+    await page.click('#profile-keep-editing');
+    assert.equal(await page.inputValue('#profile-student'),'1234');
+    await page.click('.account-settings-nav a[href$=personal]');
+    await page.click('#profile-discard');
+    await page.waitForSelector('#account-basics-title');
+    await page.goBack();
+    await page.waitForSelector('#profile-edit');
+    assert.equal(await page.inputValue('#profile-student'),'');
     console.log(channel, username, 'enrollment and recovery downloads passed');
   } finally { await browser.close(); }
 }
 
 (async () => {
+  await check('chrome', 'initial');
   await check('chrome', 'manager');
   await check('msedge', 'finance_manager');
 })().catch(error => { console.error(error.message.split('\n')[0]); process.exitCode = 1; });
