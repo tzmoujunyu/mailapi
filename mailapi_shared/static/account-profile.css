@@ -100,3 +100,15 @@
 #profile-card-reveal[hidden] { display: none; }
 #profile-finance-summary .account-card-input { min-width: 0; }
 #profile-finance-summary #profile-card-reveal { margin-left: auto; }
+
+.account-security-methods > section:not([hidden]) { display: flex; flex-direction: column; align-items: flex-start; }
+.account-security-methods > section > :last-child { margin-top: auto; padding-top: 14px; }
+.account-security-methods > section > button:last-child { margin-top: 16px; padding-block: 9px; }
+.account-security-card :is(#security-optional, #security-admin-recovery) {
+  margin-top: 20px; padding: 18px; border-radius: 12px;
+  border: 1px solid var(--theme-danger-border, #fca5a5);
+}
+.account-security-card #security-reset-user { width: 100%; max-width: 480px; }
+@media (max-width: 600px) {
+  .account-page #profile-fields input, .account-security-dialog input:not([type="checkbox"]) { font-size: 16px; }
+}
