@@ -491,6 +491,120 @@ class GroupGPTPoolsTests(unittest.TestCase):
         self.site.save_group(self.admin['id'], self.a['id'], {'resource_keys': ['gpt:' + item['key']]}, {'gpt:' + item['key']})
         return item
 
+    def test_oauth_reopening_public_or_private_account_reuses_original_link_without_extending_expiry(self):
+        for public in [False, True]:
+            with self.subTest(public=public):
+                account = self.public_oauth_account() if public else self.create()
+                path, callback, state = self.oauth_start(account, public=public)
+                session = self.module.ACCOUNT_CODEX_OAUTH.sessions[state]
+                session['created'] -= 120
+                created, verifier = session['created'], session['verifier']
+                response = self.client.post(path + '/start', json={'revision': account['revision']})
+                self.assertEqual(response.status_code, 200, response.text)
+                data = response.json()
+                query = self.module.urllib.parse.parse_qs(self.module.urllib.parse.urlsplit(data['auth_url']).query)
+                self.assertEqual(query['state'], [state])
+                self.assertTrue(data['resumed'])
+                self.assertGreater(data['expires_in'], 770)
+                self.assertLessEqual(data['expires_in'], 780)
+                self.assertEqual(self.module.ACCOUNT_CODEX_OAUTH.sessions[state]['created'], created)
+                self.assertEqual(self.module.ACCOUNT_CODEX_OAUTH.sessions[state]['verifier'], verifier)
+                self.assertIn('no-store', response.headers['cache-control'])
+                self.assertNotIn(verifier, response.text)
+                with patch.object(self.module, 'save_codex_record_auth_file'), \
+                     patch.object(self.module, 'exchange_codex_code_for_tokens', return_value=self.auth()['tokens']) as exchange:
+                    saved = self.client.post(path + '/complete', json={'callback_url': callback})
+                    self.assertEqual(saved.status_code, 200, saved.text)
+                    self.assertEqual(self.client.post(path + '/complete', json={'callback_url': callback}).status_code, 404)
+                    exchange.assert_called_once_with('fixture-code', verifier)
+
+    def test_oauth_only_explicit_restart_replaces_pending_link_and_preserves_other_targets(self):
+        account = self.create()
+        path, old_callback, old_state = self.oauth_start(account)
+        other = self.create(login='other-resource@example.com')
+        _, _, other_state = self.oauth_start(other)
+        public = self.public_oauth_account()
+        _, _, public_state = self.oauth_start(public, public=True)
+        self.login(self.admin_token)
+        response = self.client.post(path + '/start', json={'revision': account['revision'], 'restart': True})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn(old_state, response.json()['auth_url'])
+        self.assertIn(old_state, self.module.ACCOUNT_CODEX_OAUTH.sessions)
+        self.login(self.reader_token)
+        for invalid in ['true', 1, None, [], {}]:
+            response = self.client.post(path + '/start', json={'revision': account['revision'], 'restart': invalid})
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertIn(old_state, self.module.ACCOUNT_CODEX_OAUTH.sessions)
+        response = self.client.post(path + '/start', json={'revision': account['revision'], 'restart': False})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(old_state, response.json()['auth_url'])
+        response = self.client.post(path + '/start', json={'revision': account['revision'], 'restart': True})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['resumed'])
+        new_state = self.module.urllib.parse.parse_qs(self.module.urllib.parse.urlsplit(response.json()['auth_url']).query)['state'][0]
+        self.assertNotEqual(new_state, old_state)
+        self.assertNotIn(old_state, self.module.ACCOUNT_CODEX_OAUTH.sessions)
+        self.assertIn(other_state, self.module.ACCOUNT_CODEX_OAUTH.sessions)
+        self.assertIn(public_state, self.module.ACCOUNT_CODEX_OAUTH.sessions)
+        with patch.object(self.module, 'exchange_codex_code_for_tokens', return_value=self.auth()['tokens']) as exchange:
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url': old_callback}).status_code, 404)
+            exchange.assert_not_called()
+            callback = f'http://localhost:1455/auth/callback?state={new_state}&code=fixture-code'
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url': callback}).status_code, 200)
+            exchange.assert_called_once()
+
+    def test_oauth_expired_link_is_not_resumed_or_exchanged(self):
+        account = self.create()
+        path, old_callback, state = self.oauth_start(account)
+        self.module.ACCOUNT_CODEX_OAUTH.sessions[state]['created'] -= 901
+        response = self.client.post(path + '/start', json={'revision': account['revision']})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['resumed'])
+        self.assertNotIn(state, response.json()['auth_url'])
+        self.assertNotIn(state, self.module.ACCOUNT_CODEX_OAUTH.sessions)
+        with patch.object(self.module, 'exchange_codex_code_for_tokens') as exchange:
+            self.assertEqual(self.client.post(path + '/complete', json={'callback_url': old_callback}).status_code, 404)
+            exchange.assert_not_called()
+
+    def test_oauth_concurrent_reopens_share_one_pending_link(self):
+        account = self.create()
+        path, _, state = self.oauth_start(account)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            futures = [executor.submit(self.client.post, path + '/start', json={'revision': account['revision']}) for _ in range(4)]
+            for future in futures:
+                response = future.result(timeout=5)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertIn(state, response.json()['auth_url'])
+                self.assertTrue(response.json()['resumed'])
+        self.assertEqual(len(self.module.ACCOUNT_CODEX_OAUTH.sessions), 1)
+
+    def test_oauth_existing_link_can_be_resumed_or_restarted_at_pending_capacity(self):
+        account = self.create()
+        path, _, state = self.oauth_start(account)
+        oauth = self.module.ACCOUNT_CODEX_OAUTH
+        original = oauth.sessions[state]
+        other = self.create(login='another@example.com')
+        other_path = self.url(tail=f"/accounts/{other['key']}/codex-oauth/start")
+        for total, same_owner in [(16, True), (512, False)]:
+            with self.subTest(total=total):
+                sessions = {state: original}
+                sessions.update({f'gpt.fixture-{i}': {**original,
+                    'owner': original['owner'] if same_owner else 'fixture-other-owner',
+                    'target': {**original['target'], 'key': f'other-account-{i}'}}
+                    for i in range(total - 1)})
+                with patch.object(oauth, 'sessions', sessions):
+                    response = self.client.post(path + '/start', json={'revision': account['revision']})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertTrue(response.json()['resumed'])
+                    self.assertIn(state, response.json()['auth_url'])
+                    response = self.client.post(other_path, json={'revision': other['revision']})
+                    self.assertEqual(response.status_code, 429, response.text)
+                    response = self.client.post(path + '/start', json={'revision': account['revision'], 'restart': True})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertFalse(response.json()['resumed'])
+                    self.assertNotIn(state, oauth.sessions)
+                    self.assertEqual(len(oauth.sessions), total)
+
     def test_oauth_private_success_survives_restart_without_public_credentials_or_tokens_in_response(self):
         account = self.create()
         path, callback, _ = self.oauth_start(account)

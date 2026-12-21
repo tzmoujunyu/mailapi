@@ -4,18 +4,22 @@
   const clear = document.getElementById('management-search-clear');
   const status = document.getElementById('management-search-status');
   const results = document.getElementById('management-search-results');
+  status.setAttribute('role', 'status');
+  results.setAttribute('role', 'group');
+  results.setAttribute('aria-label', '匹配的模块');
   const normalize = value => String(value).normalize('NFKC').toLocaleLowerCase();
   const scopes = [...document.querySelectorAll('[data-search-scope]')].map(root => {
     const button = document.createElement('button');
     button.type = 'button';
     button.addEventListener('click', () => {
+      const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
       const tab = document.getElementById(root.dataset.searchTab);
       if (tab) {
         tab.click();
         window.scrollTo({ top: Math.max(0, root.closest('table').getBoundingClientRect().top + window.scrollY
-          - tab.closest('.management-tabs').offsetHeight - 12), behavior: 'smooth' });
+          - tab.closest('.management-tabs').offsetHeight - 12), behavior });
       }
-      else root.closest('section').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      else root.closest('section').scrollIntoView({ block: 'start', behavior });
     });
     results.append(button);
     return { root, button, index: null };
@@ -80,11 +84,22 @@
 
   let timer;
   function schedule(delay = 0) { clearTimeout(timer); timer = setTimeout(filter, delay); }
-  input.addEventListener('input', event => { if (!event.isComposing) schedule(200); });
+  input.addEventListener('compositionstart', () => clearTimeout(timer));
+  input.addEventListener('input', event => { if (!event.isComposing) schedule(input.value ? 200 : 0); });
   input.addEventListener('compositionend', () => schedule(200));
   function reset() { clearTimeout(timer); input.value = ''; filter(); input.focus(); }
   clear.addEventListener('click', reset);
-  input.addEventListener('keydown', event => { if (event.key === 'Escape') reset(); });
+  input.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape' && input.value) { event.preventDefault(); reset(); }
+    if (event.key === 'ArrowDown' && input.value.trim()) {
+      event.preventDefault();
+      clearTimeout(timer);
+      filter();
+      results.querySelector('button:not(:disabled)')?.focus();
+    }
+    if (event.key === 'Enter') { event.preventDefault(); clearTimeout(timer); filter(); }
+  });
   scopes.forEach(scope => {
     const observer = new MutationObserver(() => { scope.index = null; schedule(); });
     observer.observe(scope.root, { childList: true, subtree: true, characterData: true,

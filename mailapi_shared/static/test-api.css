@@ -166,7 +166,7 @@ body:has(#view-api2api dialog[open]) { overflow:hidden; }
 }
 @media(max-width:480px) {
   #view-api2api .api-metric { padding:12px; }
-  #view-api2api .api-metric strong { font-size:20px; }
+  #view-api2api .api-metric strong { font-size:clamp(16px, 4.5vw, 20px); overflow-wrap:anywhere; }
   #view-api2api .api-search { width:100%; }
   #view-api2api .api-filters .api-search { flex-basis:100%; }
   #view-api2api .api-card-heading > .api-actions { width:100%; }
@@ -647,3 +647,14 @@ body.test-ui-features:has(:is(#api-log-filter-dialog,#api-log-detail-dialog)[ope
 @media(max-width:480px) { #view-api2api .api-key-editor { inset:0 0 0 auto; max-height:100dvh; } #view-api2api .api-key-expiry-fields { grid-template-columns:minmax(0,1fr) 105px; } }
 @media(pointer:coarse) { #view-api2api .api-key-secret-line .api-key-inline-copy { width:36px; height:36px; min-height:36px; } }
 @media(prefers-reduced-motion:reduce) { #view-api2api .api-key-editor[open], #view-api2api .api-key-switch, #view-api2api .api-key-switch::before { animation:none; transition:none; } }
+
+@media (max-width: 600px) {
+  #view-api2api .api-tabs {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%; gap: 4px; overflow: visible;
+  }
+  #view-api2api .api-tabs button {
+    white-space: normal; overflow-wrap: anywhere; padding-inline: 5px;
+    min-height: 40px; font-size: 13px; line-height: 1.4;
+  }
+}

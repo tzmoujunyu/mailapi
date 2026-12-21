@@ -19,6 +19,7 @@
     node('profile-save').disabled = locked || !dirty();
     node('profile-reset').disabled = locked;
     node('profile-card-clear').hidden = !saved?.has_bank_card && !card.value && !cardChanged;
+    reveal.hidden = !saved?.has_bank_card || readOnly;
     reveal.disabled = busy || loading || readOnly || editing || !saved?.has_bank_card;
   }
   function hideCard() {
@@ -49,6 +50,7 @@
       const data = await request('/api/auth/profile');
       const roles = {user:'用户', manager:'普通管理员', finance_manager:'财务管理员', admin:'admin'};
       node('profile-username').textContent = data.user.username;
+      node('profile-initials').textContent = Array.from(data.user.username).slice(0, 2).join('').toUpperCase();
       node('profile-role').textContent = t(roles[data.user.role] || data.user.role);
       node('profile-groups').textContent = data.groups.map(group => group.name).join('、') || t('暂未加入分组');
       readOnly = Boolean(data.read_only || data.finance.hidden);

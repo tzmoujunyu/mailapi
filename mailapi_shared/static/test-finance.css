@@ -333,3 +333,21 @@ body:has(#view-finance .fin-dialog[open]) { overflow:hidden; }
 .fin-payer-profile { margin-top:18px; padding-top:14px; border-top:1px solid var(--theme-border); }
 .fin-payer-profile summary { color:var(--theme-link); cursor:pointer; }
 .fin-payer-profile dl { margin-bottom:0; }
+
+@media (max-width: 600px) {
+  #view-finance .fin-heading-actions {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  }
+  #view-finance .fin-heading-actions :is(.fin-search, .fin-apply-menu, #fin-new-notice) { grid-column: 1 / -1; width: 100%; }
+  #view-finance .fin-heading-actions :is(#finance-open-form, #fin-drafts-open, .fin-export-menu summary) {
+    width: 100%; min-height: 42px; justify-content: center;
+  }
+  #view-finance .fin-search input { font-size: 16px; }
+  #view-finance .fin-apply-menu #fin-apply-options { width: 100%; min-width: 0; }
+}
+
+#view-finance .table-wrap:has(.fin-empty-state) thead { display: none; }
+#view-finance .table-wrap:has(.fin-empty-state) table { min-width: 0; width: 100%; }
+#view-finance .table-wrap .fin-empty-state {
+  background: var(--theme-surface-muted); width: 100%; padding: 36px 12px; text-align: center;
+}
