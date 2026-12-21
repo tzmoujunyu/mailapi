@@ -203,3 +203,16 @@ body.test-ui-features:has(#view-finance.active) .content { max-width:none; }
 .operation-backup-status{padding:12px;margin:8px 0 12px;border:1px solid var(--border,#e5e7eb);border-radius:10px;font-size:12px}
 .operation-backup-status p{margin:6px 0}
 .operation-backup-status small{color:var(--muted,#64748b)}
+
+body.test-ui-page .test-ui-sidebar { border-inline-end: 1px solid var(--test-line); }
+body.test-ui-page .test-ui-sidebar .test-ui-nav { gap: 6px; }
+body.test-ui-page .test-ui-sidebar .test-ui-nav a {
+  position: relative; min-height: 38px; border-radius: 9px;
+}
+body.test-ui-page .test-ui-sidebar .test-ui-nav a[aria-current="page"]::before {
+  content: ""; display: block; position: absolute; left: -8px; top: 9px;
+  width: 3px; height: 20px; border-radius: 0 3px 3px 0; background: currentColor;
+}
+@media (max-height: 400px) {
+  .test-ui-sidebar .test-ui-nav { overflow-y: auto; }
+}
