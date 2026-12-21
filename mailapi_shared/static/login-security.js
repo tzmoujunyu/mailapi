@@ -138,6 +138,11 @@
         }
       }
     }
+    form.addEventListener('input', event => {
+      if (event.target.getAttribute('aria-invalid') !== 'true') return;
+      event.target.removeAttribute('aria-invalid');
+      $('error').textContent = '';
+    });
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (busy) return;
