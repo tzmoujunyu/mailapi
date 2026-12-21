@@ -234,3 +234,5 @@ body.test-ui-page .test-ui-sidebar .test-ui-nav a[aria-current="page"]::before {
     transition: background-color .14s, color .14s;
   }
 }
+.appearance-footer [data-state="saving"] { color: var(--test-muted); }
+.appearance-footer [data-state="saved"] { color: var(--test-purple); }

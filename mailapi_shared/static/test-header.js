@@ -54,15 +54,19 @@
     lock(true);
     const next = {...saved, ...patch};
     apply(next);
-    status.textContent = '';
+    status.dataset.state = 'saving';
+    status.textContent = '正在保存…';
     try {
       const response = await fetch('/api/test-ui/preferences', {method: 'PUT', headers: {'Content-Type': 'application/json'}, signal: window.AbortSignal.timeout?.(12000), body: JSON.stringify(patch)});
       const result = await response.json();
       if (!response.ok) throw new Error('外观保存失败，请重试');
       saved = result;
+      status.dataset.state = 'saved';
+      status.textContent = '设置已保存';
       apply(saved);
     } catch (error) {
       apply(saved);
+      delete status.dataset.state;
       status.textContent = error.name === 'TimeoutError' ? '保存超时，请刷新后确认设置。' : error.message;
     } finally { lock(false); }
   }
