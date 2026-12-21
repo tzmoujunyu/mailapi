@@ -3,6 +3,7 @@
   const links = [...directory.querySelectorAll('a[href^="#"]')];
   const sections = links.map(link => document.getElementById(link.hash.slice(1)));
   let scheduled = false;
+  let current = -1;
 
   function updateDirectory() {
     scheduled = false;
@@ -15,6 +16,8 @@
     if (page.scrollHeight > window.innerHeight && window.scrollY + window.innerHeight >= page.scrollHeight - 2) {
       active = sections.length - 1;
     }
+    if (current === active) return;
+    current = active;
     links.forEach((link, index) => {
       if (index === active) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
