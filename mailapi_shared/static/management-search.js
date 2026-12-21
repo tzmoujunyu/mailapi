@@ -81,11 +81,12 @@
 
   let timer;
   function schedule(delay = 0) { clearTimeout(timer); timer = setTimeout(filter, delay); }
+  input.addEventListener('compositionstart', () => clearTimeout(timer));
   input.addEventListener('input', event => { if (!event.isComposing) schedule(200); });
   input.addEventListener('compositionend', () => schedule(200));
   function reset() { clearTimeout(timer); input.value = ''; filter(); input.focus(); }
   clear.addEventListener('click', reset);
-  input.addEventListener('keydown', event => { if (event.key === 'Escape') reset(); });
+  input.addEventListener('keydown', event => { if (!event.isComposing && event.key === 'Escape' && input.value) { event.preventDefault(); reset(); } });
   scopes.forEach(scope => {
     const observer = new MutationObserver(() => { scope.index = null; schedule(); });
     observer.observe(scope.root, { childList: true, subtree: true, characterData: true,
