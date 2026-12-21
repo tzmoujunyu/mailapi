@@ -18,6 +18,14 @@
     }
     if (current === active) return;
     current = active;
+    const link = links[active];
+    const strip = link.parentElement;
+    if (strip.scrollWidth > strip.clientWidth) {
+      const rect = link.getBoundingClientRect(), bounds = strip.getBoundingClientRect();
+      if (rect.left < bounds.left || rect.right > bounds.right) {
+        strip.scrollLeft += rect.left - bounds.left - (bounds.width - rect.width) / 2;
+      }
+    }
     links.forEach((link, index) => {
       if (index === active) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
