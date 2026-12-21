@@ -81,6 +81,11 @@
         else if (button.title === '请先完成账户安全验证') button.removeAttribute('title');
       });
     }
+    window.SiteSecurity.updateSessionUser = current => {
+      if (user.id !== current.id) return;
+      user = current;
+      renderIdentity();
+    };
     window.addEventListener('test:session', event => {
       ({user, groups} = event.detail);
       renderIdentity();

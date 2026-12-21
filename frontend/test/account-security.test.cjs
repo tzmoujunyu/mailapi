@@ -41,7 +41,10 @@ async function recoveryDownload(t) {
   w.Blob = Blob;
   w.URL.createObjectURL = blob => { blobs.push(blob); return `blob:fixture-${blobs.length}`; };
   w.URL.revokeObjectURL = url => revoked.push(url);
-  w.HTMLAnchorElement.prototype.click = function() { downloads.push({href:this.href, filename:this.download}); };
+  w.HTMLAnchorElement.prototype.dispatchEvent = function() {
+    downloads.push({href:this.href, filename:this.download});
+    return true;
+  };
   w.eval(read('account-security.js')); await tick();
   el('security-regenerate').click(); await tick(); await tick();
   return {...app, expected, values, downloads, blobs, revoked, dialog:d.querySelector('.account-security-dialog')};
@@ -300,4 +303,13 @@ test('IP login page gives a canonical link without opening the device or consumi
   const button=[...w.document.querySelectorAll('button')].find(node=>node.textContent==='使用通行密钥登录');
   assert.equal(button.disabled,true);
   assert.equal(w.document.querySelector('.passkey-domain-hint a').href,'http://localhost:8001/login');
+});
+
+test('a cancelled recovery download never reports success or clears the codes', async t => {
+  const {w,dialog,expected} = await recoveryDownload(t);
+  w.HTMLAnchorElement.prototype.dispatchEvent = () => false;
+  dialog.querySelector('[data-download-codes]').click();
+  assert.equal(dialog.querySelector('[data-download-message]').dataset.error, 'true');
+  assert.equal(dialog.querySelector('pre').textContent, expected.join('\n'));
+  assert.equal(dialog.querySelector('input').checked, false);
 });

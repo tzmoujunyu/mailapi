@@ -104,7 +104,9 @@
         downloadUrl = URL.createObjectURL(new Blob(['\ufeff', text], {type:'text/plain;charset=utf-8'}));
         link = document.createElement('a'); link.href = downloadUrl;
         link.download = `MILVLG-recovery-codes-${location.host.replace(/[^a-zA-Z0-9.-]/g, '-')}-${new Date().toISOString().slice(0,10)}.txt`;
-        view.append(link); link.click();
+        view.append(link);
+        const click = new MouseEvent('click', {bubbles:true, cancelable:true});
+        if (!link.dispatchEvent(click)) throw new Error('download cancelled');
         message.textContent = '已发起下载，请确认文件已保存后勾选。'; message.dataset.error = 'false';
       } catch {
         releaseDownload(); message.textContent = '未能发起下载，请重试，或手动保存上方恢复码。'; message.dataset.error = 'true';
@@ -122,13 +124,13 @@
   }
   async function proof(message = '管理验证方式需要先确认身份。') { return identity.confirmIdentity('security.manage', message, {signal:abort.signal}); }
   async function complete(data) {
-    await load();
+    // The session cookie has rotated. Update the restricted navigation guard before the download.
+    if (data.user) identity.updateSessionUser?.(data.user);
     if (data.recovery_codes) codes(data.recovery_codes);
     if (data.user && !data.user.security_limited) {
-      // Reload the account view with the rotated session and newly permitted data.
-      if (!dialog) location.assign('/account#security');
-      else dialog.addEventListener('close', () => location.assign('/account#security'), {once:true});
-    }
+      if (dialog?.open) dialog.addEventListener('close', () => location.reload(), {once:true});
+      else location.reload();
+    } else await load();
   }
   node('security-add-passkey').addEventListener('click', () => run(async () => {
     let verified = await proof(); if (!verified) return;
