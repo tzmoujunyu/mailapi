@@ -17,7 +17,15 @@
         <td><span class="${mail.enabled === false ? 'status-warn' : 'muted'}">${escapeHtml(mail.enabled === false ? '已停用' : mail.status || '未知')}</span></td>
         <td><button class="small-btn" data-mailbox-history="${escapeAttr(mail.name)}" aria-expanded="${opened === mail.name}">${opened === mail.name ? '收起历史' : '查看历史'}</button></td></tr>${detail}`;
     }).join('') : '<tr><td colspan="5" class="muted">暂无可用邮箱，请联系管理员上架并分配到分组。</td></tr>';
-    if (next !== markup) { markup = next; rows.innerHTML = next; }
+    if (next === markup) return;
+    const active = document.activeElement;
+    const focusedName = active?.dataset?.mailboxHistory && rows.contains(active) && active.dataset.mailboxHistory;
+    markup = next;
+    rows.innerHTML = next;
+    if (focusedName) {
+      Array.from(rows.querySelectorAll('[data-mailbox-history]'))
+        .find(button => button.dataset.mailboxHistory === focusedName)?.focus({ preventScroll: true });
+    }
   }
 
   function closeHistory() { opened = ''; history = []; historyError = ''; loading = false; request++; }

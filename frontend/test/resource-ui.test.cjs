@@ -239,3 +239,21 @@ test('Escape closes a console disclosure and returns focus to its own trigger', 
   assert.equal(details.open, false);
   assert.equal(d.activeElement, details.querySelector('summary'));
 });
+
+test('mail history keeps focus on the same mailbox when rows change', async t => {
+  const {window:w} = new JSDOM(read('index.html'), {runScripts:'outside-only'});
+  t.after(() => w.close());
+  Object.assign(w, {relayAccountRows:w.document.createElement('div'), HISTORY_REFRESH_MS:3000,
+    previewUrl:String, escapeHtml:String, escapeAttr:String, AbortSignal,
+    mailResultHtml:String, mailSourceTag:String, formatDateTime:String,
+    fetch:async url => ({ok:true, json:async () => ({items:url === '/api/mailboxes'
+      ? ['first','second'].map(name => ({name,email:name})) : []})})});
+  w.eval(read('mailbox-resources.js'));
+  await settle();
+  const button = w.document.querySelectorAll('[data-mailbox-history]')[1];
+  button.focus();
+  button.click();
+  await settle();
+  assert.equal(w.document.activeElement.dataset.mailboxHistory, 'second');
+  assert.equal(w.document.activeElement.getAttribute('aria-expanded'), 'true');
+});
