@@ -41,3 +41,16 @@ body.test-ui-page.test-ui-login .login-main [data-account-first] .login-otp, [da
   body.test-ui-page.test-ui-login .login-main [data-account-first] input:not(.login-otp) { font-size: 16px; }
   body.test-ui-page.test-ui-login .login-main [data-account-first] .login-primary { min-height: 46px; }
 }
+[data-account-first] .login-primary { position: relative; }
+[data-account-first][aria-busy="true"] .login-primary::after {
+  content: ""; position: absolute; right: 16px; width: 14px; height: 14px;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: login-spin .8s linear infinite, login-wait .18s step-end;
+}
+@keyframes login-wait { from { opacity: 0; } to { opacity: 1; } }\n@keyframes login-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  [data-account-first][aria-busy="true"] .login-primary::after { animation: none; }
+}
+[data-account-first] #login-show-password[aria-pressed="true"]::after {
+  content: ""; position: absolute; width: 22px; height: 2px; background: currentColor; transform: rotate(45deg);
+}
