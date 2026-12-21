@@ -220,3 +220,10 @@ test('formatted OTP paste fills all six digits without submitting', async t => {
   assert.equal(input.value,'012345');
   assert.equal(calls.length,count);
 });
+
+test('whitespace never allocates an account login flow', async t => {
+  const {identify,calls,el}=await page(t);
+  await identify('   ');
+  assert.equal(el('error').textContent,'请输入用户名');
+  assert.ok(!calls.some(([url])=>url.endsWith('/start')));
+});

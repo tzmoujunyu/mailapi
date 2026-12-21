@@ -142,6 +142,12 @@
       event.preventDefault();
       if (busy) return;
       const value = step === 'username' ? username.value.trim() : step === 'password' ? password.value : step === 'totp' ? code.value : recovery.value;
+      if (step === 'username' && !value) {
+        $('error').textContent = '请输入用户名';
+        username.setAttribute('aria-invalid', 'true');
+        username.focus();
+        return;
+      }
       run(async (signal, stamp) => {
         await stopAutomatic();
         if (signal.aborted || stamp !== sequence) return;
