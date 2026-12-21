@@ -166,7 +166,7 @@ body:has(#view-api2api dialog[open]) { overflow:hidden; }
 }
 @media(max-width:480px) {
   #view-api2api .api-metric { padding:12px; }
-  #view-api2api .api-metric strong { font-size:20px; }
+  #view-api2api .api-metric strong { font-size:clamp(16px, 4.5vw, 20px); overflow-wrap:anywhere; }
   #view-api2api .api-search { width:100%; }
   #view-api2api .api-filters .api-search { flex-basis:100%; }
   #view-api2api .api-card-heading > .api-actions { width:100%; }
@@ -650,7 +650,7 @@ body.test-ui-features:has(:is(#api-log-filter-dialog,#api-log-detail-dialog)[ope
 
 @media (max-width: 600px) {
   #view-api2api .api-tabs {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 78px), 1fr));
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%; gap: 4px; overflow: visible;
   }
   #view-api2api .api-tabs button {
