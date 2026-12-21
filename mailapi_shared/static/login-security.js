@@ -185,6 +185,13 @@
       $('show-password').setAttribute('aria-label', label); $('show-password').title = label;
       $('show-password').setAttribute('aria-pressed', String(revealed));
     });
+    code.addEventListener('paste', event => {
+      const value = event.clipboardData?.getData('text')?.replace(/[\s-]/g, '');
+      if (!/^\d{6}$/.test(value)) return;
+      event.preventDefault();
+      code.value = value;
+      code.dispatchEvent(new Event('input', {bubbles:true}));
+    });
     code.addEventListener('input', () => { code.value = code.value.replace(/[^0-9]/g, '').slice(0,6); });
     window.addEventListener('pagehide', () => { sequence++; operation?.abort(); automatic?.abort(); clearSecrets(); });
     window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });

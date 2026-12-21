@@ -209,3 +209,14 @@ test('an expired autofill challenge gives a recoverable message instead of silen
   assert.equal(el('password-field').hidden,false);
   assert.equal(el('error').textContent,'');
 });
+
+test('formatted OTP paste fills all six digits without submitting', async t => {
+  const {w,el,calls}=await page(t);
+  const paste=new w.Event('paste',{cancelable:true});
+  paste.clipboardData={getData:()=> '012 345'};
+  const input=el('code-field').querySelector('input');
+  const count=calls.length;
+  input.dispatchEvent(paste);
+  assert.equal(input.value,'012345');
+  assert.equal(calls.length,count);
+});
