@@ -316,7 +316,10 @@
 
       function escapeHtml(value) { const node = document.createElement('div'); node.textContent = value === null || value === undefined ? '' : String(value); return node.innerHTML; }
       function escapeAttr(value) { return escapeHtml(value).replace(/"/g, '&quot;'); }
-      function formatDateTime(value) { if (!value) return '-'; const date = new Date(value); return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('zh-CN', { hour12: false }); }
+      const resourceDateFormatter = new Intl.DateTimeFormat('zh-CN', {
+        year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: false
+      });
+      function formatDateTime(value) { if (!value) return '-'; const date = new Date(value); return Number.isNaN(date.getTime()) ? String(value) : resourceDateFormatter.format(date); }
       function formatTsSeconds(value) { return value ? formatDateTime(Number(value) * 1000) : '-'; }
       function planValue(item) { const subscription = item.subscription || {}; if (item.reauth_required && !subscription.plan_type && !subscription.account_plan_type) return 'unknown'; return String(item.chatgpt_plan_type || subscription.account_plan_type || subscription.plan_type || '-').toLowerCase(); }
       function planBadge(item, missing = false) {
