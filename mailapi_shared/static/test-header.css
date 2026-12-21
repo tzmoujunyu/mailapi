@@ -216,3 +216,14 @@ body.test-ui-page .test-ui-sidebar .test-ui-nav a[aria-current="page"]::before {
 @media (max-height: 400px) {
   .test-ui-sidebar .test-ui-nav { overflow-y: auto; }
 }
+
+.test-ui-header { box-shadow: 0 1px 0 var(--test-line); }
+.test-ui-header .header-icon[aria-expanded="true"] { color: var(--test-purple); background: var(--test-purple-soft); }
+:is(.test-ui-header, .test-ui-sidebar, .header-notice-panel) :is(a, button):focus-visible {
+  outline: 2px solid var(--test-purple); outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .test-ui-header .header-icon, .test-ui-sidebar .test-ui-nav a {
+    transition: background-color .14s, color .14s;
+  }
+}
