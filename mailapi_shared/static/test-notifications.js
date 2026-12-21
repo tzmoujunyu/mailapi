@@ -123,6 +123,7 @@
     panel.querySelector('[data-finance-page]').textContent=financePage+' / '+Math.max(1,Math.ceil(financeTotal/20));renderCount();
   }
   async function loadFinance(page=financePage,quiet=false){
+    if (quiet && (document.hidden || financeAbort)) return;
     financeAbort?.abort();const abort=new AbortController(),seq=++financeSeq;financeAbort=abort;
     const requested=quiet&&financePage>1?1:page;
     try{
@@ -134,6 +135,7 @@
       }else renderCount();
       panel.querySelector('[data-finance-error]').textContent='';
     }catch(error){if(!abort.signal.aborted&&seq===financeSeq){financeItems=[];financeUnread=financeTotal=0;financePage=1;renderFinance();panel.querySelector('[data-finance-error]').textContent=translate('报销通知加载失败，请刷新重试');}}
+    finally { if (seq === financeSeq) financeAbort = null; }
   }
   async function openFinance(item){
     try{if(!window.SitePreview?.readOnly)await api('/api/finance/notifications/read',json('POST',{ids:[item.id]}));loadFinance(financePage);setOpen(false);
