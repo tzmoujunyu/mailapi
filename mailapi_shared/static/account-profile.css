@@ -84,3 +84,16 @@
 #security-reset-user label { display:block; margin-top:16px; font-size:14px; }
 #security-reset-user select { box-sizing:border-box; display:block; width:100%; height:40px; margin-top:8px; padding:8px 10px; border:1px solid var(--theme-border-strong); border-radius:8px; background:var(--theme-surface); color:var(--theme-text); font:inherit; }
 @media(max-width:720px) { .account-security-methods { grid-template-columns:1fr; } .account-security-methods > section { padding:18px; } .account-leave-dialog .account-profile-actions > button { flex:1; } }
+
+.account-profile-layout { gap: 18px; }
+.account-basics > div {
+  display: grid; grid-template-columns: minmax(64px, 24%) minmax(0, 1fr);
+  gap: 12px; align-items: center; padding: 13px 0;
+}
+.account-basics dd { margin: 0; font-size: 14px; }
+.account-basics #profile-username { font-weight: 600; }
+.account-basics :is(#profile-card-view, #profile-student-view) { font-variant-numeric: tabular-nums; }
+.account-page .account-profile-card button[data-logout] { box-shadow: none; border-color: transparent; color: var(--theme-muted); }
+@media (max-width: 340px) {
+  .account-basics > div { grid-template-columns: 1fr; gap: 4px; }
+}
