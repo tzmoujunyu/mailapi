@@ -56,14 +56,14 @@
     apply(next);
     status.textContent = '';
     try {
-      const response = await fetch('/api/test-ui/preferences', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(patch)});
+      const response = await fetch('/api/test-ui/preferences', {method: 'PUT', headers: {'Content-Type': 'application/json'}, signal: window.AbortSignal.timeout?.(12000), body: JSON.stringify(patch)});
       const result = await response.json();
       if (!response.ok) throw new Error('外观保存失败，请重试');
       saved = result;
       apply(saved);
     } catch (error) {
       apply(saved);
-      status.textContent = error.message;
+      status.textContent = error.name === 'TimeoutError' ? '保存超时，请刷新后确认设置。' : error.message;
     } finally { lock(false); }
   }
   drawer.addEventListener('change', event => {
@@ -76,9 +76,9 @@
   header.querySelector('#header-appearance').addEventListener('click', () => drawer.showModal());
   apply(saved);
   lock(true);
-  fetch('/api/test-ui/preferences', {cache: 'no-store'}).then(async response => {
+  fetch('/api/test-ui/preferences', {cache: 'no-store', signal: window.AbortSignal.timeout?.(12000)}).then(async response => {
     if (!response.ok) throw new Error('外观设置加载失败，请重试');
     saved = await response.json();
     apply(saved);
-  }).catch(error => { status.textContent = error.message; }).finally(() => lock(false));
+  }).catch(error => { status.textContent = error.name === 'TimeoutError' ? '加载超时，请刷新重试。' : error.message; }).finally(() => lock(false));
 })();
