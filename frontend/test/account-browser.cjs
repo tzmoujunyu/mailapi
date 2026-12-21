@@ -2,7 +2,8 @@
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
-const {url, password} = JSON.parse(readFileSync(0, 'utf8'));
+const {execFileSync} = require('node:child_process');
+const {url, password, python} = JSON.parse(readFileSync(0, 'utf8'));
 
 async function check(channel, username) {
   const browser = await chromium.launch({channel});
@@ -23,16 +24,23 @@ async function check(channel, username) {
       await page.fill('#login-password', password);
       await page.click('#login-submit');
     };
+    const authenticator = username === 'otp_manager';
     const enroll = async recovery => {
       await page.waitForSelector('#security-steps');
       assert(!await page.isVisible('.account-settings-nav'));
       assert(!await page.isVisible('#profile-edit'));
       assert.equal(await page.locator('.account-page').getAttribute('data-limited'), recovery ? 'recovery' : 'setup');
-      await page.click('#security-add-passkey');
+      await page.click(authenticator ? '#security-add-totp' : '#security-add-passkey');
       if (recovery) await page.click('dialog[open] [data-methods] button');
       else {
         await page.fill('dialog[open] [data-label] input', password);
         await page.click('dialog[open] [data-submit]');
+      }
+      if (authenticator) {
+        const setup = await page.textContent('dialog.account-security-dialog[open] code');
+        const otp = execFileSync(python, ['-c', 'import sys,pyotp; print(pyotp.TOTP(sys.stdin.read()).now())'],
+          {input:setup,encoding:'utf8'}).trim();
+        await page.fill('dialog.account-security-dialog[open] input[name=code]', otp);
       }
       await page.click('dialog.account-security-dialog[open] button[type=submit]');
       await page.waitForSelector('dialog[open] pre');
@@ -46,7 +54,7 @@ async function check(channel, username) {
       await page.check('dialog[open] input[type=checkbox]');
       assert.equal(await page.textContent('.security-progress [aria-current]'), '完成');
       await page.click('dialog[open] [type=submit]');
-      await page.waitForSelector('.account-security-key');
+      await page.waitForSelector(authenticator ? '#security-remove-totp' : '.account-security-key');
       assert(!await page.isVisible('#security-optional'));
       return codes;
     };
@@ -66,8 +74,9 @@ async function check(channel, username) {
     await page.locator('[data-logout]:visible').first().click();
     await page.waitForURL(url+'/login');
     await login();
+    if (authenticator) await pwd();
     await page.click('#login-recover');
-    await pwd();
+    if (!authenticator) await pwd();
     await page.fill('[name=recovery_code]', codes[0]);
     await page.click('#login-submit');
     const replacements = await enroll(true);
@@ -125,4 +134,5 @@ async function devices() {
   await check('chrome', 'initial');
   await check('chrome', 'manager');
   await check('msedge', 'finance_manager');
+  await check('chrome', 'otp_manager');
 })().catch(error => { console.error(error.message.split('\n')[0]); process.exitCode = 1; });

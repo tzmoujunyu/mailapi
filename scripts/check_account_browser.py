@@ -43,8 +43,8 @@ def run(root):
     with patch('mailapi_shared.site_accounts.password_is_pwned', return_value=False):
         seed.ensure_admin(password)
         admin = next(iter(seed._data['users'].values()))['id']
-        for role in ['finance_manager', 'manager', 'user']:
-            user = seed.create_user(admin, role, password, role)
+        for name, role in [('finance_manager','finance_manager'), ('manager','manager'), ('user','user'), ('otp_manager','manager')]:
+            user = seed.create_user(admin, name, password, role)
             with seed._edit() as snapshot:
                 snapshot['users'][user['id']]['must_change_password'] = False
         seed.create_user(admin, 'initial', password, 'manager')
@@ -68,7 +68,7 @@ def run(root):
                 time.sleep(.05)
             assert server.started
             subprocess.run(['node', ROOT / 'frontend/test/account-browser.cjs'], check=True, timeout=120,
-                           text=True, input=json.dumps(dict(url=url, password=password)))
+                           text=True, input=json.dumps(dict(url=url, password=password, python=sys.executable)))
         finally:
             server.should_exit = True
             thread.join(10)
