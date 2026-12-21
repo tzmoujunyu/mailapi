@@ -281,7 +281,7 @@
       let refreshing = false;
       const pendingCodexQuotas = new Set();
       let historyError = '';
-      let historyRequest = 0;
+      let historyRequest = 0, historyInFlight = 0;
       const codingPlanRows = document.getElementById('coding-plan-rows');
       const relayAccountRows = document.getElementById('relay-account-rows');
       let codingPlans = [];
@@ -437,15 +437,19 @@
       }
       async function loadHistory(name) {
         if (!previewMode && rowsNode.querySelector('[data-copy-type]:disabled')) return;
+        if (historyInFlight && historyInFlight === historyRequest && historyName === name) return;
         const request = ++historyRequest;
+        historyInFlight = request;
         historyName = name; historyLoading = !historyItems.length; historyError = ''; render();
         try {
-          const response = await fetch(previewUrl(`/api/history/${encodeURIComponent(name)}`), { cache: 'no-store' });
+          const response = await fetch(previewUrl(`/api/history/${encodeURIComponent(name)}`), { cache: 'no-store', signal: AbortSignal.timeout(10000) });
           if (!response.ok) throw new Error('历史记录加载失败，请稍后重试。');
           const data = await response.json();
           if (historyName === name && request === historyRequest) historyItems = data.items || [];
         } catch (error) {
-          if (historyName === name && request === historyRequest) historyError = error.message;
+          if (historyName === name && request === historyRequest) historyError = error.name === 'TimeoutError' ? '收件历史加载超时，将自动重试。' : error.message;
+        } finally {
+          if (historyInFlight === request) historyInFlight = 0;
         }
         if (historyName === name && request === historyRequest) { historyLoading = false; if (previewMode || !rowsNode.querySelector('[data-copy-type]:disabled')) render(); }
       }
