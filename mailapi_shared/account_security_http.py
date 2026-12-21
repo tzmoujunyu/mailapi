@@ -150,6 +150,21 @@ def create_security_router():
         svc = service(request)
         return response(request, {**svc.status(token(request)), "origin_matches": origin_matches(request, svc)})
 
+    @router.get("/api/auth/security/sessions")
+    def sessions(request: Request):
+        return response(request, service(request).list_sessions(token(request)))
+
+    @router.post("/api/auth/security/sessions/revoke")
+    async def revoke_sessions(request: Request):
+        svc = service(request)
+        require_origin(request, svc)
+        body = await read_payload(request, {"target", "verification_ticket"})
+        target = body.get("target")
+        if target != "others":
+            raise SiteAccountError("请选择需要退出的登录设备")
+        return await operation(request, "sessions.revoke_others",
+                               partial(svc.revoke_sessions, token(request), body.get("verification_ticket"), target))
+
     @router.post("/api/auth/security/verify")
     async def verify(request: Request):
         body = await read_payload(request, {"method", "value", "purpose", "target"})

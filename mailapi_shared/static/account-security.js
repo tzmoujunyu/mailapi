@@ -4,6 +4,7 @@
   if (!window.AccountProfile?.setLimited) root.hidden = false;
   const node = id => document.getElementById(id), identity = window.SiteSecurity;
   const abort = new AbortController();
+  root.querySelector('.setup-logout').hidden = !document.documentElement.dataset.securityLimited;
   let state, busy = false, dialog;
   function status(message = '', error = false) { node('security-status').textContent = message; node('security-status').dataset.error = String(error); }
   function controls(value) {
@@ -50,7 +51,7 @@
         const row = document.createElement('div'); row.className = 'account-security-key';
         const text = document.createElement('div'), title = document.createElement('strong'), small = document.createElement('small');
         title.textContent = key.name;
-        small.textContent = key.last_used_at ? `最近使用 ${new Date(key.last_used_at).toLocaleString()}` : '尚未用于登录';
+        small.textContent = key.last_used_at ? `最近使用 ${new Date(key.last_used_at).toLocaleString(document.documentElement.lang || 'zh-CN', {hour12:false})}` : '尚未用于登录';
         text.append(title, small);
         const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '移除'; remove.title = `移除 ${key.name}`;
         if (state.passkeys.length === 1 && !state.totp) { remove.dataset.locked = 'true'; remove.disabled = true; remove.title = '请先添加另一种验证方式，再移除最后一把通行密钥'; }

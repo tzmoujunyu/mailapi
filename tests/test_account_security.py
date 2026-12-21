@@ -78,6 +78,73 @@ class AccountSecurityTests(AccountProfileFixture):
         opts = self.security.passkey_options(self.tokens[name], purpose=purpose)
         return self.security.passkey_verify(self.tokens[name], opts["challenge_id"], auth.credential(opts))["verification_ticket"]
 
+    def test_session_list_is_private_scoped_and_persistent(self):
+        url = '/api/auth/security/sessions'
+        client = self.clients['alice']
+        other, _ = self.site.login('alice', self.password('alice'))
+        result = client.get(url)
+        self.assertEqual(result.status_code, 200)
+        self.assertIn('no-store', result.headers['cache-control'])
+        current, second = result.json()['items']
+        self.assertTrue(current['current'])
+        self.assertFalse(second['current'])
+        self.assertIsNone(current['created_at'])
+        self.assertGreater(second['created_at'], 0)
+        for token in [other, *self.tokens.values()]:
+            self.assertNotIn(token, result.text)
+            self.assertNotIn(hashlib.sha256(token.encode()).hexdigest(), result.text)
+        self.assertEqual(self.clients['manager'].get(url).status_code, 403)
+        self.assertEqual(self.clients['admin'].get(url, params={'preview':1, 'user_id':self.users['alice']['id']}).status_code, 403)
+        reopened = open_site_accounts(self.site.path.parent, backend='sqlite', keyring=self.ring)
+        service = AccountSecurity(reopened, 'http://localhost:8001')
+        self.assertEqual(service.list_sessions(self.tokens['alice']), result.json())
+        with self.site._edit() as data:
+            data['sessions'][hashlib.sha256(other.encode()).hexdigest()]['expires_at'] = int(time.time()) - 1
+        self.assertEqual(client.get(url).json()['items'], [current])
+        with self.site._edit() as data:
+            data['users'][self.users['alice']['id']]['must_change_password'] = True
+        self.assertEqual(client.get(url).status_code, 403)
+
+    def test_sign_out_other_sessions_requires_fresh_proof_and_retains_current(self):
+        url = '/api/auth/security/sessions/revoke'
+        client = self.clients['alice']
+        token = self.tokens['alice']
+        others = [self.site.login('alice', self.password('alice'))[0] for _ in range(2)]
+        self.assertEqual(client.post(url, json={'target':'others'}).status_code, 403)
+        wrong = self.ticket('alice', 'profile.update')
+        self.assertEqual(client.post(url, json={'target':'others','verification_ticket':wrong}).status_code, 403)
+        proof = self.security.verify(token,'password',self.password('alice'),'sessions.revoke','others')
+        payload = {'target':'others', 'verification_ticket':proof}
+        self.assertEqual(client.post(url, json=payload).json(), {'revoked':2})
+        self.assertEqual(client.post(url, json=payload).status_code, 403)
+        self.assertTrue(self.site.session_user(token))
+        self.assertTrue(self.site.session_user(self.tokens['bob']))
+        self.assertTrue(all(not self.site.session_user(other) for other in others))
+        reopened = open_site_accounts(self.site.path.parent, backend='sqlite', keyring=self.ring)
+        service = AccountSecurity(reopened, 'http://localhost:8001')
+        self.assertTrue(service.session_user(token))
+        self.assertTrue(all(not service.session_user(other) for other in others))
+        with self.site._connect() as db:
+            actions = db.execute("SELECT action,outcome FROM account_security_audit").fetchall()
+        self.assertIn(('sessions.revoke_others','success'), actions)
+        self.assertIn(('sessions.revoke_others','denied'), actions)
+
+    def test_strong_session_signout_accepts_passkey_and_invalidates_pending_login(self):
+        auth, _ = self.install_passkey('alice')
+        current = self.tokens['alice']
+        pending, user = self.site.login('alice', self.password('alice'))
+        self.assertEqual(user['security_limited'], 'mfa')
+        self.assertEqual(len(self.security.list_sessions(current)['items']), 1)
+        with self.assertRaises(SiteAccountError):
+            self.security.list_sessions(pending)
+        with self.assertRaises(SiteAccountError):
+            self.security.verify(current, 'password', self.password('alice'), 'sessions.revoke', 'others')
+        options = self.security.passkey_options(current, purpose='sessions.revoke', target='others')
+        result = self.security.passkey_verify(current, options['challenge_id'], auth.credential(options))
+        self.assertEqual(self.security.revoke_sessions(current, result['verification_ticket'], 'others'), {'revoked':1})
+        self.assertIsNone(self.site.session_user(pending))
+        self.assertTrue(self.site.session_user(current))
+
     def test_cancelled_request_requires_confirmed_disconnect(self):
         import asyncio
         from unittest.mock import AsyncMock, Mock

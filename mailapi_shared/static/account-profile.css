@@ -194,3 +194,19 @@
   #security-steps, .security-progress { font-size:12px; gap:8px; }
   :is(#security-steps,.security-progress) li { flex-direction:column; flex:1; text-align:center; }
 }
+
+#devices { scroll-margin-top:90px; }
+@media(max-width:850px) {
+  .account-settings :is(#devices,#security) { scroll-margin-top:160px; }
+}
+#device-status { font-size:13px; color:var(--theme-muted); }
+#device-status[data-error="true"], #device-revoke-others:not(:disabled) { color:var(--theme-danger-text,#b91c1c); }
+#device-list { list-style:none; padding:0; margin:18px 0; }
+#device-list li { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:18px 0; border-top:1px solid var(--theme-border); font-size:14px; }
+#device-list li:last-child { border-bottom:1px solid var(--theme-border); }
+#device-list strong { display:block; margin-bottom:6px; }
+#device-list button { white-space:nowrap; flex:none; }
+#device-list .account-security-tag { white-space:nowrap; }
+@media(max-width:850px) {
+  .account-settings-nav button { grid-column:1/-1; justify-self:end; min-height:28px; padding:4px; }
+}

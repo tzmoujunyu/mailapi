@@ -89,7 +89,39 @@ async function check(channel, username) {
   } finally { await browser.close(); }
 }
 
+async function devices() {
+  const browser = await chromium.launch({channel:'chrome'});
+  try {
+    const login = async width => {
+      const page = await browser.newPage({viewport:{width,height:800}});
+      page.setDefaultTimeout(6500);
+      await page.goto(url+'/login');
+      await page.fill('[name=username]', 'user');
+      await page.click('#login-submit');
+      await page.fill('#login-password', password);
+      await page.click('#login-submit');
+      await page.waitForURL(location => location.pathname !== '/login');
+      return page;
+    };
+    const here = await login(360), other = await login(1024);
+    await here.goto(url+'/account#devices');
+    await here.waitForSelector('#device-list li:nth-child(2)');
+    assert(await here.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await here.click('#device-revoke-others');
+    await here.click('.account-identity-dialog [data-cancel]');
+    assert.equal(await here.locator('#device-list li').count(),2);
+    await here.click('#device-revoke-others');
+    await here.fill('.account-identity-dialog [data-label] input', password);
+    await here.click('.account-identity-dialog [data-submit]');
+    await here.waitForSelector('#device-list li:only-child');
+    assert.equal((await other.request.get(url+'/api/auth/me')).status(),401);
+    assert.equal((await here.request.get(url+'/api/auth/me')).status(),200);
+    console.log('chrome independent sessions, cancellation and sign out others passed');
+  } finally { await browser.close(); }
+}
+
 (async () => {
+  await devices();
   await check('chrome', 'initial');
   await check('chrome', 'manager');
   await check('msedge', 'finance_manager');

@@ -11,6 +11,7 @@
   <script src="/static/session.js" defer></script>
   <script src="/static/account-profile.js" defer></script>
   <script src="/static/account-security.js" defer></script>
+  <script src="/static/account-devices.js" defer></script>
 </head>
 <body>
   <main class="account-page">
@@ -20,6 +21,7 @@
         <a href="/account#personal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/></svg>个人资料</a>
         <a href="/account#finance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 10h18M7 15h3"/></svg>财务资料</a>
         <a href="/account#security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6zM8 12l3 3 5-6"/></svg>账户安全</a>
+        <a href="/account#devices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 17H2V4h18v4M6 21h7M10 17v4M16 11h6v10h-6z"/></svg>登录设备</a>
         <button type="button" data-logout>退出登录</button>
       </nav>
       <section class="account-profile-card" data-account-section="personal" aria-labelledby="account-basics-title">
@@ -94,6 +96,16 @@
           <details id="security-admin-recovery" hidden><summary>协助用户恢复</summary><p class="account-profile-hint">仅 admin 可操作。先人工核验身份，再清除该用户丢失的验证方式和旧恢复码，保留密码与业务数据；下次登录必须重新绑定。admin 自身仅可通过服务器离线恢复。</p><form id="security-reset-user"><label>需要恢复的用户<select name="target_id" required><option value="">请选择用户</option></select></label><label><input type="checkbox" name="identity_checked" required>已人工核验此用户身份</label><button type="submit">重置此用户的验证方式</button></form></details>
         </div>
         <button class="setup-logout" type="button" data-logout hidden>退出登录</button>
+      </section>
+      <section id="devices" data-account-section="devices" class="account-profile-card" aria-labelledby="devices-title" hidden>
+        <div class="profile-finance-heading">
+          <h2 id="devices-title">登录设备</h2>
+          <button type="button" id="device-refresh">刷新</button>
+        </div>
+        <p class="account-profile-hint">每次浏览器登录单独显示，同一台设备可能有多条记录。退出其他登录不会移除通行密钥。</p>
+        <p id="device-status" role="status" aria-live="polite"></p>
+        <ul id="device-list" aria-label="有效登录"></ul>
+        <button type="button" id="device-revoke-others" disabled>退出其他所有登录</button>
       </section>
     </div>
   </main>

@@ -39,7 +39,7 @@
     controls();
   }
   async function request(url, options = {}) {
-    if (window.SiteSecurity.requestJSON) return window.SiteSecurity.requestJSON(url, options);
+    if (window.SiteSecurity?.requestJSON) return window.SiteSecurity.requestJSON(url, options);
     const response = await fetch(url, {cache:'no-store', ...options});
     const data = await response.json();
     if (!response.ok) throw Object.assign(new Error(data.detail || '请求失败，请重试'), {status:response.status});
@@ -121,7 +121,7 @@
   });
   async function canLeave() {
     if (window.AccountSecurity?.canLeave && !window.AccountSecurity.canLeave()) return false;
-    if (busy) return false;
+    if (busy || window.AccountDevices?.revoking()) return false;
     if (!dirty()) { hideCard(); return true; }
     if (!leavePromise) {
       leavePromise = new Promise(resolve => {
@@ -153,8 +153,12 @@
       else link.removeAttribute('aria-current');
     }
     if (active !== '#finance') hideCard();
+    if (active === '#devices' && node('devices').hidden) window.AccountDevices?.refresh();
     for (const section of page.querySelectorAll('[data-account-section]')) {
       section.hidden = '#' + section.dataset.accountSection !== active;
+      if (!section.hidden && (active === '#personal' || active === '#finance')) {
+        section.append(node('profile-status'), node('profile-retry'));
+      }
     }
   }
   function setLimited(level) {
@@ -176,7 +180,10 @@
     window.WorkspacePage.waitUntil(ready);
     let entered = false;
     window.WorkspacePage.prepare = async url => {
-      if (entered && !document.body.isConnected) await load();
+      if (entered && !document.body.isConnected) {
+        await load();
+        if (url?.hash === '#devices' && !node('devices').hidden) window.AccountDevices?.refresh();
+      }
       window.WorkspacePage.url = url?.href || location.href;
       selectSection(url?.hash || '');
       entered = true;

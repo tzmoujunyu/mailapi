@@ -373,3 +373,71 @@ test('account navigation hides financial data on leave and guides restricted use
   assert(!el('security').hidden);
   assert(d.querySelector('.account-settings-nav').hidden);
 });
+
+test('devices list refresh, cancellation and confirmed sign-out keep the current browser', async t => {
+  const items = [{current:true, id:'here',created_at:null},{current:false,id:'elsewhere',created_at:1800000000}];
+  const {w,el,calls} = setup(t, {api:async (url,body) => {
+    if (url.endsWith('/revoke')) {
+      assert.deepEqual(body,{target:'others',verification_ticket:'proof'});
+      items.pop(); return {revoked:1};
+    }
+    return {items};
+  }});
+  el('devices').hidden = false;
+  w.eval(read('account-devices.js')); await tick();
+  assert.equal(el('device-list').children.length, 2);
+  assert.match(el('device-list').textContent,/当前登录/);
+  assert.match(el('device-list').textContent,/未知/);
+  w.SiteSecurity.confirmIdentity = async () => null;
+  el('device-revoke-others').click(); await tick();
+  assert.equal(calls.length,1);
+  w.SiteSecurity.confirmIdentity = async (purpose,message,options) => {
+    assert.equal(purpose,'sessions.revoke'); assert.equal(options.target,'others');
+    return {verification_ticket:'proof'};
+  };
+  el('device-revoke-others').click(); el('device-revoke-others').click(); await tick();
+  assert.equal(calls.filter(call=>call.url.endsWith('/revoke')).length,1);
+  assert.equal(el('device-list').children.length, 1);
+  assert(el('device-revoke-others').disabled);
+  assert.match(el('device-status').textContent,/退出/);
+});
+
+test('a failed profile request offers retry on the selected personal tab', async t => {
+  let attempts = 0;
+  const {w,el} = setup(t, {api:async () => {
+    if (!attempts++) throw new Error('offline');
+    return {user:{username:'fixture',role:'user'}, groups:[], finance:{editable:true}};
+  }});
+  w.eval(read('account-profile.js')); await tick();
+  assert(!el('profile-retry').closest('[hidden]'));
+  assert.match(el('profile-status').textContent,/网络/);
+  el('profile-retry').click(); await tick();
+  assert.equal(el('profile-username').textContent,'fixture');
+  assert(el('profile-retry').hidden);
+});
+
+test('failed device list fetch shows no stale sessions and can be retried manually', async t => {
+  let attempts = 0;
+  const {w,el} = setup(t, {api:async () => {
+    if (!attempts++) throw new Error('offline');
+    return {items:[{current:true,id:'here',created_at:null}]};
+  }});
+  el('devices').hidden = false;
+  w.eval(read('account-devices.js')); await tick();
+  assert.match(el('device-status').textContent,/网络/);
+  assert(el('device-revoke-others').disabled);
+  assert.equal(el('device-list').children.length,0);
+  el('device-refresh').click(); await tick();
+  assert.equal(el('device-list').children.length,1);
+  assert.match(el('device-status').textContent,/仅当前/);
+});
+
+test('restricted users can sign out or retry when security settings are offline', async t => {
+  const {w,d,el} = setup(t, {api:async () => {throw new Error('offline');}});
+  d.documentElement.dataset.securityLimited = 'setup';
+  w.eval(read('account-profile.js')); w.eval(read('account-security.js')); await tick();
+  assert(!el('security-retry').closest('[hidden]'));
+  assert(!d.querySelector('.setup-logout').closest('[hidden]'));
+  assert(el('security-methods').hidden);
+  assert(d.querySelector('.account-settings-nav').hidden);
+});

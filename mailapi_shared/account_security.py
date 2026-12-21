@@ -25,7 +25,7 @@ from .site_accounts import (DUMMY_PASSWORD_HASH, FINANCE_ADMIN_ROLES, SESSION_SE
 from .web_security import LoginThrottle
 
 
-PURPOSES = {"security.manage", "security.reset", "profile.update", "bank.reveal", "finance"}
+PURPOSES = {"sessions.revoke", "security.manage", "security.reset", "profile.update", "bank.reveal", "finance"}
 CHALLENGE_SECONDS = 120
 RECOVERY_SECONDS = 300
 MAX_PASSKEYS = 10
@@ -133,7 +133,7 @@ class AccountSecurity:
     def _session(self, data, user, *, strong=False, method="password", limited=None):
         token = secrets.token_urlsafe(32)
         data["sessions"] = {k: v for k, v in data["sessions"].items() if v["expires_at"] > time.time()}
-        session = {"user_id": user["id"], "expires_at": int(time.time()) + SESSION_SECONDS,
+        session = {"user_id": user["id"], "created_at": int(time.time()), "expires_at": int(time.time()) + SESSION_SECONDS,
                    "mfa_verified": strong, "auth_method": method, "auth_version": self.version(user)}
         if limited:
             session["limited"] = limited
@@ -350,6 +350,38 @@ class AccountSecurity:
                     "can_reset_accounts": user["role"] == "admin" and not level,
                     "password_allowed": not self.required(user) or (level == "setup" and not self.factors(user)),
                     "origin": self.origin, "method": session.get("auth_method", "password")}
+
+    def list_sessions(self, token):
+        with self.store._lock:
+            data = self.store._data
+            current, _, user, _ = self.entry(data, token)
+            if user.get("must_change_password"):
+                raise SiteAccountError("请先修改初始密码", 403, code="password_change_required")
+            now = time.time()
+            items = []
+            for key, session in data["sessions"].items():
+                if (session["user_id"] != user["id"] or session["expires_at"] <= now
+                        or session.get("auth_version", 0) != self.version(user)
+                        or session.get("limited") or (self.required(user) and not session.get("mfa_verified"))):
+                    continue
+                items.append({"id": digest("device:" + key), "current": key == current,
+                              "created_at": session.get("created_at")})
+            items.sort(key=lambda item: (item["current"], item["created_at"] or 0), reverse=True)
+            return {"items": items}
+
+    def revoke_sessions(self, token, ticket, target):
+        with self.store._lock:
+            proof = self.consume(token, ticket, "sessions.revoke", target)
+            with self.store._edit() as data:
+                current, _, user = self.sensitive_session(data, token, proof["user_id"])
+                keys = [key for key, session in data["sessions"].items()
+                        if session["user_id"] == user["id"] and key != current and session["expires_at"] > time.time()
+                        and (target == "others" or digest("device:" + key) == target)]
+                if not keys and target != "others":
+                    raise SiteAccountError("此登录已失效，请刷新设备列表", 404)
+                for key in keys:
+                    del data["sessions"][key]
+                return {"revoked": len(keys)}
 
     def reset_other(self, token, ticket, target_id):
         with self.store._lock:

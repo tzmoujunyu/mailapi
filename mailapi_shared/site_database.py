@@ -13,6 +13,8 @@ from .credential_crypto import CredentialCryptoError, check_database_crypto
 
 DATABASE_NAME = "site_accounts.sqlite3"
 LEGACY_NAME = "site_accounts.json"
+SESSION_METADATA = {"auth_method", "auth_version", "limited", "password_verified_at", "recovery_verified_at",
+                    "created_at"}
 SCHEMA = """
 PRAGMA user_version = 1;
 CREATE TABLE users (
@@ -108,7 +110,7 @@ class SQLiteSiteAccountStore(SiteAccountStore):
         for digest, session in new["sessions"].items():
             if old["sessions"].get(digest) == session:
                 continue
-            security = {key: session[key] for key in ("auth_method", "auth_version", "limited", "password_verified_at", "recovery_verified_at") if key in session}
+            security = {key: session[key] for key in SESSION_METADATA if key in session}
             db.execute("""INSERT INTO sessions(digest,user_id,expires_at,mfa_verified,finance_reauth_at,finance_password_version,security_json)
                           VALUES (?, ?, ?, ?, ?, ?, ?)
                           ON CONFLICT(digest) DO UPDATE SET user_id=excluded.user_id,
@@ -154,8 +156,7 @@ def read_site_snapshot(db, *, keyring=None):
                 sessions[digest]["finance_password_version"] = version
             if security is not None:
                 metadata = json.loads(security)
-                allowed = {"auth_method", "auth_version", "limited", "password_verified_at", "recovery_verified_at"}
-                if not isinstance(metadata, dict) or set(metadata) - allowed:
+                if not isinstance(metadata, dict) or set(metadata) - SESSION_METADATA:
                     raise SiteAccountError("会话安全信息格式无效")
                 sessions[digest].update(metadata)
         return {"version": 1, "users": users, "groups": groups, "sessions": sessions}
