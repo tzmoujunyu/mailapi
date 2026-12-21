@@ -39,6 +39,7 @@
     controls();
   }
   async function request(url, options = {}) {
+    if (window.SiteSecurity.requestJSON) return window.SiteSecurity.requestJSON(url, options);
     const response = await fetch(url, {cache:'no-store', ...options});
     const data = await response.json();
     if (!response.ok) throw Object.assign(new Error(data.detail || '请求失败，请重试'), {status:response.status});

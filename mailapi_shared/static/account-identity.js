@@ -4,11 +4,32 @@
   const enabled = () => document.documentElement.dataset.accountSecurity === 'enabled';
   const available = () => Boolean(window.isSecureContext && window.SimpleWebAuthnBrowser?.browserSupportsWebAuthn() && navigator.credentials);
   let cancelCurrent, confirmationSequence = 0;
-  async function api(url, body, signal) {
-    const response = await fetch(url, {cache:'no-store', ...(body === undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), signal});
-    const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(data.detail || '验证失败，请重试'), {code:data.code, status:response.status});
-    return data;
+  // Limit HTTP transfers, including reading the body. Device prompts have their own lifetime.
+  async function requestJSON(url, options = {}) {
+    const {signal} = options;
+    if (signal?.aborted) throw new DOMException('已取消', 'AbortError');
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal?.addEventListener('abort', cancel, {once:true});
+    const timer = setTimeout(cancel, 15000);
+    try {
+      const response = await fetch(url, {cache:'no-store', ...options, signal:controller.signal});
+      const data = await response.json();
+      if (!response.ok) throw Object.assign(new Error(data.detail || '验证失败，请重试'), {code:data.code, status:response.status});
+      return data;
+    } catch (error) {
+      if (signal?.aborted || error.status) throw error;
+      const reason = controller.signal.aborted ? '网络响应超时' : '网络或服务暂时不可用';
+      throw new Error(reason + (options.method && options.method !== 'GET'
+        ? '，请先确认操作结果再重试。' : '，请检查网络后重试。'));
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+    }
+  }
+  function api(url, body, signal) {
+    return requestJSON(url, body === undefined ? {signal} :
+      {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal});
   }
   async function passkey({purpose = 'login', verification_ticket, name, target = '', signal, flow_id, useBrowserAutofill = false} = {}) {
     if (!available()) throw new Error('当前浏览器暂不支持通行密钥。请使用 HTTPS 网站或 http://localhost，并改用验证器完成本次操作。');
@@ -101,7 +122,7 @@
       else if (!state.has_passkey && state.password_allowed) choose('password');
     });
   }
-  Object.assign(security, {confirmIdentity, passkey, api, passkeyAvailable:available});
+  Object.assign(security, {confirmIdentity, passkey, api, requestJSON, passkeyAvailable:available});
   window.addEventListener('pagehide', () => { cancelCurrent?.(); window.SimpleWebAuthnBrowser?.WebAuthnAbortService.cancelCeremony(); });
   // The public login form keeps its ordinary password submission as a fallback.
   if (enabled() && document.getElementById('login-form') && !document.getElementById('login-form').hasAttribute('data-account-first')) {

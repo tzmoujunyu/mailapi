@@ -36,6 +36,7 @@ from googleapiclient.errors import HttpError
 from fastapi import FastAPI, Query, Request as FastAPIRequest, UploadFile, File
 from fastapi.responses import (
     FileResponse,
+    Response,
     HTMLResponse,
     JSONResponse,
     RedirectResponse,
@@ -2751,6 +2752,9 @@ async def error_log_guard(request: FastAPIRequest, call_next):
     try:
         return await call_next(request)
     except Exception as e:  # noqa: BLE001
+        # A client can close the connection while Starlette waits for response headers.
+        if isinstance(e, RuntimeError) and str(e) == "No response returned." and await request.is_disconnected():
+            return Response(status_code=499)
         log_exception(f"Web 请求 {request.method} {request.url.path}", e)
         raise
 

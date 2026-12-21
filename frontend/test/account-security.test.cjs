@@ -313,3 +313,30 @@ test('a cancelled recovery download never reports success or clears the codes', 
   assert.equal(dialog.querySelector('pre').textContent, expected.join('\n'));
   assert.equal(dialog.querySelector('input').checked, false);
 });
+
+test('a stalled security read times out in Chinese and supports manual retry', async t => {
+  const {w,el} = setup(t);
+  const real = w.fetch, set = w.setTimeout;
+  w.setTimeout = (fn, delay) => set(fn, delay === 15000 ? 1 : delay);
+  w.fetch = (_, {signal}) => new Promise((resolve, reject) =>
+    signal.addEventListener('abort', () => reject(new w.DOMException('cancelled','AbortError'))));
+  w.eval(read('account-security.js'));
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.match(el('security-status').textContent, /超时/);
+  assert.equal(el('security-retry').hidden, false);
+  w.fetch = real;
+  el('security-retry').click(); await tick();
+  assert.equal(el('security-retry').hidden, true);
+  assert.equal(el('security-methods').hidden, false);
+});
+
+test('offline writes are never replayed and caller cancellation is not a network failure', async t => {
+  const {w} = setup(t);
+  let attempts = 0;
+  w.fetch = async () => { attempts++; throw new w.TypeError('Failed to fetch'); };
+  await assert.rejects(w.SiteSecurity.api('/api/auth/security/manage',{}), /网络.*确认/);
+  const abort = new w.AbortController();
+  abort.abort();
+  await assert.rejects(w.SiteSecurity.api('/api/auth/security',undefined,abort.signal), {name:'AbortError'});
+  assert.equal(attempts, 1);
+});

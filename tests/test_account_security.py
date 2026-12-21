@@ -78,6 +78,21 @@ class AccountSecurityTests(AccountProfileFixture):
         opts = self.security.passkey_options(self.tokens[name], purpose=purpose)
         return self.security.passkey_verify(self.tokens[name], opts["challenge_id"], auth.credential(opts))["verification_ticket"]
 
+    def test_cancelled_request_requires_confirmed_disconnect(self):
+        import asyncio
+        from unittest.mock import AsyncMock, Mock
+
+        request = Mock(method="GET")
+        request.is_disconnected = AsyncMock(return_value=True)
+        handler = AsyncMock(side_effect=RuntimeError("No response returned."))
+        with patch.object(self.module, 'log_exception') as log:
+            self.assertEqual(asyncio.run(self.module.error_log_guard(request, handler)).status_code, 499)
+            log.assert_not_called()
+            request.is_disconnected.return_value = False
+            with self.assertRaises(RuntimeError):
+                asyncio.run(self.module.error_log_guard(request, handler))
+            log.assert_called_once()
+
     def test_role_policy_and_password_only_sessions_cannot_reach_business_or_finance(self):
         for name in ("admin", "manager", "finance"):
             result = self.clients[name].post("/api/auth/login", json={"username": name, "password": self.password(name)})

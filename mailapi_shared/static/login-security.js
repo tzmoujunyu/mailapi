@@ -65,18 +65,7 @@
       }
     }
     function focusCurrent() { (step === 'username' ? username : step === 'password' ? password : step === 'totp' ? code : step === 'recovery' ? recovery : $('submit')).focus(); }
-    async function request(url, body, signal) {
-      const timeout = new AbortController();
-      const cancel = () => timeout.abort();
-      signal?.addEventListener('abort', cancel, {once:true});
-      if (signal?.aborted) cancel();
-      const timer = setTimeout(cancel, 15000);
-      try { return await window.SiteSecurity.api(url, body, timeout.signal); }
-      catch (error) {
-        if (timeout.signal.aborted && !signal?.aborted) throw new Error('网络响应超时，请重试。');
-        throw error;
-      } finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
-    }
+    const request = window.SiteSecurity.api;
     async function stopAutomatic() {
       automatic?.abort();
       await autoReady.catch(() => {});

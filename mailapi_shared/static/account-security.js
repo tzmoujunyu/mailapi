@@ -11,6 +11,8 @@
     root.querySelectorAll('button').forEach(button => { button.disabled = value || button.dataset.locked === 'true'; });
   }
   async function load() {
+    node('security-retry').hidden = true;
+    status('正在加载账户安全设置…');
     try {
       state = await identity.api('/api/auth/security', undefined, abort.signal);
       if (abort.signal.aborted) return;
