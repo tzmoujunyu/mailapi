@@ -647,3 +647,14 @@ body.test-ui-features:has(:is(#api-log-filter-dialog,#api-log-detail-dialog)[ope
 @media(max-width:480px) { #view-api2api .api-key-editor { inset:0 0 0 auto; max-height:100dvh; } #view-api2api .api-key-expiry-fields { grid-template-columns:minmax(0,1fr) 105px; } }
 @media(pointer:coarse) { #view-api2api .api-key-secret-line .api-key-inline-copy { width:36px; height:36px; min-height:36px; } }
 @media(prefers-reduced-motion:reduce) { #view-api2api .api-key-editor[open], #view-api2api .api-key-switch, #view-api2api .api-key-switch::before { animation:none; transition:none; } }
+
+@media (max-width: 600px) {
+  #view-api2api .api-tabs {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 78px), 1fr));
+    width: 100%; gap: 4px; overflow: visible;
+  }
+  #view-api2api .api-tabs button {
+    white-space: normal; overflow-wrap: anywhere; padding-inline: 5px;
+    min-height: 40px; font-size: 13px; line-height: 1.4;
+  }
+}
