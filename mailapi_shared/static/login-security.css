@@ -37,3 +37,7 @@ body.test-ui-page.test-ui-login .login-main [data-account-first] .login-otp, [da
 [data-account-first] .login-reference { font-size:11px; }
 [data-account-first] .login-footer { margin:24px 0 0; padding-top:18px; border-top:1px solid var(--theme-border,#e4e4e7); font-size:12px; text-align:center; }
 @media(max-width:480px) { body.test-ui-page.test-ui-login .login-main form[data-account-first] { padding:25px 22px; } }
+@media (max-width: 600px) {
+  body.test-ui-page.test-ui-login .login-main [data-account-first] input:not(.login-otp) { font-size: 16px; }
+  body.test-ui-page.test-ui-login .login-main [data-account-first] .login-primary { min-height: 46px; }
+}
