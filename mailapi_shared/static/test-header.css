@@ -236,3 +236,5 @@ body.test-ui-page .test-ui-sidebar .test-ui-nav a[aria-current="page"]::before {
 }
 .appearance-footer [data-state="saving"] { color: var(--test-muted); }
 .appearance-footer [data-state="saved"] { color: var(--test-purple); }
+
+body.test-ui-page .workspace-view[id] { scroll-margin-top: calc(var(--test-header-height, 56px) + 84px); }
