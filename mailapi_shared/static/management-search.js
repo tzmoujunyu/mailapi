@@ -9,13 +9,14 @@
     const button = document.createElement('button');
     button.type = 'button';
     button.addEventListener('click', () => {
+      const behavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
       const tab = document.getElementById(root.dataset.searchTab);
       if (tab) {
         tab.click();
         window.scrollTo({ top: Math.max(0, root.closest('table').getBoundingClientRect().top + window.scrollY
-          - tab.closest('.management-tabs').offsetHeight - 12), behavior: 'smooth' });
+          - tab.closest('.management-tabs').offsetHeight - 12), behavior });
       }
-      else root.closest('section').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      else root.closest('section').scrollIntoView({ block: 'start', behavior });
     });
     results.append(button);
     return { root, button, index: null };

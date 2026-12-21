@@ -1,5 +1,5 @@
 :root { --home-directory-height: 60px; }
-html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
 .home-page { padding-top: calc(var(--home-directory-height) + 12px); }
 .home-directory { position: fixed; top: 0; right: 0; left: 0; z-index: 50; height: var(--home-directory-height); border-bottom: 1px solid var(--theme-border, #dfe3e8); background: var(--theme-nav-bg, #fffffff5); box-shadow: 0 2px 8px var(--theme-shadow, #11182705); backdrop-filter: blur(10px); }
 .home-directory-inner { display: flex; align-items: center; gap: 18px; height: 100%; max-width: 1440px; margin: auto; padding: 0 24px; }
