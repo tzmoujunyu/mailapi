@@ -176,12 +176,12 @@
     });
     $('change').addEventListener('click', async () => {
       const previous = flow?.flow_id;
-      sequence++; operation?.abort(); busy = false; verifiedPassword = false; recovering = false;
+      const cancelled = ++sequence; operation?.abort(); busy = false; verifiedPassword = false; recovering = false;
       flow = null; username.value = ''; show('username');
       await stopAutomatic();
       if (previous) {
         try { await request('/api/auth/login/cancel', {flow_id:previous}); }
-        catch { $('error').textContent = '未能确认取消。继续登录时会重新验证账户。'; }
+        catch { if (sequence === cancelled) $('error').textContent = '未能确认取消。继续登录时会重新验证账户。'; }
       }
     });
     $('alternative').addEventListener('click', () => {
