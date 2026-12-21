@@ -19,6 +19,7 @@
     node('profile-save').disabled = locked || !dirty();
     node('profile-reset').disabled = locked;
     node('profile-card-clear').hidden = !saved?.has_bank_card && !card.value && !cardChanged;
+    reveal.hidden = !saved?.has_bank_card || readOnly;
     reveal.disabled = busy || loading || readOnly || editing || !saved?.has_bank_card;
   }
   function hideCard() {

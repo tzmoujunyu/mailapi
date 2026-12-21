@@ -97,3 +97,6 @@
 @media (max-width: 340px) {
   .account-basics > div { grid-template-columns: 1fr; gap: 4px; }
 }
+#profile-card-reveal[hidden] { display: none; }
+#profile-finance-summary .account-card-input { min-width: 0; }
+#profile-finance-summary #profile-card-reveal { margin-left: auto; }
