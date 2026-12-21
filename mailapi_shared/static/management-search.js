@@ -4,6 +4,9 @@
   const clear = document.getElementById('management-search-clear');
   const status = document.getElementById('management-search-status');
   const results = document.getElementById('management-search-results');
+  status.setAttribute('role', 'status');
+  results.setAttribute('role', 'group');
+  results.setAttribute('aria-label', '匹配的模块');
   const normalize = value => String(value).normalize('NFKC').toLocaleLowerCase();
   const scopes = [...document.querySelectorAll('[data-search-scope]')].map(root => {
     const button = document.createElement('button');
@@ -89,6 +92,12 @@
   input.addEventListener('keydown', event => {
     if (event.isComposing) return;
     if (event.key === 'Escape' && input.value) { event.preventDefault(); reset(); }
+    if (event.key === 'ArrowDown' && input.value.trim()) {
+      event.preventDefault();
+      clearTimeout(timer);
+      filter();
+      results.querySelector('button:not(:disabled)')?.focus();
+    }
     if (event.key === 'Enter') { event.preventDefault(); clearTimeout(timer); filter(); }
   });
   scopes.forEach(scope => {

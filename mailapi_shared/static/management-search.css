@@ -13,3 +13,5 @@
 [data-search-empty] td { padding: 24px 12px; color: var(--theme-muted, #6b7280); text-align: center; font-size: 13px; }
 .matrix-data[inert] { background: var(--theme-surface-muted, #fafbfd); }
 @media (max-width: 680px) { .management-search { padding: 12px; } .management-search-field { flex-basis: 200px; } .management-search-field > span { display: none; } }
+.management-search-results button:focus-visible { outline: 2px solid var(--theme-focus, #6366f1); outline-offset: 2px; }
+.management-search-results button:disabled { opacity: .55; cursor: default; }
