@@ -345,3 +345,9 @@ body:has(#view-finance .fin-dialog[open]) { overflow:hidden; }
   #view-finance .fin-search input { font-size: 16px; }
   #view-finance .fin-apply-menu #fin-apply-options { width: 100%; min-width: 0; }
 }
+
+#view-finance .table-wrap:has(.fin-empty-state) thead { display: none; }
+#view-finance .table-wrap:has(.fin-empty-state) table { min-width: 0; width: 100%; }
+#view-finance .table-wrap .fin-empty-state {
+  background: var(--theme-surface-muted); width: 100%; padding: 36px 12px; text-align: center;
+}
