@@ -77,7 +77,14 @@ body.test-ui-page.home-page section[id] { scroll-margin-top: calc(var(--test-hea
 .appearance-heading { display: flex; justify-content: space-between; gap: 12px; padding: 22px; border-bottom: 1px solid var(--test-line); }
 .appearance-heading h2 { margin: 0; font-size: 19px; }
 .appearance-heading p { margin: 8px 0 0; color: var(--test-muted); font-size: 13px; line-height: 1.6; }
-.appearance-form { padding: 24px; overflow-y: auto; flex: 1; }
+.appearance-form { padding: 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; flex: 1; }
+.appearance-drawer .appearance-footer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+.appearance-drawer .appearance-reset { min-height: 38px; flex-shrink: 0; }
+@media (max-width: 400px) {
+  .appearance-drawer .appearance-form { padding: 18px 14px; }
+  .appearance-drawer .appearance-choices { gap: 14px 10px; }
+  .appearance-drawer .choices-radius { grid-template-columns: repeat(3, minmax(0,1fr)); }
+}
 .appearance-form fieldset { border: 0; padding: 0; margin: 0 0 28px; min-width: 0; }
 .appearance-form legend { font-size: 13px; font-weight: 600; color: var(--test-muted); margin-bottom: 12px; }
 .appearance-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
