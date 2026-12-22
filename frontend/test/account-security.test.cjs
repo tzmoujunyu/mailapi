@@ -402,6 +402,66 @@ test('devices list refresh, cancellation and confirmed sign-out keep the current
   assert.match(el('device-status').textContent,/退出/);
 });
 
+test('single sign-out displays the device, confirms the same target and never offers the current session', async t => {
+  const items = [
+    {current:true, id:'here', browser:'Safari', os:'macOS', created_at:1800000000, last_active_at:1800000400},
+    {current:false, id:'second', browser:'Edge', os:'Windows', created_at:1799999000, last_active_at:1800000300},
+    {current:false, id:'old'},
+  ];
+  const {w,el,calls} = setup(t, {api:async (url,body) => {
+    if (url.endsWith('/revoke')) {
+      assert.deepEqual(body, {target:'second', verification_ticket:'single-proof'});
+      items.splice(1,1);
+      return {revoked:1};
+    }
+    return {items};
+  }});
+  el('devices').hidden = false;
+  w.eval(read('account-devices.js')); await tick();
+  const list = el('device-list');
+  assert.equal(list.children[0].querySelector('button'), null);
+  assert.match(list.children[1].textContent, /Edge.*Windows/);
+  assert.match(list.children[1].textContent, /最近活动/);
+  assert.match(list.children[2].textContent, /未知/);
+  const button = list.children[1].querySelector('button');
+  w.SiteSecurity.confirmIdentity = async () => null;
+  button.click(); await tick();
+  assert.equal(calls.length, 1);
+  w.SiteSecurity.confirmIdentity = async (purpose, message, options) => {
+    assert.equal(purpose, 'sessions.revoke');
+    assert.match(message, /Edge.*Windows/);
+    assert.equal(options.target, 'second');
+    return {verification_ticket:'single-proof'};
+  };
+  button.click(); button.click(); el('device-revoke-others').click(); await tick();
+  assert.equal(calls.filter(call => call.url.endsWith('/revoke')).length, 1);
+  assert.equal(list.children.length, 2);
+  assert.doesNotMatch(list.textContent, /Edge/);
+  assert(!el('device-revoke-others').disabled);
+});
+
+test('a login which expires during verification is removed without retrying sign-out', async t => {
+  const items = [{current:true,id:'here'}, {current:false,id:'gone'}];
+  const {w,el,calls} = setup(t, {api:async () => ({items})});
+  el('devices').hidden = false;
+  w.eval(read('account-devices.js')); await tick();
+  w.SiteSecurity.confirmIdentity = async () => ({verification_ticket:'one-use'});
+  const api = w.SiteSecurity.api;
+  let attempts = 0;
+  w.SiteSecurity.api = async (url, body, signal) => {
+    if (!url.endsWith('/revoke')) return api(url, body, signal);
+    attempts++;
+    items.pop();
+    throw Object.assign(new Error('gone'), {status:404});
+  };
+  el('device-list').querySelector('button').click(); await tick();
+  assert.equal(attempts, 1);
+  assert.equal(calls.length, 2);
+  assert.match(el('device-status').textContent, /已失效/);
+  assert.equal(el('device-list').children.length, 1);
+  assert(el('device-revoke-others').disabled);
+});
+
 test('a failed profile request offers retry on the selected personal tab', async t => {
   let attempts = 0;
   const {w,el} = setup(t, {api:async () => {

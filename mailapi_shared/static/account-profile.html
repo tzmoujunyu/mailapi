@@ -102,10 +102,11 @@
           <h2 id="devices-title">登录设备</h2>
           <button type="button" id="device-refresh">刷新</button>
         </div>
-        <p class="account-profile-hint">每次浏览器登录单独显示，同一台设备可能有多条记录。退出其他登录不会移除通行密钥。</p>
+        <p class="account-profile-hint">每条记录代表一次浏览器登录。最近活动约每 5 分钟更新一次，时间按本机时区显示。</p>
         <p id="device-status" role="status" aria-live="polite"></p>
         <ul id="device-list" aria-label="有效登录"></ul>
         <button type="button" id="device-revoke-others" disabled>退出其他所有登录</button>
+        <p class="account-profile-hint">退出前需要确认身份。当前登录和已绑定的通行密钥会保留。</p>
       </section>
     </div>
   </main>

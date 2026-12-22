@@ -100,9 +100,11 @@ async function check(channel, username) {
 
 async function devices() {
   const browser = await chromium.launch({channel:'chrome'});
+  let edge;
   try {
-    const login = async width => {
-      const page = await browser.newPage({viewport:{width,height:800}});
+    edge = await chromium.launch({channel:'msedge'});
+    const login = async (width, client = browser) => {
+      const page = await client.newPage({viewport:{width,height:800}});
       page.setDefaultTimeout(6500);
       await page.goto(url+'/login');
       await page.fill('[name=username]', 'user');
@@ -112,10 +114,30 @@ async function devices() {
       await page.waitForURL(location => location.pathname !== '/login');
       return page;
     };
-    const here = await login(360), other = await login(1024);
+    const here = await login(320), other = await login(1024), selected = await login(1024, edge);
     await here.goto(url+'/account#devices');
-    await here.waitForSelector('#device-list li:nth-child(2)');
+    await here.waitForSelector('#device-list li:nth-child(3)');
     assert(await here.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert(await here.locator('#device-list .account-profile-hint').evaluateAll(hints =>
+      hints.every(el => el.clientHeight < 1.5 * parseFloat(getComputedStyle(el).lineHeight))));
+    const rows = here.locator('#device-list li');
+    assert.match(await rows.first().innerText(), /Chrome.*(macOS|Windows|Linux)/);
+    assert.equal(await rows.first().locator('button').count(), 0);
+    const target = rows.filter({hasText:'Edge'});
+    assert.equal(await target.count(), 1);
+    assert.match(await target.innerText(), /最近活动\s+\d/);
+    await target.locator('button').click();
+    await here.click('.account-identity-dialog [data-cancel]');
+    assert.equal((await selected.request.get(url+'/api/auth/me')).status(), 200);
+    await target.locator('button').click();
+    assert.match(await here.innerText('.account-identity-dialog [data-message]'), /Edge/);
+    await here.fill('.account-identity-dialog [data-label] input', password);
+    await here.click('.account-identity-dialog [data-submit]');
+    await here.waitForSelector('#device-list li:nth-child(2):last-child');
+    assert.equal(await target.count(), 0);
+    assert.equal((await selected.request.get(url+'/api/auth/me')).status(),401);
+    assert.equal((await other.request.get(url+'/api/auth/me')).status(),200);
+    assert.equal((await here.request.get(url+'/api/auth/me')).status(),200);
     await here.click('#device-revoke-others');
     await here.click('.account-identity-dialog [data-cancel]');
     assert.equal(await here.locator('#device-list li').count(),2);
@@ -125,8 +147,8 @@ async function devices() {
     await here.waitForSelector('#device-list li:only-child');
     assert.equal((await other.request.get(url+'/api/auth/me')).status(),401);
     assert.equal((await here.request.get(url+'/api/auth/me')).status(),200);
-    console.log('chrome independent sessions, cancellation and sign out others passed');
-  } finally { await browser.close(); }
+    console.log('Chrome and Edge: three sessions, labels, cancellation, single and all-other sign-out passed');
+  } finally { await edge?.close(); await browser.close(); }
 }
 
 (async () => {
