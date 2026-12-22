@@ -1,5 +1,6 @@
 """Opt-in account security. Passwords, business identities and API keys stay unchanged."""
 from collections import OrderedDict
+from contextvars import ContextVar
 from copy import deepcopy
 import base64
 import hashlib
@@ -29,6 +30,32 @@ PURPOSES = {"sessions.revoke", "security.manage", "security.reset", "profile.upd
 CHALLENGE_SECONDS = 120
 RECOVERY_SECONDS = 300
 MAX_PASSKEYS = 10
+ACTIVITY_INTERVAL = 300
+# Propagated to worker threads for all login and factor-rotation paths.
+SESSION_DEVICE = ContextVar("session_device", default=(None, None))
+
+
+def device_labels(user_agent):
+    """Display hints only. Never use these labels to authorize a request."""
+    agent = user_agent[:1024].lower()
+    browser = next((name for name, markers in (
+        ("Edge", ("edg/", "edga/", "edgios/", "edge/")),
+        ("Opera", ("opr/", "opios/")),
+        ("Samsung Internet", ("samsungbrowser/",)),
+        ("Firefox", ("firefox/", "fxios/")),
+        ("Chrome", ("chrome/", "crios/")),
+        ("Chromium", ("chromium/",)),
+        ("Safari", ("safari/",)),
+    ) if any(marker in agent for marker in markers)), None)
+    if "ipad" in agent or ("macintosh" in agent and "mobile/" in agent):
+        platform = "iPadOS"
+    else:
+        platform = next((name for marker, name in (
+            ("iphone", "iOS"), ("ipod", "iOS"), ("android", "Android"),
+            ("windows", "Windows"), ("cros ", "ChromeOS"), ("mac os x", "macOS"),
+            ("linux", "Linux"),
+        ) if marker in agent), None)
+    return browser, platform
 
 
 def digest(value):
@@ -133,7 +160,10 @@ class AccountSecurity:
     def _session(self, data, user, *, strong=False, method="password", limited=None):
         token = secrets.token_urlsafe(32)
         data["sessions"] = {k: v for k, v in data["sessions"].items() if v["expires_at"] > time.time()}
-        session = {"user_id": user["id"], "created_at": int(time.time()), "expires_at": int(time.time()) + SESSION_SECONDS,
+        now = int(time.time())
+        browser, platform = SESSION_DEVICE.get()
+        session = {"user_id": user["id"], "created_at": now, "expires_at": now + SESSION_SECONDS,
+                   "browser": browser, "os": platform, "last_active_at": now,
                    "mfa_verified": strong, "auth_method": method, "auth_version": self.version(user)}
         if limited:
             session["limited"] = limited
@@ -351,6 +381,19 @@ class AccountSecurity:
                     "password_allowed": not self.required(user) or (level == "setup" and not self.factors(user)),
                     "origin": self.origin, "method": session.get("auth_method", "password")}
 
+    def note_activity(self, token):
+        # Recheck after taking the lock: logout or session rotation may have won the race.
+        with self.store._lock:
+            try:
+                key, session, user, _ = self.entry(self.store._data, token)
+            except SiteAccountError:
+                return
+            now = int(time.time())
+            if user.get("must_change_password") or now - session.get("last_active_at", 0) < ACTIVITY_INTERVAL:
+                return
+            with self.store._edit() as data:
+                data["sessions"][key]["last_active_at"] = now
+
     def list_sessions(self, token):
         with self.store._lock:
             data = self.store._data
@@ -365,8 +408,10 @@ class AccountSecurity:
                         or session.get("limited") or (self.required(user) and not session.get("mfa_verified"))):
                     continue
                 items.append({"id": digest("device:" + key), "current": key == current,
+                              "browser": session.get("browser"), "os": session.get("os"),
+                              "last_active_at": session.get("last_active_at"),
                               "created_at": session.get("created_at")})
-            items.sort(key=lambda item: (item["current"], item["created_at"] or 0), reverse=True)
+            items.sort(key=lambda item: (item["current"], item["last_active_at"] or item["created_at"] or 0), reverse=True)
             return {"items": items}
 
     def revoke_sessions(self, token, ticket, target):

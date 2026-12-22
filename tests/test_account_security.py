@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 import pyotp
 from webauthn.helpers import bytes_to_base64url as b64
 
-from mailapi_shared.account_security import AccountSecurity
+from mailapi_shared.account_security import AccountSecurity, device_labels
 from mailapi_shared.accounts import SESSION_COOKIE
 from mailapi_shared.site_accounts import SiteAccountError
 from mailapi_shared.site_database import open_site_accounts, read_site_snapshot, write_site_database
@@ -104,6 +104,121 @@ class AccountSecurityTests(AccountProfileFixture):
         with self.site._edit() as data:
             data['users'][self.users['alice']['id']]['must_change_password'] = True
         self.assertEqual(client.get(url).status_code, 403)
+
+    def test_device_label_compatibility_and_fallback(self):
+        for agent, expected in (
+            ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/120 Safari/537', ('Chrome', 'macOS')),
+            ('Mozilla/5.0 (Macintosh; Intel Mac OS X) Version/17 Mobile/1 Safari/605', ('Safari', 'iPadOS')),
+            ('(iPhone; CPU iPhone OS 17 like Mac OS X) CriOS/120 Mobile/1 Safari/604', ('Chrome', 'iOS')),
+            ('(Linux; Android 14) Chrome/125 Mobile Safari/537 EdgA/125', ('Edge', 'Android')),
+            ('(X11; Linux x86_64) Firefox/130', ('Firefox', 'Linux')),
+            ('(Windows NT 10.0) Chrome/125 Safari/537 OPR/100', ('Opera', 'Windows')),
+            ('custom-client/raw-label', (None, None)),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(device_labels(agent), expected)
+
+    def test_device_labels_at_login_and_activity_are_coarse_and_persistent(self):
+        client = self.clients['alice']
+        agent = 'Mozilla/5.0 (Windows NT 10.0; Win64) Chrome/126.0 Safari/537.36 Edg/126.0 private-marker'
+        now = int(time.time())
+        with patch('mailapi_shared.account_security.time.time', return_value=now):
+            result = client.post('/api/auth/login', headers={'user-agent': agent},
+                                 json={'username':'alice', 'password':self.password('alice')})
+        self.assertEqual(result.status_code, 200)
+        token = result.cookies[SESSION_COOKIE]
+        client.cookies.clear()
+        client.cookies.set(SESSION_COOKIE, token)
+        url = '/api/auth/security/sessions'
+        current, old = client.get(url).json()['items']
+        self.assertEqual((current['browser'], current['os']), ('Edge', 'Windows'))
+        self.assertEqual((current['created_at'], current['last_active_at']), (now, now))
+        self.assertIsNone(old['browser'])
+        self.assertIsNone(old['os'])
+        self.assertIsNone(old['last_active_at'])
+        key = hashlib.sha256(token.encode()).hexdigest()
+        expiry = self.site._data['sessions'][key]['expires_at']
+        with patch.object(self.site, '_write_snapshot', wraps=self.site._write_snapshot) as write:
+            with patch('mailapi_shared.account_security.time.time', return_value=now + 299):
+                self.assertEqual(client.get('/api/auth/me').status_code, 200)
+                write.assert_not_called()
+            with patch('mailapi_shared.account_security.time.time', return_value=now + 300):
+                client.get('/static/theme.css')
+                write.assert_not_called()
+                self.assertEqual(client.get('/api/auth/me').status_code, 200)
+                self.assertEqual(client.get(url).json()['items'][0]['last_active_at'], now + 300)
+                write.assert_called_once()
+        reopened = open_site_accounts(self.site.path.parent, backend='sqlite', keyring=self.ring)
+        persisted = reopened._data['sessions'][key]
+        self.assertEqual(persisted['last_active_at'], now + 300)
+        self.assertEqual(persisted['expires_at'], expiry)
+        self.assertEqual(persisted['browser'], 'Edge')
+        self.assertEqual(persisted['os'], 'Windows')
+        self.assertNotIn('private-marker', str(persisted))
+        self.assertNotIn('126.0', str(persisted))
+
+    def test_single_signout_is_bound_to_session_account_and_target(self):
+        client = self.clients['alice']
+        url = '/api/auth/security/sessions'
+        tokens = [self.site.login('alice', self.password('alice'))[0] for _ in range(2)]
+        here = client.get(url).json()['items'][0]['id']
+        first, second = [self.security.list_sessions(t)['items'][0]['id'] for t in tokens]
+        foreign = self.clients['bob'].get(url).json()['items'][0]['id']
+
+        def proof(target, token=None):
+            return self.security.verify(token or self.tokens['alice'], 'password', self.password('alice'),
+                                        'sessions.revoke', target)
+
+        def revoke(target, ticket=None):
+            return client.post(url + '/revoke', json={'target': target, 'verification_ticket': ticket})
+
+        for bad in ('', 'bad', None, ['others'], 'A' * 64):
+            self.assertEqual(revoke(bad).status_code, 400)
+        self.assertEqual(revoke(first).status_code, 403)
+        for target, wrong in ((second, proof(first)), ('others', proof(first)), (first, proof(first, tokens[1]))):
+            with self.assertRaises(SiteAccountError) as denied:
+                self.security.revoke_sessions(self.tokens['alice'], wrong, target)
+            self.assertEqual(denied.exception.status_code, 403)
+        for target in (here, foreign):
+            self.assertEqual(revoke(target, proof(target)).status_code, 404)
+        ticket = proof(first)
+        self.assertEqual(revoke(first, ticket).json(), {'revoked': 1})
+        self.assertEqual(revoke(first, ticket).status_code, 403)
+        self.assertEqual(revoke(first, proof(first)).status_code, 404)
+        self.assertIsNone(self.site.session_user(tokens[0]))
+        for token in (tokens[1], self.tokens['alice'], self.tokens['bob']):
+            self.assertTrue(self.site.session_user(token))
+        self.assertEqual([item['id'] for item in client.get(url).json()['items']], [here, second])
+        with self.site._connect() as db:
+            rows = db.execute("SELECT action, outcome FROM account_security_audit").fetchall()
+        self.assertIn(('sessions.revoke_one','success'), rows)
+        self.assertIn(('sessions.revoke_one','denied'), rows)
+        reopened = open_site_accounts(self.site.path.parent, backend='sqlite', keyring=self.ring)
+        self.assertIsNone(AccountSecurity(reopened,'http://localhost:8001').session_user(tokens[0]))
+
+    def test_activity_does_not_restore_logged_out_or_unverified_sessions(self):
+        current = self.tokens['alice']
+        self.site.logout(current)
+        with patch.object(self.site, '_write_snapshot') as write:
+            for token in [current, self.tokens['manager']]:
+                self.security.note_activity(token)
+            write.assert_not_called()
+        self.assertIsNone(self.site.session_user(current))
+
+    def test_strong_single_signout_needs_targeted_passkey_proof(self):
+        auth, _ = self.install_passkey()
+        current = self.tokens['alice']
+        options = self.security.passkey_options(purpose='login', binding='other')
+        other = self.security.passkey_verify(None, options['challenge_id'],
+            auth.credential(options, user=self.users['alice']['id']), binding='other')['token']
+        target = self.security.list_sessions(other)['items'][0]['id']
+        with self.assertRaises(SiteAccountError):
+            self.security.verify(current, 'password', self.password('alice'), 'sessions.revoke', target)
+        options = self.security.passkey_options(current, purpose='sessions.revoke', target=target)
+        result = self.security.passkey_verify(current, options['challenge_id'], auth.credential(options))
+        self.assertEqual(self.security.revoke_sessions(current, result['verification_ticket'], target), {'revoked':1})
+        self.assertIsNone(self.site.session_user(other))
+        self.assertTrue(self.site.session_user(current))
 
     def test_sign_out_other_sessions_requires_fresh_proof_and_retains_current(self):
         url = '/api/auth/security/sessions/revoke'

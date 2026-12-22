@@ -108,6 +108,7 @@ from .resource_accounts import ResourceStore, ResourceStoreError
 from .site_accounts import ADMIN_ROLES, SiteAccountError
 from .site_database import DATABASE_NAME, LEGACY_NAME, open_site_accounts
 from .accounts import SESSION_COOKIE, create_account_router, read_payload, themed_page
+from .account_security import SESSION_DEVICE, device_labels
 from .group_gpt_pools import GroupGPTPools, copy_group_pools
 from .group_gpt_routes import authorized_group_pool, create_group_gpt_router, visible_groups
 from .account_codex_oauth import AccountCodexOAuth, create_account_codex_oauth_router, manual_callback_html
@@ -2836,6 +2837,21 @@ async def access_guard(request: FastAPIRequest, call_next):
         if path.startswith("/api/"):
             return JSONResponse({"detail": "请先修改初始密码", "code": "password_change_required"}, status_code=403)
         return RedirectResponse("/account?change_password=1", status_code=303)
+    device = None
+    if security and not is_preview(request) and not callback and not workspace_api2api:
+        # Workspace navigation checks /api/auth/me. Ignore assets and background notification polls.
+        page_visit = request.method == "GET" and path in {
+            "/", "/account", "/admin", "/admin/access", "/test-features", "/api/auth/me",
+            "/api/auth/security/sessions",
+        }
+        action = request.method in {"POST", "PUT", "PATCH", "DELETE"} and path.startswith("/api/") and not public
+        if actor and (page_visit or action):
+            try:
+                await run_in_threadpool(security.note_activity, request.cookies.get(SESSION_COOKIE, ""))
+            except sqlite3.Error as error:
+                log_exception("更新登录设备活动时间", error)
+        if request.method == "POST" and (path == "/login" or path.startswith("/api/auth/")):
+            device = SESSION_DEVICE.set(device_labels(request.headers.get("user-agent", "")))
     token = READ_ONLY.set(is_preview(request))
     try:
         response = await call_next(request)
@@ -2844,6 +2860,8 @@ async def access_guard(request: FastAPIRequest, call_next):
         return response
     finally:
         READ_ONLY.reset(token)
+        if device is not None:
+            SESSION_DEVICE.reset(device)
 
 
 def remove_google_auth_session(session: Dict[str, object]) -> None:

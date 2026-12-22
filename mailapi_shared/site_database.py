@@ -14,7 +14,7 @@ from .credential_crypto import CredentialCryptoError, check_database_crypto
 DATABASE_NAME = "site_accounts.sqlite3"
 LEGACY_NAME = "site_accounts.json"
 SESSION_METADATA = {"auth_method", "auth_version", "limited", "password_verified_at", "recovery_verified_at",
-                    "created_at"}
+                    "created_at", "browser", "os", "last_active_at"}
 SCHEMA = """
 PRAGMA user_version = 1;
 CREATE TABLE users (

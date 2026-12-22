@@ -1,5 +1,6 @@
 """Small HTTP boundary for test-only account security and WebAuthn ceremonies."""
 from functools import partial
+import re
 import secrets
 import sqlite3
 import time
@@ -160,9 +161,10 @@ def create_security_router():
         require_origin(request, svc)
         body = await read_payload(request, {"target", "verification_ticket"})
         target = body.get("target")
-        if target != "others":
+        if target != "others" and not (isinstance(target, str) and re.fullmatch(r"[0-9a-f]{64}", target)):
             raise SiteAccountError("请选择需要退出的登录设备")
-        return await operation(request, "sessions.revoke_others",
+        action = "sessions.revoke_others" if target == "others" else "sessions.revoke_one"
+        return await operation(request, action,
                                partial(svc.revoke_sessions, token(request), body.get("verification_ticket"), target))
 
     @router.post("/api/auth/security/verify")
