@@ -58,7 +58,7 @@ for (const role of ['user', 'finance_manager', 'manager', 'admin']) {
       assert.equal(el('dashboard-review').textContent, '3');
       assert.equal(el('admin-finance-rows').querySelectorAll('[data-review][data-result="approved"]').length, 3, el('finance-status').textContent);
       el('finance-open-form').click();
-      el('fin-apply-other').click();
+      el('fin-apply-other').click();el('fin-apply-invoice').click();
       await tick();
       assert.equal(el('fin-payer-picker').hidden, false);
       assert.equal(calls.some(([url]) => url === '/api/admin/finance/payers'), true);

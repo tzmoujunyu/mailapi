@@ -18,13 +18,13 @@ window.FinancePreviews = (() => {
       initialZoomLevel:'fit',secondaryZoomLevel:zoom=>Math.max(1,zoom.fit*2),
       getViewportSizeFn:()=>({x:layer.clientWidth,y:layer.clientHeight}),padding:{top:56,bottom:24,left:16,right:16},
       imageClickAction:'zoom',bgClickAction:'close',tapAction:tapImage,doubleTapAction:tapImage,clickToCloseNonZoomable:false,
-      returnFocus:true,showAnimationDuration:reduced?0:160,hideAnimationDuration:reduced?0:160,
+      returnFocus:true,showAnimationDuration:0,hideAnimationDuration:reduced?0:160,
       closeTitle:t('关闭大图'),zoomTitle:t('放大或缩小'),arrowPrevTitle:t('上一页'),arrowNextTitle:t('下一页'),errorMsg:t(labels.error)});
     gallery=shown;shown.on('destroy',()=>{if(gallery===shown){gallery=null;if(layer.open)layer.close();releaseUrl();}if(anchor?.isConnected&&owner.open)anchor.focus();});
     layer.setAttribute('aria-label',t(labels.full));layer.showModal();shown.init();
   }
-  async function openFile({file,appId,fileId,owner,anchor}){
-    reset();const seq=sequence,labels={full:'发票大图',error:'发票预览加载失败，请重新选择文件'};
+  async function openFile({file,appId,fileId,owner,anchor,kind='invoice'}){
+    reset();const seq=sequence,labels=kind==='note'?{full:'备注图片',error:'备注图片加载失败'}:{full:'发票大图',error:'发票预览加载失败，请重新选择文件'};
     if(!owner.open)return;
     try{
       let pages;
@@ -39,7 +39,7 @@ window.FinancePreviews = (() => {
         }
       }else{
         const request=new AbortController();abort=request;
-        const response=await fetch(`/api/finance/applications/${encodeURIComponent(appId)}/attachment-preview?kind=invoice&file_id=${encodeURIComponent(fileId)}`,{cache:'no-store',signal:request.signal});
+        const response=await fetch(`/api/finance/applications/${encodeURIComponent(appId)}/attachment-preview?kind=${kind}&file_id=${encodeURIComponent(fileId)}`,{cache:'no-store',signal:request.signal});
         const data=await response.json();if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:labels.error);pages=data.pages;
       }
       if(seq===sequence&&owner.open)await showGallery(pages,0,labels,owner,anchor,seq);
@@ -50,12 +50,12 @@ window.FinancePreviews = (() => {
     if(!host)return;
     host.replaceChildren();
     const request=new AbortController(),seq=sequence;abort=request;
-    const kinds=['invoice','payment'].filter(kind=>item?.files?.some(file=>file.kind===kind));
+    const kinds=['invoice','payment','note'].filter(kind=>item?.files?.some(file=>file.kind===kind));
     if(!kinds.length){host.textContent=t('未上传附件');return;}
     const tabs=document.createElement('div');tabs.className='fin-preview-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',t('申请附件'));host.append(tabs);
     const panels=[];
     for(const kind of kinds){
-      const tab=document.createElement('button');tab.type='button';tab.id='fin-preview-tab-'+kind;tab.setAttribute('role','tab');tab.textContent=t(kind==='payment'?'支付记录':'发票');tab.setAttribute('aria-controls','fin-preview-panel-'+kind);tabs.append(tab);
+      const tab=document.createElement('button');tab.type='button';tab.id='fin-preview-tab-'+kind;tab.setAttribute('role','tab');tab.textContent=t({invoice:'发票',payment:'支付记录',note:'备注图片'}[kind]);tab.setAttribute('aria-controls','fin-preview-panel-'+kind);tabs.append(tab);
       const section=document.createElement('section');section.id='fin-preview-panel-'+kind;section.className='fin-preview-panel';section.setAttribute('role','tabpanel');section.setAttribute('aria-labelledby',tab.id);section.tabIndex=0;host.append(section);panels.push({tab,section,kind});
       tab.addEventListener('click',()=>select(kind));
       tab.addEventListener('keydown',event=>{
@@ -76,7 +76,7 @@ window.FinancePreviews = (() => {
     }));
   }
   async function renderAttachment(host,item,event,kind,seq,request,file,index,count){
-    const labels=kind==='payment'?{heading:'支付记录预览',loading:'正在加载支付记录预览…',zoom:'放大支付记录',thumbnail:'支付记录缩略图',full:'支付记录大图',error:'支付记录预览加载失败，请下载原文件查看'}:
+    const labels=kind==='note'?{heading:'备注图片',loading:'正在加载备注图片…',zoom:'放大备注图片',thumbnail:'备注图片缩略图',full:'备注图片大图',error:'备注图片加载失败，请下载原文件查看'}:kind==='payment'?{heading:'支付记录预览',loading:'正在加载支付记录预览…',zoom:'放大支付记录',thumbnail:'支付记录缩略图',full:'支付记录大图',error:'支付记录预览加载失败，请下载原文件查看'}:
       {heading:'发票预览',loading:'正在加载发票预览…',zoom:'放大发票',thumbnail:'发票缩略图',full:'发票大图',error:'发票预览加载失败，请下载原文件查看'};
     const heading=document.createElement('h4');heading.textContent=t(labels.heading)+(count>1?` · ${index+1} / ${count}`:'');host.append(heading);
     if(count>1){const name=document.createElement('p');name.className='fin-secondary';name.textContent=file.original_name;host.append(name);}
@@ -90,7 +90,7 @@ window.FinancePreviews = (() => {
       data.pages.forEach((page,index)=>{
         const button=document.createElement('button');button.type='button';button.className='fin-invoice-thumbnail';
         button.setAttribute('aria-label',`${t(labels.zoom)} · ${index+1} / ${data.pages.length}`);
-        const image=document.createElement('img');image.src=page.src;image.alt=`${t(labels.thumbnail)} · ${index+1}`;image.loading='lazy';image.decoding='async';
+        const image=document.createElement('img');image.src=kind==='note'?(page.thumbnail||page.src):page.src;image.alt=`${t(labels.thumbnail)} · ${index+1}`;image.loading='lazy';image.decoding='async';
         image.addEventListener('error',()=>{if(seq===sequence)status.textContent=t(labels.error);});
         const caption=document.createElement('span');caption.textContent=`${t('点击放大')} · ${index+1} / ${data.pages.length}`;
         button.append(image,caption);grid.append(button);

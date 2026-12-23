@@ -9,10 +9,11 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function setup(t,{drafts=new Map(),active='',admin=false,preview=false}={}){
   const dom=new JSDOM(read('test-features.html'),{url:'http://localhost/test-features#view-finance',runScripts:'outside-only'}),w=dom.window;
   t.after(()=>w.close());
+  w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};
   const el=id=>w.document.getElementById(id),requests=[];
   if(preview)w.SitePreview={readOnly:true};
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
-  w.HTMLDialogElement.prototype.close=function(){if(this.open){this.open=false;this.dispatchEvent(new w.Event('close'));}};
+  w.HTMLDialogElement.prototype.close=function(value){if(this.open){if(value!==undefined)this.returnValue=value;this.open=false;this.dispatchEvent(new w.Event('close'));}};
   if(active)w.sessionStorage.setItem('finance.active-draft',active);
   const originalTimeout=w.setTimeout.bind(w);w.setTimeout=(fn,ms)=>originalTimeout(fn,ms===700?15:ms);
   const publicItem=item=>({...item,files:Object.entries(item.blobs).map(([key,file])=>{const [kind,slot]=key.split(':');return {id:kind+'-'+slot,kind,slot,original_name:file.name,content_type:file.type,size:file.size};})});
@@ -28,9 +29,9 @@ async function setup(t,{drafts=new Map(),active='',admin=false,preview=false}={}
         const before=drafts.get(id),revision=Number(options.body.get('revision'));
         if(revision!==(before?.revision||0))return {ok:false,status:409,json:async()=>({detail:'草稿已在其他页面更新，请关闭后重新打开草稿'})};
         const fields=JSON.parse(options.body.get('fields')),blobs={...before?.blobs};
-        for(const [kind,part,collection] of [['invoice','invoice','invoices'],['payment','payment_record','payments']]){
+        for(const [kind,part,collection] of [['invoice','invoice','invoices'],['payment','payment_record','payments'],['note','note_images','notes']]){
           if(fields[collection])for(const key of Object.keys(blobs))if(key.startsWith(kind+':')&&!fields[collection].some(entry=>key===kind+':'+entry.key))delete blobs[key];
-          const slots=JSON.parse(options.body.get(kind==='invoice'?'invoice_keys':'payment_keys')||'[]');
+          const slots=JSON.parse(options.body.get(kind+'_keys')||'[]');
           options.body.getAll(part).forEach((file,index)=>{blobs[kind+':'+slots[index]]=file;});
         }
         const item={id,revision:revision+1,fields,blobs,updated_at:new Date().toISOString()};drafts.set(id,item);
@@ -53,7 +54,7 @@ async function setup(t,{drafts=new Map(),active='',admin=false,preview=false}={}
   w.eval(read('test-finance.js')+'\nwindow.fc=financeController;');
   w.fc.start(admin,'admin');await w.fc.load();await tick();await tick();
   const input=(id,value)=>{el(id).value=value;el(id).dispatchEvent(new w.Event('input',{bubbles:true}));};
-  const open=()=>{el('finance-open-form').click();if(admin)el('fin-apply-self').click();};
+  const open=()=>{el('finance-open-form').click();if(admin)el('fin-apply-self').click();el('fin-apply-invoice').click();};
   const upload=(id,name)=>{if(id==='finance-invoice'&&w.FinanceInvoices.draft().invoices.every(entry=>entry.file_id||w.FinanceInvoices.files('invoice').some(file=>file.key===entry.key)))el('fin-invoice-cards').querySelector('[data-invoice-add]').click();const value=new w.File(['attachment'],name,{type:'application/pdf'});Object.defineProperty(el(id),'files',{configurable:true,value:[value]});el(id).dispatchEvent(new w.Event('change',{bubbles:true}));return value;};
   return {w,el,requests,drafts,input,open,upload,fail:value=>fail=value,hold:value=>hold=value};
 }
@@ -141,7 +142,7 @@ test('preview reads a saved draft and both attachments without autosaving or cha
   assert.equal(f.w.sessionStorage.getItem('finance.active-draft'),'administrator-draft');
 });
 test('administrator delegated draft restores payer and group rather than falling back to self',async t=>{
-  const f=await setup(t,{admin:true});f.el('finance-open-form').click();f.el('fin-apply-other').click();await tick();
+  const f=await setup(t,{admin:true});f.el('finance-open-form').click();f.el('fin-apply-other').click();f.el('fin-apply-invoice').click();await tick();
   f.el('fin-payer-user').value='alice';f.el('fin-payer-user').dispatchEvent(new f.w.Event('change',{bubbles:true}));f.input('finance-project','代提交草稿');await autosave();
   const id=[...f.drafts.keys()][0],again=await setup(t,{admin:true,drafts:f.drafts,active:id});
   assert.equal(again.el('fin-payer-user').value,'alice');assert.equal(again.el('fin-expense-group').value,'g1');assert.equal(again.el('finance-dialog-title').textContent,'替用户提交申请');
@@ -176,4 +177,33 @@ test('blank invoice windows survive draft restore but are excluded from submissi
   restored.el('finance-form').dispatchEvent(new restored.w.Event('submit',{cancelable:true}));await tick();await tick();
   const form=restored.requests.find(([url,o])=>url==='/api/finance/applications'&&o.method==='POST')[1].body;
   assert.equal(form.getAll('invoice').length,1);assert.equal(JSON.parse(form.get('invoice_fields')).length,1);
+});
+
+test('no-invoice expense restores a private screenshot and only submits after confirmation',async t=>{
+  const f=await setup(t);f.el('finance-open-form').click();f.el('fin-apply-no-invoice').click();
+  assert.equal(f.el('fin-invoiced-expense').hidden,true);
+  assert.equal(f.el('finance-note').required,true);
+  assert.equal(f.el('finance-amount').max,'5000');
+  assert.equal(f.el('fin-inv-confirm').disabled,true);
+  assert.match(f.el('fin-manual-expense').textContent,/余老师或李老师/);
+  f.input('finance-project','交通');f.input('finance-note','出差申请');f.input('finance-amount','5000');
+  f.el('finance-form').dispatchEvent(new f.w.Event('submit',{cancelable:true}));await tick();
+  assert.match(f.el('fin-form-status').textContent,/聊天截图/);
+  const shot=new f.w.File(['shot'],'聊天.png',{type:'image/png'});
+  Object.defineProperty(f.el('finance-note-files'),'files',{configurable:true,value:[shot]});
+  f.el('finance-note-files').dispatchEvent(new f.w.Event('change',{bubbles:true}));
+  await autosave();
+  const restored=await setup(t,{drafts:f.drafts,active:[...f.drafts.keys()][0]});
+  const {el,w,requests}=restored;
+  assert.equal(el('finance-amount').value,'5000');assert.equal(el('finance-note').value,'出差申请');
+  assert.equal(el('fin-note-images').querySelectorAll('img').length,1);
+  const post=()=>requests.find(([url,o])=>url==='/api/finance/applications'&&o.method==='POST');
+  const send=()=>el('finance-form').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  send();assert.ok(el('fin-no-invoice-confirm').open);el('fin-no-invoice-confirm').close();await tick();
+  assert.ok(!post());assert.ok(el('finance-dialog').open);
+  send();el('fin-no-invoice-ok').click();await tick();await tick();
+  const body=post()[1].body;
+  assert.equal(body.get('application_type'),'no_invoice');assert.equal(body.get('amount'),'5000');
+  assert.equal(body.get('note_images').name,'聊天.png');
+  for(const key of ['invoice','invoice_fields','payment_record'])assert.equal(body.has(key),false);
 });

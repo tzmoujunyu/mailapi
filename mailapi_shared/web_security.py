@@ -2,14 +2,17 @@
 import asyncio
 import ipaddress
 import math
+import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
 
-from starlette.datastructures import Headers, MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders, UploadFile
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import JSONResponse
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+from .finance_uploads import MAX_ATTACHMENTS, MAX_FILE_BYTES
 
 
 LOGIN_WINDOW = 300
@@ -18,7 +21,7 @@ LOGIN_ATTEMPTS_PER_IP = 30
 MAX_LOGIN_BUCKETS = 10_000
 SMALL_BODY_LIMIT = 8192
 BODY_LIMIT = 1024 * 1024
-FINANCE_BODY_LIMIT = 102 * 1024 * 1024
+FINANCE_BODY_LIMIT = 3 * MAX_ATTACHMENTS * MAX_FILE_BYTES + 2 * 1024 * 1024
 
 
 def client_ip(scope):
@@ -114,8 +117,9 @@ class BodyLimitMiddleware:
             limit = 9 * 1024 * 1024
         elif scope["path"] in {"/api/finance/invoices/analyze", "/api/finance/invoices/preview"}:
             limit = 11 * 1024 * 1024
-        elif (scope["path"].startswith(("/api/finance/applications", "/api/finance/drafts/")) or scope["path"] == "/api/admin/finance/applications") and scope["method"] in {"POST", "PUT"}:
-            # Five invoices and five payment records, 10 MB each, plus form headers.
+        elif ((scope["method"] == "POST" and scope["path"] in {"/api/finance/applications", "/api/admin/finance/applications"})
+              or (scope["method"] == "PUT" and scope["path"].startswith(("/api/finance/applications/", "/api/finance/drafts/"))
+                  and scope["path"].count("/") == 4)):
             limit = FINANCE_BODY_LIMIT
         length = Headers(scope=scope).get("content-length")
         if length is not None:
@@ -129,7 +133,11 @@ class BodyLimitMiddleware:
             if size > limit:
                 await JSONResponse({"detail": "请求内容过长"}, 413)(scope, receive, send)
                 return
-        body = bytearray()
+        # Large batches spill to a private temporary file and replay in chunks.
+        with tempfile.SpooledTemporaryFile(max_size=BODY_LIMIT) as stream:
+            await self._buffer(scope, receive, send, limit, UploadFile(stream, size=0))
+
+    async def _buffer(self, scope, receive, send, limit, body):
         try:
             async with asyncio.timeout(120 if limit == FINANCE_BODY_LIMIT else 15):
                 while True:
@@ -137,26 +145,26 @@ class BodyLimitMiddleware:
                     if message["type"] == "http.disconnect":
                         return
                     chunk = message.get("body", b"")
-                    if len(body) + len(chunk) > limit:
+                    if body.size + len(chunk) > limit:
                         await JSONResponse({"detail": "请求内容过长"}, 413)(scope, receive, send)
                         return
-                    body.extend(chunk)
+                    await body.write(chunk)
                     if not message.get("more_body"):
                         break
         except TimeoutError:
             await JSONResponse({"detail": "请求读取超时"}, 408)(scope, receive, send)
             return
 
-        delivered = False
+        await body.seek(0)
+        remaining = body.size
 
         async def replay():
-            nonlocal delivered
-            if not delivered:
-                delivered = True
-                data = bytes(body)
-                body.clear()
-                return {"type": "http.request", "body": data, "more_body": False}
-            return await receive()
+            nonlocal remaining
+            if remaining is None:
+                return await receive()
+            data = await body.read(min(remaining, BODY_LIMIT))
+            remaining = (remaining - len(data)) or None
+            return {"type": "http.request", "body": data, "more_body": remaining is not None}
 
         await self.app(scope, replay, send)
 

@@ -15,7 +15,6 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache, partial
 import hashlib
-import io
 import ipaddress
 import json
 import os
@@ -36,6 +35,7 @@ from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
 from .credential_crypto import CredentialCryptoError, CredentialKeyring
+from .finance_uploads import MAX_ATTACHMENTS as MAX_FINANCE_ATTACHMENTS, MAX_FILE_BYTES as MAX_FINANCE_FILE_BYTES
 from .site_accounts import ADMIN_ROLES, FINANCE_ADMIN_ROLES
 
 
@@ -43,8 +43,7 @@ MAX_API_KEY_NAME = 80
 MAX_MODEL_NAME = 120
 MAX_FINANCE_PROJECT = 20
 MAX_FINANCE_NOTE = 500
-MAX_FINANCE_FILE_BYTES = 10 * 1024 * 1024
-MAX_FINANCE_ATTACHMENTS = 5
+ATTACHMENT_LABELS = {'invoice':'发票', 'payment':'支付记录', 'note':'备注图片'}
 MAX_FINANCE_AMOUNT_CENTS = 100_000_000
 MAX_FINANCE_APPLICATION_CENTS = 1_000_000
 API_KEY_PATTERN = re.compile(r"^(?:mk_|sk-)[A-Za-z0-9_-]{24,256}$")
@@ -246,7 +245,8 @@ class TestFeatureStore:
                                      ("expense_group_name", "TEXT NOT NULL DEFAULT '未分组'"),
                                      ("submitted_by_id", "TEXT NOT NULL DEFAULT ''"),
                                      ("submitted_by_name", "TEXT NOT NULL DEFAULT ''"),
-                                     ("application_note", "TEXT NOT NULL DEFAULT ''")):
+                                     ("application_note", "TEXT NOT NULL DEFAULT ''"),
+                                     ("application_type", "TEXT NOT NULL DEFAULT 'invoice'")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE finance_applications ADD COLUMN {name} {definition}")
             # Legacy rows have no reliable group id. Preserve a single recorded name;
@@ -727,7 +727,7 @@ class TestFeatureStore:
                                    groups: list[str], project: str, amount_cents: int,
                                    files: list[dict[str, Any]], expense_group_id: str = "",
                                    expense_group_name: str = "未分组", invoice_fields=None, recognition=None,
-                                   submitted_by=None, application_note: str = "", draft=None, invoices=None) -> dict[str, Any]:
+                                   submitted_by=None, application_note: str = "", draft=None, invoices=None, application_type="invoice") -> dict[str, Any]:
         from .finance_drafts import consume_draft, remove_draft_files
         app_id, now = secrets.token_hex(12), _now()
         actor = submitted_by or {'id':user_id, 'username':username}
@@ -738,9 +738,9 @@ class TestFeatureStore:
             entries = invoices if invoices is not None else ([{'file_id':invoice['id'],'fields':invoice_fields,'recognition':recognition or {}}] if invoice and invoice_fields else [])
             self._assert_invoices_available(db,app_id,files,entries)
             db.execute(
-                """INSERT INTO finance_applications(id,user_id,username,user_note,groups_json,project,amount_cents,status,created_at,updated_at,review_note,expense_group_id,expense_group_name,submitted_by_id,submitted_by_name,application_note)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, '', ?, ?, ?, ?, ?)""",
-                (app_id, user_id, username, user_note, json.dumps(groups, ensure_ascii=False), project, amount_cents, now, now, expense_group_id, expense_group_name, actor['id'], actor['username'], application_note),
+                """INSERT INTO finance_applications(id,user_id,username,user_note,groups_json,project,amount_cents,status,created_at,updated_at,review_note,expense_group_id,expense_group_name,submitted_by_id,submitted_by_name,application_note,application_type)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, '', ?, ?, ?, ?, ?, ?)""",
+                (app_id, user_id, username, user_note, json.dumps(groups, ensure_ascii=False), project, amount_cents, now, now, expense_group_id, expense_group_name, actor['id'], actor['username'], application_note, application_type),
             )
             for item in files:
                 self._insert_finance_file(db, app_id, item["kind"], item)
@@ -1119,8 +1119,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         import subprocess
         saved = []
         try:
-            if any(sum(kind == wanted for kind, _ in uploads) > MAX_FINANCE_ATTACHMENTS for wanted in ('invoice','payment')):
-                raise TestFeatureError('每笔申请最多上传 5 张发票和 5 个支付记录文件')
+            if any(sum(kind == wanted for kind, _ in uploads) > MAX_FINANCE_ATTACHMENTS for wanted in ATTACHMENT_LABELS):
+                raise TestFeatureError('每笔申请的发票、支付记录和备注图片各最多 20 个')
             for kind, upload in uploads:
                 content = await upload.read(MAX_FINANCE_FILE_BYTES + 1)
                 if len(content) > MAX_FINANCE_FILE_BYTES:
@@ -1134,6 +1134,8 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                     raise TestFeatureError('附件内容无效，仅支持可解析的 PDF（最多 5 页）、JPG、PNG 或 WebP 文件', 422) from None
                 except OSError:
                     raise TestFeatureError('暂时无法安全检查附件，请稍后重试', 503) from None
+                if kind == 'note' and not content_type.startswith('image/'):
+                    raise TestFeatureError('申请备注仅支持 JPG、PNG 或 WebP 图片', 422)
                 file_id = secrets.token_hex(12)
                 stored = f"{file_id}{suffix}"
                 path = store.files / stored
@@ -1188,6 +1190,10 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                     invoice_recognitions.popitem(last=False)
             return result
 
+    async def save_application_uploads(invoices, payments, notes):
+        return await save_finance_uploads([(kind, file) for kind, files in
+            (('invoice', invoices), ('payment', payments), ('note', notes)) for file in files or []])
+
     async def prepare_invoices(saved, raw_fields, user_id, existing=None):
         from .finance_invoices import confirmed_fields
         uploads = [file for file in saved if file['kind']=='invoice']
@@ -1195,7 +1201,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         old = {entry['file_id']:entry for entry in (existing or {}).get('invoices',[])}
         try:
             if raw_fields is not None:
-                if len(raw_fields) > 5 * 4096:
+                if len(raw_fields) > MAX_FINANCE_ATTACHMENTS * 4096:
                     raise ValueError('发票信息过长')
                 entries = json.loads(raw_fields)
                 if isinstance(entries,dict):
@@ -1205,7 +1211,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
             else:
                 entries = [{} for _ in uploads] if uploads else [{'file_id':key,'fields':old.get(key,{}).get('fields')} for key in previous]
             if not isinstance(entries,list) or not 1 <= len(entries) <= MAX_FINANCE_ATTACHMENTS:
-                raise ValueError('每笔申请须有 1 至 5 张发票')
+                raise ValueError('每笔申请须有 1 至 20 张发票')
             result, selected, used = [], [], set()
             index = 0
             for entry in entries:
@@ -1236,9 +1242,9 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         except (ValueError,TypeError) as error:
             raise TestFeatureError(str(error) if not isinstance(error,json.JSONDecodeError) else '发票信息格式无效') from None
 
-    def payment_files(saved, retained, existing=None):
-        uploads = [file for file in saved if file['kind']=='payment']
-        old = {file['id']:file for file in (existing or {}).get('files',[]) if file['kind']=='payment'}
+    def selected_files(kind, saved, retained, existing=None):
+        uploads = [file for file in saved if file['kind']==kind]
+        old = {file['id']:file for file in (existing or {}).get('files',[]) if file['kind']==kind}
         if retained is None:
             selected = uploads or list(old.values())
         else:
@@ -1248,10 +1254,27 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                     raise ValueError()
                 selected = [old[key] for key in ids] + uploads
             except (ValueError,TypeError):
-                raise TestFeatureError('支付记录附件选择无效') from None
+                raise TestFeatureError(ATTACHMENT_LABELS[kind]+'附件选择无效') from None
         if len(selected)>MAX_FINANCE_ATTACHMENTS:
-            raise TestFeatureError('每笔申请最多上传 5 个支付记录文件')
+            raise TestFeatureError('每笔申请最多上传 20 个'+ATTACHMENT_LABELS[kind]+'文件')
         return selected
+
+    async def application_details(mode, saved, invoice_fields, amount, note, user_id, existing=None, payment_ids=None, note_ids=None):
+        notes = selected_files('note', saved, note_ids, existing)
+        payments = selected_files('payment', saved, payment_ids, existing)
+        if mode == 'no_invoice':
+            if invoice_fields or payments or any(file['kind']=='invoice' for file in saved):
+                raise TestFeatureError('无发票报销请仅在申请备注中上传图片')
+            if not note or not notes:
+                raise TestFeatureError('无发票报销须填写申请备注并上传至少一张聊天截图')
+            if not re.fullmatch(r'[0-9]{1,10}(?:\.[0-9]{1,2})?', amount or ''):
+                raise TestFeatureError('请填写报销金额，最多保留两位小数')
+            cents = _parse_amount(amount)
+            if cents > 500_000:
+                raise TestFeatureError('无发票报销金额不能超过 5000 元')
+            return cents, [], notes
+        invoices, files = await prepare_invoices(saved, invoice_fields, user_id, existing)
+        return application_amount(invoices, payments), invoices, files + payments + notes
 
     def application_amount(invoices, payments):
         try:
@@ -1852,7 +1875,9 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
 
     @router.post('/api/admin/finance/applications', status_code=201)
     @router.post("/api/finance/applications", status_code=201)
-    async def create_finance(request: Request, project: str = Form(...), invoice: list[UploadFile] = File(...), payment_record: Optional[list[UploadFile]] = File(None), expense_group_id: Optional[str] = Form(None), invoice_fields: Optional[str] = Form(None), payer_user_id: Optional[str] = Form(None), application_note: str = Form(""), draft_id: Optional[str] = Form(None), draft_revision: Optional[int] = Form(None)):
+    async def create_finance(request: Request, project: str = Form(...), application_type: Literal['invoice','no_invoice'] = Form('invoice'),
+                             amount: Optional[str] = Form(None), note_images: Optional[list[UploadFile]] = File(None),
+                             invoice: Optional[list[UploadFile]] = File(None), payment_record: Optional[list[UploadFile]] = File(None), expense_group_id: Optional[str] = Form(None), invoice_fields: Optional[str] = Form(None), payer_user_id: Optional[str] = Form(None), application_note: str = Form(""), draft_id: Optional[str] = Form(None), draft_revision: Optional[int] = Form(None)):
         actor = current_user(request)
         draft = draft_reference(draft_id, draft_revision, actor)
         if request.url.path == '/api/admin/finance/applications':
@@ -1871,17 +1896,16 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         try:
             project = store._text(project, "报销项目", MAX_FINANCE_PROJECT, required=True)
             application_note = store._text(application_note, "申请备注", MAX_FINANCE_NOTE)
-            uploads = [('invoice',file) for file in invoice] + [('payment',file) for file in payment_record or []]
-            saved = await save_finance_uploads(uploads)
+            if application_type == 'invoice' and not invoice:
+                raise TestFeatureError('请至少上传一张发票', 422)
+            saved = await save_application_uploads(invoice, payment_record, note_images)
         except TestFeatureError as error:
             raise HTTPException(error.status_code, str(error)) from error
         try:
-            invoices, _ = await prepare_invoices(saved,invoice_fields,actor['id'])
-            payments = payment_files(saved,None)
-            amount_cents = application_amount(invoices,payments)
+            amount_cents, invoices, files = await application_details(application_type,saved,invoice_fields,amount,application_note,actor['id'])
             item = store.create_finance_application(user_id=account["id"], username=account["username"],
                                                     user_note=account.get("note", ""), groups=groups,
-                                                    project=project, amount_cents=amount_cents, files=saved,
+                                                    project=project, amount_cents=amount_cents, files=files, application_type=application_type,
                                                     expense_group_id=group_id, expense_group_name=group_name, invoices=invoices,
                                                     submitted_by=actor, application_note=application_note, draft=draft)
         except Exception:
@@ -1891,7 +1915,9 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         return {"item": public_application(request, item)}
 
     @router.put("/api/finance/applications/{app_id}")
-    async def update_finance(app_id: str, request: Request, project: str = Form(...), invoice: Optional[list[UploadFile]] = File(None), payment_record: Optional[list[UploadFile]] = File(None), expense_group_id: Optional[str] = Form(None), version: Optional[int] = Form(None), invoice_fields: Optional[str] = Form(None), application_note: Optional[str] = Form(None), draft_id: Optional[str] = Form(None), draft_revision: Optional[int] = Form(None), payment_ids: Optional[str] = Form(None)):
+    async def update_finance(app_id: str, request: Request, project: str = Form(...), invoice: Optional[list[UploadFile]] = File(None), payment_record: Optional[list[UploadFile]] = File(None), expense_group_id: Optional[str] = Form(None), version: Optional[int] = Form(None), invoice_fields: Optional[str] = Form(None), application_note: Optional[str] = Form(None), draft_id: Optional[str] = Form(None), draft_revision: Optional[int] = Form(None), payment_ids: Optional[str] = Form(None),
+                             application_type: Optional[Literal['invoice','no_invoice']] = Form(None), amount: Optional[str] = Form(None),
+                             note_images: Optional[list[UploadFile]] = File(None), note_ids: Optional[str] = Form(None)):
         user = current_user(request)
         draft = draft_reference(draft_id, draft_revision, user)
         try:
@@ -1905,18 +1931,19 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
             raise HTTPException(404, "未找到报销申请")
         if existing["status"] not in {"pending", "rejected"}:
             raise HTTPException(409, "只有待审核或已驳回申请可以修改")
+        if application_type and application_type != existing['application_type']:
+            raise HTTPException(400, '修改申请时不能更改报销类型')
         group = expense_group(request, expense_group_id, existing)
-        uploads = [('invoice',file) for file in invoice or []] + [('payment',file) for file in payment_record or []]
         try:
-            saved = await save_finance_uploads(uploads)
+            saved = await save_application_uploads(invoice, payment_record, note_images)
         except TestFeatureError as error:
             raise HTTPException(error.status_code, str(error)) from error
         try:
-            invoices, invoice_files = await prepare_invoices(saved,invoice_fields,user['id'],existing)
-            payments = payment_files(saved,payment_ids,existing)
-            amount_cents = application_amount(invoices,payments)
+            amount_cents, invoices, files = await application_details(existing['application_type'], saved, invoice_fields,
+                amount if amount is not None else existing['amount'], application_note if application_note is not None else existing['application_note'],
+                user['id'], existing, payment_ids, note_ids)
             updated = store.update_finance_application(app_id, user["id"], project, amount_cents, {item["kind"]: item for item in saved},
-                                                       expense_group=group, expected_version=version if version is not None else existing["version"],invoices=invoices,files=invoice_files+payments,application_note=application_note,draft=draft)
+                                                       expense_group=group, expected_version=version if version is not None else existing["version"],invoices=invoices,files=files,application_note=application_note,draft=draft)
         except Exception:
             for item in saved:
                 (store.files / item["stored_name"]).unlink(missing_ok=True)
@@ -2052,15 +2079,14 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
     def application_filename(item, file_item):
         group = "、".join(item["groups"]) if item["groups"] else "未分组"
         identity = item["username"] + (f"({item['user_note']})" if item["user_note"] else "")
-        label = "发票" if file_item["kind"] == "invoice" else "支付记录"
+        label = ATTACHMENT_LABELS[file_item["kind"]]
         siblings = [file for file in item['files'] if file['kind']==file_item['kind']]
         if len(siblings)>1:
             label += '-' + str(next(index for index,file in enumerate(siblings,1) if file['id']==file_item['id']))
         suffix = Path(file_item["stored_name"]).suffix.lower() or ".bin"
         return f"{_safe_component(group)}_{_safe_component(identity)}_{_safe_component(item['project'])}_{label}{suffix}"
 
-    def zip_applications(items: list[dict[str, Any]], *, manifest=None) -> bytes:
-        output = io.BytesIO()
+    def write_archive(output, items, manifest):
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
             used = set()
             if manifest is not None:
@@ -2076,8 +2102,20 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                     if archive_name in used:
                         archive_name = f"{folder}/{Path(filename).stem}_{item['id'][:8]}{Path(filename).suffix}"
                     used.add(archive_name)
-                    archive.writestr(archive_name, path.read_bytes())
-        return output.getvalue()
+                    archive.write(path, archive_name)
+
+    def zip_applications(items, filename, *, manifest=None):
+        # A single request can hold up to 600 MiB of uploads.
+        output = tempfile.TemporaryFile()
+        try:
+            write_archive(output, items, manifest)
+            output.seek(0)
+        except Exception:
+            output.close()
+            raise
+        return StreamingResponse(iter(partial(output.read, 1024*1024), b''), media_type="application/zip",
+                                 headers={"Content-Disposition": _content_disposition(filename)},
+                                 background=BackgroundTask(output.close))
 
     @router.get("/api/finance/applications/{app_id}/download")
     def download_finance_file(app_id: str, request: Request, kind: str, event_id: Optional[str] = None, file_id: Optional[str] = None):
@@ -2096,12 +2134,12 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
     @router.get('/api/finance/applications/{app_id}/invoice-preview')
     @router.get('/api/finance/applications/{app_id}/attachment-preview')
     async def preview_finance_attachment(app_id: str, request: Request, event_id: Optional[str] = None,
-                                      kind: Literal['invoice','payment'] = 'invoice',
+                                      kind: Literal['invoice','payment','note'] = 'invoice',
                                       page: Optional[int] = Query(None,ge=1,le=5), thumbnail: bool = False, file_id: Optional[str] = None):
         from .finance_previews import attachment_preview
         import subprocess
         item = get_allowed_application(request,app_id,event_id)
-        label = '发票' if kind == 'invoice' else '支付记录'
+        label = ATTACHMENT_LABELS[kind]
         choices = [entry for entry in item['files'] if entry['kind']==kind]
         if not file_id and len(choices)>1:
             raise HTTPException(400,'请选择要预览的附件')
@@ -2136,9 +2174,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
     @router.get("/api/finance/applications/{app_id}/download.zip")
     def download_finance_zip(app_id: str, request: Request):
         item = get_allowed_application(request, app_id)
-        data = zip_applications([item])
-        filename = datetime.now().strftime("%Y%m%d") + "报销申请.zip"
-        return StreamingResponse(io.BytesIO(data), media_type="application/zip", headers={"Content-Disposition": _content_disposition(filename)})
+        return zip_applications([item], datetime.now().strftime("%Y%m%d") + "报销申请.zip")
 
     @router.post("/api/admin/finance/download.zip")
     async def download_finance_batch(request: Request):
@@ -2157,8 +2193,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
                          "reviewed_at": event["created_at"], "reviewer": event["actor_name"], "note": event["note"],
                          "expense_group": event["snapshot"]["expense_group_name"], "project": event["snapshot"]["project"],
                          "amount": event["snapshot"]["amount"]} for event in selected]
-            data = zip_applications(items, manifest=manifest)
-            return StreamingResponse(io.BytesIO(data), media_type="application/zip", headers={"Content-Disposition": _content_disposition("审批通过附件.zip")})
+            return await anyio.to_thread.run_sync(partial(zip_applications, items, "审批通过附件.zip", manifest=manifest))
         ids = payload.get("application_ids") if isinstance(payload, dict) else None
         if not isinstance(ids, list) or not ids or len(ids) > 500 or any(not isinstance(value, str) for value in ids):
             raise HTTPException(400, "请选择报销申请")
@@ -2168,9 +2203,7 @@ def install_test_features(app, static_dir: Path, data_dir: str, keyring: Optiona
         if any(item["status"] != "approved" for item in items):
             raise HTTPException(400, "仅可批量下载审批通过的申请")
         items = [hydrate_application(request, item) for item in items]
-        data = zip_applications(items)
-        filename = datetime.now().strftime("%Y%m%d") + "报销申请.zip"
-        return StreamingResponse(io.BytesIO(data), media_type="application/zip", headers={"Content-Disposition": _content_disposition(filename)})
+        return await anyio.to_thread.run_sync(zip_applications, items, datetime.now().strftime("%Y%m%d") + "报销申请.zip")
 
     app.include_router(router)
 

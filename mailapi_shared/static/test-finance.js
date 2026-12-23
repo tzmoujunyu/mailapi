@@ -77,11 +77,12 @@ const financeController = (() => {
     });
   }
   function fileLink(item, kind, event=null) {
+    if(item.application_type==='no_invoice'&&kind!=='note')return kind==='invoice'?ui('无发票'):ui('无需支付记录');
     const files = (item.files || []).filter(file => file.kind === kind);
     if (!files.length) return `<span class="fin-secondary" data-ui-text>${t('未上传')}</span>`;
     return files.map((file,index)=>{
       const url = `/api/finance/applications/${encodeURIComponent(item.id)}/download?kind=${kind}${event ? `&event_id=${encodeURIComponent(event.id)}` : ''}${files.length>1?'&file_id='+encodeURIComponent(file.id):''}`;
-      const label = kind === 'payment' ? '支付记录' : /\.pdf$/i.test(file.original_name) ? 'PDF 发票' : '图片发票';
+      const label = kind === 'note' ? '备注图片' : kind === 'payment' ? '支付记录' : /\.pdf$/i.test(file.original_name) ? 'PDF 发票' : '图片发票';
       return `<a class="fin-file" title="${html(file.original_name)}" href="${url}"><span data-ui-text>${t(label)}${files.length>1?' '+(index+1):''}</span> ↓</a>`;
     }).join(' ');
   }
@@ -288,7 +289,7 @@ const financeController = (() => {
       payers=data.items||[];renderPayers();$('fin-payer-user').disabled=false;
     } catch(e) {if(!abort.signal.aborted&&seq===payerSequence)error('fin-payer-status',e.message);}
   }
-  function openApplication(item=null,onBehalf=false) {
+  function openApplication(item=null,onBehalf=false,mode=item?.application_type||'invoice') {
     payerAbort?.abort();payerSequence++;payers=[];proxyActive=admin&&onBehalf&&!item;
     $('finance-form').reset();error('fin-form-status');
     $('fin-payer-picker').hidden=!proxyActive;$('fin-payer-user').required=proxyActive;
@@ -296,16 +297,23 @@ const financeController = (() => {
     $('finance-edit-id').value=item?.id || '';$('finance-version').value=item?.version || '';
     $('finance-project').value=item?.project || '';
     $('finance-note').value=item?.application_note || '';
-    $('finance-invoice').required=!item;
-    $('fin-invoice-label').textContent=t('发票（必选，最多 5 张）');
-    $('finance-dialog-title').textContent=t(item ? item.status==='rejected'?'修改并重提':'编辑报销申请':proxyActive?'替用户提交申请':'提交报销申请');
+    const manual=mode==='no_invoice';
+    $('fin-manual-expense').hidden=!manual;$('fin-invoiced-expense').hidden=manual;
+    $('finance-amount').disabled=!manual;$('finance-amount').value=manual?item?.amount||'':'';
+    $('finance-note').required=manual;
+    $('fin-note-label').textContent=t(manual?'申请备注（必填，至少上传一张聊天截图）':'申请备注（可选）');
+    $('finance-note').placeholder=t(manual?'请说明报销事由和申请情况':'填写补充说明');
+    $('finance-invoice').required=!manual&&!item;
+    $('fin-inv-confirm').disabled=manual;$('fin-confirm-row').hidden=manual;
+    $('fin-invoice-label').textContent=t('发票（必选，最多 20 张）');
+    $('finance-dialog-title').textContent=t(item ? item.status==='rejected'?'修改并重提':'编辑报销申请':manual?'申请无发票报销':proxyActive?'替用户提交申请':'提交报销申请');
     $('finance-submit').textContent=t(item ? item.status==='rejected'?'修改并重提':'保存修改':'提交申请');
-    $('finance-file-hint').textContent=t('申请总金额不超过 10000 元。发票和支付记录各最多 5 个文件；支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。');
+    $('finance-file-hint').textContent=t('申请总金额不超过 10000 元。发票和支付记录各最多 20 个文件。支持 PDF（最多 5 页）、JPG、PNG、WebP，单个文件不超过 10 MB。');
     for(const kind of ['invoice','payment']) {
       const existing=item?.files?.find(file=>file.kind===kind);
       $('fin-'+kind+'-name').textContent=existing?.original_name || '';
       $('fin-'+kind+'-name').title=existing?.original_name || '';
-      $('fin-'+kind+'-prompt').textContent=t(kind==='invoice'?'＋ 添加发票 · 最多 5 张':'＋ 添加支付记录 · 最多 5 个');
+      $('fin-'+kind+'-prompt').textContent=t(kind==='invoice'?'＋ 添加发票 · 最多 20 张':'＋ 添加支付记录 · 最多 20 个');
     }
     applicationGroups(proxyActive?[]:groups,item);
     show('finance-dialog');
@@ -314,7 +322,8 @@ const financeController = (() => {
     if(proxyActive)return loadPayers();
   }
   function draftFields() {
-    return {project:$('finance-project').value,application_note:$('finance-note').value,expense_group_id:$('fin-expense-group').value,
+    return {application_type:$('finance-amount').disabled?'invoice':'no_invoice',amount:$('finance-amount').value,
+      project:$('finance-project').value,application_note:$('finance-note').value,expense_group_id:$('fin-expense-group').value,
       payer_user_id:proxyActive?$('fin-payer-user').value:'',on_behalf:proxyActive,application_id:$('finance-edit-id').value,version:$('finance-version').value,
       ...(window.FinanceInvoices?.draft?window.FinanceInvoices.draft():{invoice_fields:Object.fromEntries(['number','code','date','total','check_code'].map(key=>[key,$('fin-inv-'+key.replace('_','-')).value]))})};
   }
@@ -326,7 +335,8 @@ const financeController = (() => {
       if(!item||!['pending','rejected'].includes(item.status)||String(item.version)!==fields.version)throw new Error(t('申请已变化，请重新查看申请后编辑；草稿仍保留'));
     }
     if(fields.on_behalf&&!admin)throw new Error(t('需要管理员权限'));
-    await openApplication(item,fields.on_behalf);
+    await openApplication(item,fields.on_behalf,fields.application_type);
+    if(fields.application_type==='no_invoice')$('finance-amount').value=fields.amount||'';
     if(fields.on_behalf){
       const payer=payers.find(user=>user.id===fields.payer_user_id);
       if(fields.payer_user_id&&!payer){$('finance-dialog').close();throw new Error(t('付款人已不存在，请重新选择'));}
@@ -352,6 +362,7 @@ const financeController = (() => {
   }
   function cancelDetail(){detailAbort?.abort();detailAbort=null;detailSequence++;detailItem=detailEvent=null;$('fin-detail-dialog').classList.remove('fin-application-detail');$('fin-detail-actions').replaceChildren();$('fin-detail-actions').hidden=true;window.FinancePreviews?.reset();}
   $('fin-detail-dialog').addEventListener('close',()=>{cancelDetail();$('fin-detail-content').replaceChildren();window.scrollTo({top:detailScroll,behavior:'instant'});});
+  const noteLinks=(item,event)=>item.files?.some(file=>file.kind==='note')?fileLink(item,'note',event):'';
   function applicationNote(note) {return note?`<div class="fin-application-note"><span class="fin-secondary">${t('申请备注')}</span><p class="fin-prewrap" data-i18n-skip>${html(note)}</p></div>`:'';}
   async function detail(appId) {
     cancelDetail();const abort=new AbortController(),seq=detailSequence;detailAbort=abort;
@@ -361,8 +372,8 @@ const financeController = (() => {
       if(abort.signal.aborted||seq!==detailSequence||!$('fin-detail-dialog').open)return;
       const item=data.item||all.find(item=>item.id===appId)||mine.find(item=>item.id===appId)||data.items[0]?.snapshot;
       const currentEvent=data.items.find(event=>event.version===item?.version);
-      const summary=item?`<section class="fin-detail-summary"><h4 data-i18n-skip>${html(item.project)}</h4><dl>${[['申请编号',item.id],['付款人',identity(item)],['费用归属',item.expense_group_name],['金额',currency(cents(item))],['状态',t(names[item.status])],['提交时间',date(item.created_at)]].map(([label,value])=>`<div><dt>${t(label)}</dt><dd data-i18n-skip>${label==='付款人'?payer(item):html(value)}</dd></div>`).join('')}</dl>${applicationNote(item.application_note)}<div class="actions">${fileLink(item,'invoice',currentEvent)} ${item.files?.some(file=>file.kind==='payment')?fileLink(item,'payment',currentEvent):`<span class="fin-secondary">${t('未上传支付记录')}</span>`}</div></section>`:'';
-      const events=data.items.map(event=>`<article class="fin-event"><strong>${event.supersedes_event_id ? ui('再审核')+' · '+ui(names[event.previous_status])+' → ' : ''}${ui(names[event.action] || event.action)} · v${event.version}</strong><small class="muted"> ${html(date(event.created_at))}</small><p data-i18n-skip>${html(event.actor_name)} · ${html(event.snapshot.project)} · ${html(money(cents(event.snapshot)))} · ${html(event.snapshot.expense_group_name)}</p>${event.note?`<p data-i18n-skip>${html(event.note)}</p>`:''}${applicationNote(event.snapshot.application_note)}<div class="actions">${fileLink(event.snapshot,'invoice',event)} ${fileLink(event.snapshot,'payment',event)}</div></article>`).join('');
+      const summary=item?`<section class="fin-detail-summary"><h4 data-i18n-skip>${html(item.project)}</h4><dl>${[['申请编号',item.id],['付款人',identity(item)],['费用归属',item.expense_group_name],['金额',currency(cents(item))],['状态',t(names[item.status])],['提交时间',date(item.created_at)]].map(([label,value])=>`<div><dt>${t(label)}</dt><dd data-i18n-skip>${label==='付款人'?payer(item):html(value)}</dd></div>`).join('')}</dl>${applicationNote(item.application_note)}<div class="actions">${fileLink(item,'invoice',currentEvent)} ${item.application_type==='no_invoice'||item.files?.some(file=>file.kind==='payment')?fileLink(item,'payment',currentEvent):`<span class="fin-secondary">${t('未上传支付记录')}</span>`} ${noteLinks(item,currentEvent)}</div></section>`:'';
+      const events=data.items.map(event=>`<article class="fin-event"><strong>${event.supersedes_event_id ? ui('再审核')+' · '+ui(names[event.previous_status])+' → ' : ''}${ui(names[event.action] || event.action)} · v${event.version}</strong><small class="muted"> ${html(date(event.created_at))}</small><p data-i18n-skip>${html(event.actor_name)} · ${html(event.snapshot.project)} · ${html(money(cents(event.snapshot)))} · ${html(event.snapshot.expense_group_name)}</p>${event.note?`<p data-i18n-skip>${html(event.note)}</p>`:''}${applicationNote(event.snapshot.application_note)}<div class="actions">${fileLink(event.snapshot,'invoice',event)} ${fileLink(event.snapshot,'payment',event)} ${noteLinks(event.snapshot,event)}</div></article>`).join('');
       $('fin-detail-content').innerHTML=`<div class="fin-detail-information">${summary}${window.FinanceInvoices?.breakdown?.(item)||''}<section class="fin-detail-history"><h4>${t('操作历史')}</h4>${events}</section></div><section id="fin-detail-previews" aria-label="${t('申请附件')}"></section>`;
       if(admin&&!window.SitePreview?.readOnly&&item?.payer_user_id){
         const profile=document.createElement('details');profile.className='fin-payer-profile';
@@ -420,18 +431,25 @@ const financeController = (() => {
   }
   $('fin-notice-search').addEventListener('input',()=>{noticePage=1;renderNoticeHistory();});
   $('fin-admin-notice-search').addEventListener('input',()=>{adminNoticePage=1;renderAdminNotices();});
-  function applyMenu(open) {
+  let applyForOther=false;
+  function applyMenu(open,choosePayer=admin) {
     $('fin-apply-options').hidden=!open;
-    if(admin)$('finance-open-form').setAttribute('aria-expanded',String(open));
+    $('finance-open-form').setAttribute('aria-expanded',String(open));
+    for(const id of ['fin-apply-self','fin-apply-other'])$(id).hidden=!choosePayer;
+    for(const id of ['fin-apply-invoice','fin-apply-no-invoice'])$(id).hidden=choosePayer;
+    if(open)$(choosePayer?'fin-apply-self':'fin-apply-invoice').focus();
   }
   function ownPayerLabel() {
     $('fin-apply-self').innerHTML=`<span data-ui-text>${t('本账户')}</span>${accountName?`<span data-i18n-skip>（${html(accountName)}）</span>`:''}<span data-ui-text>${t('为付款人')}</span>`;
   }
-  $('finance-open-form').addEventListener('click',()=>{if(admin){applyMenu($('fin-apply-options').hidden);if(!$('fin-apply-options').hidden)$('fin-apply-self').focus();}else openApplication();});
-  $('fin-apply-self').addEventListener('click',()=>{applyMenu(false);$('finance-open-form').focus();openApplication();});
-  $('fin-apply-other').addEventListener('click',()=>{applyMenu(false);$('finance-open-form').focus();openApplication(null,true);});
+  $('finance-open-form').addEventListener('click',()=>{applyForOther=false;applyMenu($('fin-apply-options').hidden);});
+  $('fin-apply-self').addEventListener('click',()=>{applyForOther=false;applyMenu(true,false);});
+  $('fin-apply-other').addEventListener('click',()=>{applyForOther=true;applyMenu(true,false);});
+  for(const [id,mode] of [['fin-apply-invoice','invoice'],['fin-apply-no-invoice','no_invoice']]){
+    $(id).addEventListener('click',()=>{applyMenu(false);$('finance-open-form').focus();openApplication(null,applyForOther,mode);});
+  }
   $('fin-apply-options').addEventListener('keydown',event=>{
-    const buttons=[$('fin-apply-self'),$('fin-apply-other')];
+    const buttons=[...$('fin-apply-options').querySelectorAll('button:not([hidden])')];
     if(event.key==='Escape'){event.preventDefault();applyMenu(false);$('finance-open-form').focus();}
     else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();const index=buttons.indexOf(document.activeElement);buttons[event.key==='Home'?0:event.key==='End'?1:(index+(event.key==='ArrowDown'?1:-1)+2)%2].focus();}
     else if(event.key==='Tab')applyMenu(false);
@@ -439,7 +457,7 @@ const financeController = (() => {
   document.addEventListener('click',event=>{if(!$('finance-open-form').parentElement.contains(event.target))applyMenu(false);});
   $('fin-payer-search').addEventListener('input',renderPayers);
   $('fin-payer-user').addEventListener('change',()=>{applicationGroups(payers.find(user=>user.id===$('fin-payer-user').value)?.groups||[]);});
-  $('finance-dialog').addEventListener('close',()=>{payerAbort?.abort();payerSequence++;proxyActive=false;payers=[];$('fin-payer-user').replaceChildren();$('fin-payer-search').value='';});
+  $('finance-dialog').addEventListener('close',()=>{if($('fin-no-invoice-confirm').open)$('fin-no-invoice-confirm').close();payerAbort?.abort();payerSequence++;proxyActive=false;payers=[];$('fin-payer-user').replaceChildren();$('fin-payer-search').value='';});
   $('fin-new-notice').addEventListener('click',()=>openNoticeForm());
   for(const kind of ['invoice','payment']) $(kind==='invoice'?'finance-invoice':'finance-payment').addEventListener('change',event=>{
     if(window.FinanceInvoices?.files)return;
@@ -531,12 +549,28 @@ const financeController = (() => {
     if(proxyActive){const selected=$('fin-payer-user').value;if(!payers.some(user=>user.id===selected))throw new Error(t('请先选择付款人'));form.set('payer_user_id',selected);}
     for(const [key,field] of [['project','finance-project'],['expense_group_id','fin-expense-group'],['application_note','finance-note']])form.set(key,$(field).value);
     if(id)form.set('version',$('finance-version').value);
-    if(window.FinanceInvoices)form.set('invoice_fields',JSON.stringify(window.FinanceInvoices.getFields()));
-    for(const [key,field,kind] of [['invoice','finance-invoice','invoice'],['payment_record','finance-payment','payment']]){
+    const manual=!$('finance-amount').disabled;
+    form.set('application_type',manual?'no_invoice':'invoice');
+    if(manual){
+      if(!$('finance-note').value.trim())throw new Error(t('请填写申请备注'));
+      if(!window.FinanceInvoices?.noteIds().length&&!window.FinanceInvoices?.files('note').length)throw new Error(t('请在申请备注中上传至少一张聊天截图'));
+      form.set('amount',$('finance-amount').value);
+      const confirm=$('fin-no-invoice-confirm');
+      const accepted=await new Promise(resolve=>{
+        confirm.returnValue='';
+        confirm.addEventListener('close',()=>resolve(confirm.returnValue==='ok'),{once:true});
+        $('fin-no-invoice-ok').onclick=()=>confirm.close('ok');
+        confirm.showModal();
+      });
+      if(!accepted||!$('finance-dialog').open)return;
+    }else if(window.FinanceInvoices)form.set('invoice_fields',JSON.stringify(window.FinanceInvoices.getFields()));
+    for(const [key,field,kind] of [['invoice','finance-invoice','invoice'],['payment_record','finance-payment','payment'],['note_images','finance-note-files','note']]){
+      if(manual&&kind!=='note')continue;
       const files=window.FinanceInvoices?.files?window.FinanceInvoices.files(kind).map(entry=>entry.file):[window.FinanceDrafts?.file(kind)||$(field).files[0]].filter(Boolean);
       for(const file of files){if(file.size>10*1024*1024)throw new Error(t('单个报销文件不能超过 10 MB'));form.append(key,file);}
     }
-    if(window.FinanceInvoices?.paymentIds)form.set('payment_ids',JSON.stringify(window.FinanceInvoices.paymentIds()));
+    if(window.FinanceInvoices?.noteIds)form.set('note_ids',JSON.stringify(window.FinanceInvoices.noteIds()));
+    if(!manual&&window.FinanceInvoices?.paymentIds)form.set('payment_ids',JSON.stringify(window.FinanceInvoices.paymentIds()));
     try {
       const draft=await window.FinanceDrafts?.beforeSubmit();if(draft){form.set('draft_id',draft.id);form.set('draft_revision',draft.revision);}
       await request((proxyActive?'/api/admin/finance/applications':'/api/finance/applications')+(id?`/${encodeURIComponent(id)}`:''),{method:id?'PUT':'POST',body:form});
@@ -565,5 +599,5 @@ const financeController = (() => {
   document.addEventListener('site:language',()=>{ownPayerLabel();renderNotices();render();});
   document.addEventListener('finance:changed',()=>load().catch(e=>error('finance-status',e.message)));
   document.addEventListener('finance:open-application',event=>{if(location.hash==='#view-finance'&&typeof event.detail?.id==='string')load().then(()=>detail(event.detail.id)).catch(e=>error('finance-status',e.message));});
-  return {load,start(value,username=''){admin=value;accountName=username;ownPayerLabel();applyMenu(false);if(admin)$('finance-open-form').setAttribute('aria-haspopup','menu');else{$('finance-open-form').removeAttribute('aria-haspopup');$('finance-open-form').removeAttribute('aria-expanded');if(proxyActive&&$('finance-dialog').open)hide('finance-dialog');}window.FinanceInvoices?.start(value);$('finance-admin').classList.toggle('hidden',!admin);$('finance-tabs').classList.toggle('hidden',!admin);$('fin-new-notice').classList.toggle('hidden',!admin);selectTab(admin?'review':'mine');window.FinanceDrafts?.start({read:draftFields,restore:restoreDraft});}};
+  return {load,start(value,username=''){admin=value;accountName=username;ownPayerLabel();applyMenu(false);$('finance-open-form').setAttribute('aria-haspopup','menu');if(!admin&&proxyActive&&$('finance-dialog').open)hide('finance-dialog');window.FinanceInvoices?.start(value);$('finance-admin').classList.toggle('hidden',!admin);$('finance-tabs').classList.toggle('hidden',!admin);$('fin-new-notice').classList.toggle('hidden',!admin);selectTab(admin?'review':'mine');window.FinanceDrafts?.start({read:draftFields,restore:restoreDraft});}};
 })();

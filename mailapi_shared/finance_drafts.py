@@ -7,9 +7,10 @@ import re
 from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
+from .finance_uploads import MAX_ATTACHMENTS
 from .site_accounts import FINANCE_ADMIN_ROLES
 
-MAX_ATTACHMENTS = 5
+COLLECTIONS = {'invoices':'invoice', 'payments':'payment', 'notes':'note'}
 
 
 SCHEMA = """
@@ -61,11 +62,14 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
     def fields_for_save(request, raw):
         try:
             value = json.loads(raw)
-            if not isinstance(value, dict) or len(raw) > 12000:
+            if not isinstance(value, dict) or len(raw) > 65536:
                 raise ValueError()
-            fields = {}
+            mode = value.get('application_type', 'invoice')
+            if mode not in ('invoice', 'no_invoice'):
+                raise ValueError()
+            fields = {'application_type':mode}
             for key, limit in {'project': 1000, 'application_note': 500, 'expense_group_id': 128,
-                               'payer_user_id': 128, 'application_id': 128, 'version': 20}.items():
+                               'payer_user_id': 128, 'application_id': 128, 'version': 20, 'amount': 32}.items():
                 text = value.get(key, '')
                 if not isinstance(text, str) or len(text) > limit:
                     raise ValueError()
@@ -79,7 +83,7 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
                 if not isinstance(text, str) or len(text) > 80:
                     raise ValueError()
                 fields['invoice_fields'][key] = text
-            for collection in ('invoices','payments'):
+            for collection in COLLECTIONS:
                 if collection not in value:
                     continue
                 entries = value[collection]
@@ -121,11 +125,13 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
                 raise HTTPException(404, '未找到报销申请')
             if app['status'] not in {'pending', 'rejected'} or str(app['version']) != fields['version']:
                 raise HTTPException(409, '申请已变化，请重新查看申请后编辑；草稿仍保留')
+            if app['application_type'] != mode:
+                raise HTTPException(400, '草稿报销类型与原申请不一致')
             allowed = {file['id']:file['kind'] for file in app['files']}
-            for collection,kind in (('invoices','invoice'),('payments','payment')):
+            for collection,kind in COLLECTIONS.items():
                 if any(entry['file_id'] and allowed.get(entry['file_id'])!=kind for entry in fields.get(collection,[])):
                     raise HTTPException(400,'草稿引用的申请附件无效')
-        elif any(entry['file_id'] for collection in ('invoices','payments') for entry in fields.get(collection,[])):
+        elif any(entry['file_id'] for collection in COLLECTIONS for entry in fields.get(collection,[])):
             raise HTTPException(400,'新申请草稿不能引用其他申请的附件')
         return fields
 
@@ -144,7 +150,8 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
     @router.put('/api/finance/drafts/{draft_id}')
     async def save_draft(draft_id: str, request: Request, fields: str = Form(...), revision: int = Form(...),
                          invoice: list[UploadFile] | None = File(None), payment_record: list[UploadFile] | None = File(None),
-                         invoice_keys: str | None = Form(None), payment_keys: str | None = Form(None)):
+                         invoice_keys: str | None = Form(None), payment_keys: str | None = Form(None),
+                         note_images: list[UploadFile] | None = File(None), note_keys: str | None = Form(None)):
         user = current_user(request)
         if not re.fullmatch(r'[a-zA-Z0-9-]{16,64}', draft_id) or revision < 0:
             raise HTTPException(400, '草稿编号或版本无效')
@@ -156,12 +163,12 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
             elif db.execute('SELECT 1 FROM finance_drafts WHERE id=?', (draft_id,)).fetchone():
                 raise HTTPException(409, '草稿已存在，请重新打开草稿')
         uploads, slots = [], []
-        for kind,part,raw in (('invoice',invoice or [],invoice_keys),('payment',payment_record or [],payment_keys)):
+        for kind,part,raw in (('invoice',invoice or [],invoice_keys),('payment',payment_record or [],payment_keys),('note',note_images or [],note_keys)):
             try:
                 keys = json.loads(raw) if raw is not None else [kind] * len(part)
                 if not isinstance(keys,list) or len(keys)!=len(part) or len(set(keys))!=len(keys) or any(not isinstance(key,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}',key) for key in keys):
                     raise ValueError()
-                collection = 'invoices' if kind=='invoice' else 'payments'
+                collection = kind + 's'
                 if collection in payload and any(key not in {entry['key'] for entry in payload[collection]} for key in keys):
                     raise ValueError()
             except (ValueError,TypeError):
@@ -178,7 +185,7 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
                 if not previous and db.execute('SELECT 1 FROM finance_drafts WHERE id=?', (draft_id,)).fetchone():
                     raise HTTPException(409, '草稿已存在，请重新打开草稿')
                 files = {(file['kind'],file.get('slot',file['kind'])):file for file in previous['files']} if previous else {}
-                for collection,kind in (('invoices','invoice'),('payments','payment')):
+                for collection,kind in COLLECTIONS.items():
                     if collection in payload:
                         allowed = {entry['key'] for entry in payload[collection]}
                         for key in list(files):
@@ -189,6 +196,8 @@ def install_finance_drafts(router, store, current_user, save_uploads, now):
                     if key in files:
                         obsolete.append(files[key])
                     files[key] = file
+                if any(sum(key[0]==kind for key in files)>MAX_ATTACHMENTS for kind in COLLECTIONS.values()):
+                    raise HTTPException(400, '草稿每类附件最多 20 个')
                 db.execute('INSERT INTO finance_drafts VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, fields_json=excluded.fields_json, files_json=excluded.files_json, updated_at=excluded.updated_at',
                            (draft_id, user['id'], revision + 1, json.dumps(payload, ensure_ascii=False), json.dumps(list(files.values())), now()))
                 result = public_draft(owned_draft(db, draft_id, user['id']))

@@ -69,6 +69,26 @@ def parse_text(text):
     return fields, len(numbers) > 1
 
 
+def _pdf_page_text(page):
+    raw = page.get_text_range()
+    fields, multiple = parse_text(raw)
+    if multiple or {'number', 'date', 'total'} <= fields.keys():
+        return raw
+    # Some invoices paint labels first, then values. Rebuild visual lines,
+    # keeping separate lines apart even when the parser strips whitespace.
+    count = page.count_rects()
+    if count > 512:
+        return raw
+    rows = []
+    for rect in sorted((page.get_rect(i) for i in range(count)), key=lambda r: -(r[1]+r[3])):
+        left, bottom, _, top = rect
+        if not rows or not bottom <= rows[-1][0] <= top:
+            rows.append(((bottom+top)/2, []))
+        rows[-1][1].append((left, page.get_text_bounded(*rect)))
+    lines = [''.join(value for _, value in sorted(row)) for _, row in rows]
+    return raw + '|' + '|'.join(lines)
+
+
 def _recognize(path):
     import pypdfium2 as pdfium
     from PIL import Image, ImageOps
@@ -81,7 +101,7 @@ def _recognize(path):
                 for index in range(len(document)):
                     with closing(document[index]) as page:
                         with closing(page.get_textpage()) as textpage:
-                            text += textpage.get_text_range() + '\n'
+                            text += _pdf_page_text(textpage) + '|'
                 fields, multiple = parse_text(text)
                 try:
                     confirmed_fields(fields)
