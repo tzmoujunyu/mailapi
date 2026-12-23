@@ -17,6 +17,19 @@ FIELDS = {'number':'20261122000000000001','code':'','date':'2026-11-22','total':
 
 
 class InvoiceFieldTests(unittest.TestCase):
+    def test_pdf_labels_and_values_written_separately_use_visual_rows(self):
+        from mailapi_shared.finance_invoices import _pdf_page_text
+        boxes = {(10,90,30,98):'发票号码：', (10,70,30,78):'开票日期：', (10,20,30,28):'（小写）',
+                 (40,90,100,97):FIELDS['number'], (40,70,100,78):'2026年11月22日',
+                 (40,40,60,48):'120.00', (80,40,100,48):'3.45', (50,21,80,29):'123.45', (39,20,49,28):'¥'}
+        raw = '\n'.join(boxes.values())
+        page = SimpleNamespace(get_text_range=lambda:raw, count_rects=lambda:len(boxes),
+                               get_rect=list(boxes).__getitem__, get_text_bounded=lambda *rect:boxes[rect])
+        self.assertEqual(parse_text(raw)[0], {})
+        fields, multiple = parse_text(_pdf_page_text(page))
+        self.assertFalse(multiple)
+        self.assertEqual(confirmed_fields(fields),FIELDS)
+
     def test_scanned_pdf_is_rendered_and_passed_to_local_ocr(self):
         from PIL import Image
         with tempfile.TemporaryDirectory() as directory:
