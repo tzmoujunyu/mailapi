@@ -66,6 +66,9 @@ def report_rows(items, report):
                  item.get('reviewer_name') or '',item.get('reviewed_at') or '',item.get('review_note','')] for item in items]
         headers += ['发票代码','发票号码','开票日期','价税合计（元）','税务查验登记','查验说明']
         for row,item in zip(rows,items):
+            if item.get('application_type') == 'no_invoice':
+                row.extend(['','','','','无发票',''])
+                continue
             invoices = item.get('invoices') or ([item['invoice']] if item.get('invoice') else [{}])
             details = []
             for invoice in invoices:

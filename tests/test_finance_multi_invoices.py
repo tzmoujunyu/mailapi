@@ -21,6 +21,7 @@ def fields(index, total='123.45'):
 class MultipleInvoiceTests(unittest.TestCase):
     def setUp(self):
         fixtures.FinanceFeatureHttpTests.setUp(self)
+        self.site.users['bob-id']={'id':'bob-id','username':'bob','role':'user','note':''}
         self.recognizer=self.enterContext(patch('mailapi_shared.finance_invoices.recognize_file', return_value={
             'fields':fields(1), 'method':'pdf_text', 'multiple':False, 'message':'请核对识别信息'}))
 
@@ -30,6 +31,74 @@ class MultipleInvoiceTests(unittest.TestCase):
             uploads.append(('payment_record', ('支付记录.png', f'payment-{index}'.encode(), 'image/png')))
         return self.client.post('/api/finance/applications', headers={'x-test-user':'alice-id'},
             data={'project':'多发票报销', 'invoice_fields':json.dumps([{'fields':entry} for entry in entries]), 'amount':'0.01'}, files=uploads)
+
+    def test_twenty_files_per_category_and_reject_extra_retained_note(self):
+        data={'project':'批量','invoice_fields':json.dumps([{'fields':fields(i)} for i in range(20)])}
+        files=[(kind,('file',f'payment-{kind}-{i}'.encode())) for kind in ('invoice','payment_record','note_images') for i in range(20)]
+        response=self.client.post('/api/finance/applications',headers={'x-test-user':'alice-id'},data=data,files=files)
+        self.assertEqual(response.status_code,201,response.text)
+        item=response.json()['item']
+        self.assertEqual(len(item['files']),60)
+        self.assertEqual(item['amount'],'2469.00')
+        ids=[file['id'] for file in item['files'] if file['kind']=='note']
+        response=self.client.put('/api/finance/applications/'+item['id'],headers={'x-test-user':'alice-id'},
+            data={'project':'超限','note_ids':json.dumps(ids)},files={'note_images':('新.png',b'payment-new')})
+        self.assertEqual(response.status_code,400)
+        self.assertEqual(len(list(self.store.files.iterdir())),60)
+
+    def test_no_invoice_requires_note_screenshot_and_exact_positive_amount(self):
+        data={'project':'交通','application_type':'no_invoice','amount':'5000.00','application_note':'已申请'}
+        photo=[('note_images',('截图.png',b'payment-chat'))]
+        for changes,files in [({'amount':x},photo) for x in ('0','-1','5000.01','5000.001','NaN','')] + [
+            ({'application_note':' '},photo), ({'project':''},photo), ({},[]), ({},[('note_images',('假.png',b'%PDF-'))]),
+            ({},photo+[('invoice',('票.pdf',b'invoice'))]), ({'application_type':'invoice'},photo),
+            ({'application_type':'unknown'},photo), ({},photo*21)]:
+            response=self.client.post('/api/finance/applications',headers={'x-test-user':'alice-id'},data={**data,**changes},files=files)
+            self.assertIn(response.status_code,(400,422),response.text)
+            self.assertEqual(list(self.store.files.iterdir()),[])
+        response=self.client.post('/api/finance/applications',headers={'x-test-user':'alice-id'},data=data,files=photo)
+        self.assertEqual(response.status_code,201,response.text)
+        item=response.json()['item']
+        self.assertEqual((item['application_type'],item['amount'],item['invoices']),('no_invoice','5000.00',[]))
+        self.recognizer.assert_not_called()
+        url='/api/finance/applications/'+item['id']
+        self.assertEqual(self.client.get(url+'/attachment-preview?kind=note',headers={'x-test-user':'bob-id'}).status_code,404)
+        for changes in ({'amount':'5001'},{'application_type':'invoice'},{'note_ids':'[]'},{'note_ids':'["foreign"]'},{'application_note':''}):
+            result=self.client.put(url,headers={'x-test-user':'alice-id'},data={**data,**changes})
+            self.assertEqual(result.status_code,400,result.text)
+        result=self.client.put(url,headers={'x-test-user':'alice-id'},data={**data,'amount':'0.01'})
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual(result.json()['item']['amount_cents'],1)
+        self.assertEqual(result.json()['item']['files'],item['files'])
+        review='/api/admin/finance/applications/'+item['id']+'/review'
+        self.assertEqual(self.client.post(review,json={'version':2,'status':'rejected','note':'请补充'}).status_code,200)
+        resubmitted=self.client.put(url,headers={'x-test-user':'alice-id'},data={**data,'version':'2','amount':'3000.00'})
+        self.assertEqual(resubmitted.json()['item']['status'],'pending')
+        self.assertEqual(self.client.post(review,json={'version':3,'status':'approved','note':''}).status_code,200)
+        with zipfile.ZipFile(io.BytesIO(self.client.get(url+'/download.zip').content)) as bundle:
+            self.assertEqual(len(bundle.namelist()),1)
+            self.assertIn('备注图片',bundle.namelist()[0])
+        report=self.client.post('/api/finance/reports/export',headers={'x-test-user':'alice-id'},
+            json={'report':'applications','format':'csv','scope':'mine','filters':{}})
+        row=next(csv.DictReader(io.StringIO(report.content.decode('utf-8-sig'))))
+        self.assertEqual(row['税务查验登记'],'无发票')
+
+    def test_no_invoice_draft_retains_then_removes_private_screenshot(self):
+        url='/api/finance/drafts/no-invoice-123456789'
+        headers={'x-test-user':'alice-id'}
+        fields={'application_type':'no_invoice','amount':'25.30','notes':[{'key':'s1','file_id':''}]}
+        response=self.client.put(url,headers=headers,data={'fields':json.dumps(fields),'revision':0,'note_keys':'["s1"]'},
+            files={'note_images':('截图.png',b'payment-chat')})
+        self.assertEqual(response.status_code,200,response.text)
+        item=response.json()['item']
+        for key in fields:
+            self.assertEqual(item['fields'][key],fields[key])
+        path=url+'/files/note?revision=1'
+        self.assertEqual(self.client.get(path,headers=headers).content,b'payment-chat')
+        self.assertEqual(self.client.get(path,headers={'x-test-user':'bob-id'}).status_code,404)
+        fields['notes']=[]
+        updated=self.client.put(url,headers=headers,data={'fields':json.dumps(fields),'revision':1})
+        self.assertEqual(updated.json()['item']['files'],[])
 
     def test_all_invoices_are_saved_and_total_uses_exact_cents(self):
         response=self.create([fields(1,'100.01'),fields(2,'200.02')])
@@ -143,7 +212,7 @@ class MultipleInvoiceTests(unittest.TestCase):
         self.assertEqual(len(self.store.invoice_verifications(item['id'])),2)
 
     def test_count_limit_and_mismatched_fields_leave_no_partial_uploads(self):
-        response=self.create([fields(i) for i in range(1,7)])
+        response=self.create([fields(i) for i in range(1,22)])
         self.assertEqual(response.status_code,400,response.text)
         self.assertEqual(list(self.store.files.iterdir()),[])
         response=self.client.post('/api/finance/applications',headers={'x-test-user':'alice-id'},
@@ -177,7 +246,7 @@ class MultipleInvoiceTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.text)
         self.assertEqual([file['id'] for file in response.json()['item']['files'] if file['kind']=='payment'],ids)
         self.assertEqual(len([file for file in self.store.finance_history(item['id'])[-1]['snapshot']['files'] if file['kind']=='payment']),3)
-        self.assertEqual(self.create([fields(9)],payment=6).status_code,400)
+        self.assertEqual(self.create([fields(9)],payment=21).status_code,400)
 
     def test_all_draft_files_restore_privately_and_removed_slots_do_not_reappear(self):
         url='/api/finance/drafts/multi-0123456789abcdef'

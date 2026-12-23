@@ -6,6 +6,10 @@ import tempfile
 from .finance_previews import attachment_preview
 
 
+MAX_ATTACHMENTS = 20
+MAX_FILE_BYTES = 10 * 1024 * 1024
+
+
 def actual_type(content):
     if content.startswith(b"%PDF-"):
         return "application/pdf", ".pdf"

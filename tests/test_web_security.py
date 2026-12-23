@@ -267,6 +267,22 @@ class WebSecurityTests(unittest.TestCase):
                 self.assertEqual(client.post(path,content=b'',headers={'Content-Length':str(11*1024*1024+1)}).status_code,413)
             self.assertEqual(client.post('/api/finance/invoices/unrelated',content=b'x'*(2*1024*1024)).status_code,413)
 
+    def test_large_finance_batch_limit_only_applies_to_uploads_and_replays_in_chunks(self):
+        from mailapi_shared.web_security import FINANCE_BODY_LIMIT, BODY_LIMIT
+        self.assertGreater(FINANCE_BODY_LIMIT, 60 * 10 * 1024 * 1024)
+
+        @self.app.post('/api/finance/applications')
+        async def upload(request: Request):
+            return {'sizes':[len(chunk) async for chunk in request.stream() if chunk]}
+
+        with TestClient(self.app) as client:
+            path='/api/finance/applications'
+            response=client.post(path,content=b'x'*(BODY_LIMIT*2+11))
+            self.assertEqual(response.json()['sizes'],[BODY_LIMIT,BODY_LIMIT,11])
+            for method,url in [('POST',path),('POST','/api/admin/finance/applications'),('PUT',path+'/a'),('PUT','/api/finance/drafts/a')]:
+                self.assertEqual(client.request(method,url,headers={'Content-Length':str(FINANCE_BODY_LIMIT+1)}).status_code,413)
+            self.assertEqual(client.post(path+'/a/cancel',headers={'Content-Length':str(BODY_LIMIT+1)}).status_code,413)
+
     def test_only_trusted_socket_peer_can_supply_public_proxy_headers(self):
         @self.app.get("/peer")
         def peer(request: Request):
