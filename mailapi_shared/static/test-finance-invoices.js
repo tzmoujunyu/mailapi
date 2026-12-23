@@ -45,7 +45,7 @@ window.FinanceInvoices = (() => {
     message('fin-inv-status',rows[active]?.status||'');
   }
   function renderCards(){
-    $('fin-invoice-cards').innerHTML=rows.map((entry,index)=>`<div data-invoice-slot="${esc(entry.key)}" class="fin-attachment-card${index===active?' is-active':''}"><button type="button" role="tab" data-invoice-select="${esc(entry.key)}" aria-selected="${index===active}" tabindex="${index===active?0:-1}" aria-controls="fin-inv-editor"><strong>${t('发票')} ${index+1}</strong><span class="fin-attachment-name" data-i18n-skip>${esc(entry.info?.name||entry.info?.original_name||t('点击或拖入文件'))}</span><span class="fin-attachment-action">${entry.busy?t('识别中…'):hasFile(entry)?`${entry.fields.total?esc(money(amount(entry.fields.total))):t('待填写金额')} · ${t('点击预览')}`:t('PDF / JPG / PNG / WebP')}</span><span class="fin-drop-label">${t('提交至发票')} ${index+1}</span></button><button type="button" class="fin-attachment-remove" data-invoice-remove="${esc(entry.key)}" title="${t('移除发票')} ${index+1}" aria-label="${t('移除发票')} ${index+1}">×</button></div>`).join('')+`<button type="button" class="fin-attachment-add" data-invoice-add ${rows.length>=limit?'disabled':''} title="${t('添加发票，最多 20 张')}" aria-label="${t('添加发票，最多 20 张')}"><span aria-hidden="true">＋</span>${t('添加发票')}</button>`;
+    $('fin-invoice-cards').innerHTML=rows.map((entry,index)=>`<div data-invoice-slot="${esc(entry.key)}" class="fin-attachment-card${index===active?' is-active':''}"><button type="button" role="tab" data-invoice-select="${esc(entry.key)}" aria-selected="${index===active}" tabindex="${index===active?0:-1}" aria-controls="fin-inv-editor"><strong>${t('发票')} ${index+1}</strong><span class="fin-attachment-name" data-i18n-skip>${esc(entry.info?.name||entry.info?.original_name||t('点击选文件或拖入 PDF'))}</span><span class="fin-attachment-action">${entry.busy?t('识别中…'):hasFile(entry)?`${entry.fields.total?esc(money(amount(entry.fields.total))):t('待填写金额')} · ${t('点击预览')}`:t('PDF / JPG / PNG / WebP')}</span></button><button type="button" class="fin-attachment-remove" data-invoice-remove="${esc(entry.key)}" title="${t('移除发票')} ${index+1}" aria-label="${t('移除发票')} ${index+1}">×</button></div>`).join('')+`<button type="button" class="fin-attachment-add" data-invoice-add ${rows.length>=limit?'disabled':''} title="${t('添加发票，最多 20 张')}" aria-label="${t('添加发票，最多 20 张')}"><span aria-hidden="true">＋</span>${t('添加发票')}</button>`;
     $('fin-payment-cards').innerHTML=payments.map((entry,index)=>`<div class="fin-attachment-card fin-payment-card"><div><strong>${t('支付记录')} ${index+1}</strong><span class="fin-attachment-name" data-i18n-skip>${esc(entry.info?.name||entry.info?.original_name||'')}</span></div><button type="button" class="fin-attachment-remove" data-payment-remove="${esc(entry.key)}" title="${t('移除支付记录')} ${index+1}" aria-label="${t('移除支付记录')} ${index+1}">×</button></div>`).join('');
     $('fin-invoice-name').textContent=rows.filter(entry=>entry.info).map(entry=>entry.info.name||entry.info.original_name).join('、');
     $('fin-payment-name').textContent=payments.map(entry=>entry.info?.name||entry.info?.original_name||'').join('、');
@@ -110,11 +110,23 @@ window.FinanceInvoices = (() => {
     if(window.SitePreview?.readOnly)return;
     sync();
     if(!files.length)return;
+    if(files.some(file=>!file.size)){message('fin-form-status','不能上传空文件');return;}
     if(files.some(file=>file.size>10*1024*1024)){message('fin-form-status','单个报销文件不能超过 10 MB');return;}
     if(kind==='note'){
       if(notes.length+files.length>limit){message('fin-form-status','申请备注最多上传 20 张图片');return;}
-      if(files.some(file=>!file.size||!(file.type?/^image\/(jpeg|png|webp)$/i.test(file.type):/\.(jpe?g|png|webp)$/i.test(file.name)))){message('fin-form-status','申请备注仅支持 JPG、PNG 或 WebP 图片');return;}
+      if(files.some(file=>fileKind(file)!=='image')){message('fin-form-status','申请备注仅支持 JPG、PNG 或 WebP 图片');return;}
       notes.push(...files.map(file=>row({},file)));renderNotes();
+    }else if(kind==='pdf'){
+      if(rows.filter(hasFile).length+files.length>limit){message('fin-form-status','每笔申请最多上传 20 张发票');return;}
+      const added=files.map(file=>{
+        const index=rows.findIndex(entry=>!hasFile(entry));
+        const entry=row({},file,'',null,rows[index]?.key);
+        if(index<0)rows.push(entry);else rows[index]=entry;
+        return entry;
+      });
+      active=rows.indexOf(added[0]);$('fin-inv-confirm').checked=false;showActive();
+      for(const entry of added)recognize(entry);
+      $('fin-invoice-cards').children[active].scrollIntoView?.({block:'nearest',inline:'nearest'});
     }else if(kind==='invoice'){
       if(files.length!==1){message('fin-form-status','每个发票窗口只能上传一个文件，请分别提交');return;}
       const index=rows.findIndex(entry=>pickerKey?entry.key===pickerKey:entry===rows[active]&&!hasFile(entry));
@@ -152,23 +164,73 @@ window.FinanceInvoices = (() => {
   $('fin-payment-cards').addEventListener('click',event=>{const button=event.target.closest('[data-payment-remove]');if(button){payments=payments.filter(entry=>entry.key!==button.dataset.paymentRemove);renderCards();changed();}});
   for(const key of Object.keys(names))input('fin-inv',key).addEventListener('input',()=>{format('fin-inv');sync();rows[active].touched.add(key);$('fin-inv-confirm').checked=false;renderCards();});
   $('fin-inv-recognize').addEventListener('click',()=>{sync();rows[active].touched.clear();recognize(rows[active]);});
-  const fileDrag=event=>[...(event.dataTransfer?.types||[])].includes('Files');
-  function resetDrag(){dragDepth=0;$('finance-dialog').classList.remove('is-file-drag');for(const card of $('fin-invoice-cards').children)card.classList.remove('is-drop-target');}
-  for(const type of ['dragenter','dragover','dragleave','drop'])document.addEventListener(type,event=>{
-    if(!$('finance-dialog').open||!fileDrag(event))return;
-    event.preventDefault();
-    if(!$('fin-manual-expense').hidden)return;
-    if(type==='dragleave'){if(--dragDepth<=0)resetDrag();return;}
-    if(type==='dragenter')dragDepth++;
-    const card=event.target.closest?.('[data-invoice-slot]');
-    if(type==='drop'){
-      resetDrag();if(card&&!window.SitePreview?.readOnly){pickerKey=card.dataset.invoiceSlot;addFiles('invoice',[...event.dataTransfer.files]);pickerKey='';}return;
+  // While dragging from the desktop only item MIME types may be available.
+  // Recheck the actual files on drop, including extensions for untyped files.
+  function fileKind({type='',name=''}){
+    const mime=type.toLowerCase();
+    if(mime==='application/pdf')return 'pdf';
+    if(/^image\/(jpe?g|png|webp)$/.test(mime))return 'image';
+    if(!mime||mime==='application/octet-stream'){
+      if(!name)return 'unknown';
+      if(/\.pdf$/i.test(name))return 'pdf';
+      if(/\.(jpe?g|png|webp)$/i.test(name))return 'image';
     }
-    if(window.SitePreview?.readOnly)return;
-    $('finance-dialog').classList.add('is-file-drag');
-    for(const node of $('fin-invoice-cards').children)node.classList.toggle('is-drop-target',node===card);
-    event.dataTransfer.dropEffect=card?'copy':'none';
+    return 'unsupported';
+  }
+  const dropLayer=$('fin-file-drop'),dropTargets=[...dropLayer.querySelectorAll('[data-fin-drop]')];
+  let dragExpiry;
+  function resetDrag(){
+    clearTimeout(dragExpiry);dragDepth=0;dropLayer.hidden=true;
+    for(const target of dropTargets)target.classList.remove('is-drop-target');
+  }
+  function dropOptions(files){
+    const kinds=new Set(files.map(fileKind)),manual=!$('fin-manual-expense').hidden;
+    if(kinds.has('unsupported'))return {error:'拖放仅支持 PDF、JPG、PNG 或 WebP'};
+    if(kinds.has('image')&&kinds.has('pdf'))return {error:'请分开拖入 PDF 和图片'};
+    if(kinds.has('pdf')&&manual)return {error:'无发票报销只接受备注图片'};
+    if(kinds.has('pdf'))return {prompt:'松开即可添加至发票，已有发票会保留',invoice:rows.filter(hasFile).length};
+    if(manual)return {prompt:'将聊天截图拖到申请备注',note:notes.length};
+    return {prompt:kinds.has('image')?'将图片拖到对应位置':'PDF 自动添加至发票，图片请拖到下方',payment:payments.length,note:notes.length};
+  }
+  for(const type of ['dragenter','dragover','dragleave','drop'])document.addEventListener(type,event=>{
+    if(!$('finance-dialog').open)return;
+    if(type==='dragleave'){if(--dragDepth<=0)resetDrag();return;}
+    const transfer=event.dataTransfer;
+    if(![...(transfer?.types||[])].includes('Files'))return;
+    event.preventDefault();
+    if(window.SitePreview?.readOnly||$('finance-form').inert||document.querySelector('dialog[open]:not(#finance-dialog)')){
+      resetDrag();transfer.dropEffect='none';return;
+    }
+    if(type==='dragenter')dragDepth++;
+    const files=type==='drop'||transfer.files?.length?[...transfer.files]:[...(transfer.items||[])].filter(item=>item.kind==='file');
+    const options=dropOptions(files);
+    const kind=options.invoice!==undefined?'invoice':event.target.closest?.('[data-fin-drop]')?.dataset.finDrop;
+    if(type==='drop'){
+      resetDrag();
+      if(options.error){message('fin-form-status',options.error);return;}
+      if(options[kind]!==undefined)addFiles(kind==='invoice'?'pdf':kind,files);
+      return;
+    }
+    // External drags can be cancelled without firing dragleave or dragend.
+    clearTimeout(dragExpiry);dragExpiry=setTimeout(resetDrag,2000);
+    dropLayer.hidden=false;
+    const prompt=t(options.error||options.prompt);
+    if($('fin-drop-prompt').textContent!==prompt) $('fin-drop-prompt').textContent=prompt;
+    for(const target of dropTargets){
+      const key=target.dataset.finDrop,used=options[key];
+      target.hidden=used===undefined;
+      if(target.hidden)continue;
+      const full=used+files.length>limit;
+      const caption=full?t('超出 20 个文件上限'):`${used} / ${limit}`;
+      if(target.querySelector('small').textContent!==caption)target.querySelector('small').textContent=caption;
+      target.classList.toggle('is-drop-full',full);
+      target.classList.toggle('is-drop-target',key===kind&&!full);
+    }
+    const untyped=!files.length||files.some(file=>fileKind(file)==='unknown');
+    const allowed=kind ? options[kind]!==undefined&&options[kind]+files.length<=limit : untyped&&!options.error;
+    transfer.dropEffect=allowed?'copy':'none';
   },true);
+  document.addEventListener('pointermove',()=>{if(!dropLayer.hidden)resetDrag();});
   document.addEventListener('dragend',resetDrag);document.addEventListener('keydown',event=>{if(event.key==='Escape')resetDrag();});
   window.addEventListener('blur',resetDrag);window.addEventListener('pagehide',resetDrag);
   $('finance-dialog').addEventListener('close',()=>{stop();resetDrag();clearNotes();pickerKey='';controls();});
