@@ -4,10 +4,10 @@ window.FinanceDrafts = (() => {
   let adapter, current=null, baseline='', savedFiles={}, restored={}, timer, saving=null, submitting=false, conflict=false;
   let items=[], leaveDecision=null, restoring=false;
   const fileIds=new WeakMap();let fileSequence=0;
-  const files=kind=>window.FinanceInvoices?.files?window.FinanceInvoices.files(kind):[...$(kind==='invoice'?'finance-invoice':'finance-payment').files].map((file,index)=>({key:index?kind+'-'+index:kind,file}));
+  const files=kind=>window.FinanceInvoices?.files?window.FinanceInvoices.files(kind):[...$({invoice:'finance-invoice',payment:'finance-payment',note:'finance-note-files'}[kind]).files].map((file,index)=>({key:index?kind+'-'+index:kind,file}));
   const file=kind=>files(kind)[0]?.file||restored[kind];
-  const snapshot=()=>({fields:adapter.read(),files:{invoice:files('invoice'),payment:files('payment')}});
-  const fingerprint=value=>JSON.stringify([value.fields,...['invoice','payment'].map(kind=>value.files[kind].map(({key,file})=>{
+  const snapshot=()=>({fields:adapter.read(),files:{invoice:files('invoice'),payment:files('payment'),note:files('note')}});
+  const fingerprint=value=>JSON.stringify([value.fields,...['invoice','payment','note'].map(kind=>value.files[kind].map(({key,file})=>{
     if(!fileIds.has(file))fileIds.set(file,++fileSequence);return [key,fileIds.get(file)];
   }))]);
   const dirty=()=>!!current&&fingerprint(snapshot())!==baseline;
@@ -36,14 +36,14 @@ window.FinanceDrafts = (() => {
     if(conflict)throw new Error(t('草稿已在其他页面更新，请关闭后重新打开草稿'));
     const value=snapshot(),key=fingerprint(value),entry=current;
     const body=new FormData();body.set('fields',JSON.stringify(value.fields));body.set('revision',entry.revision);
-    for(const kind of ['invoice','payment']){
+    for(const kind of ['invoice','payment','note']){
       const prior=new Map((savedFiles[kind]||[]).map(entry=>[entry.key,entry.file]));
       const uploads=value.files[kind].filter(entry=>prior.get(entry.key)!==entry.file);
-      for(const entry of uploads)body.append(kind==='invoice'?'invoice':'payment_record',entry.file);
-      body.set(kind==='invoice'?'invoice_keys':'payment_keys',JSON.stringify(uploads.map(entry=>entry.key)));
+      for(const entry of uploads)body.append({invoice:'invoice',payment:'payment_record',note:'note_images'}[kind],entry.file);
+      body.set(kind+'_keys',JSON.stringify(uploads.map(entry=>entry.key)));
     }
     message('正在保存草稿…');
-    const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),30000);
+    const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),120000);
     saving=(async()=>{
       try{
         const data=await api('/api/finance/drafts/'+encodeURIComponent(entry.id),{method:'PUT',body,signal:abort.signal});
@@ -68,7 +68,7 @@ window.FinanceDrafts = (() => {
       const row=document.createElement('article');row.className='fin-draft-row';
       const text=document.createElement('div'),title=document.createElement('strong'),meta=document.createElement('small');
       title.textContent=item.fields.project||t('未命名申请');title.dataset.i18nSkip='';
-      meta.textContent=[t(item.fields.application_id?'编辑申请草稿':item.fields.on_behalf?'代提交草稿':'新申请草稿'),new Date(item.updated_at).toLocaleString(document.documentElement.lang)].join(' · ');
+      meta.textContent=[t(item.fields.application_type==='no_invoice'?'无发票':'发票报销'),t(item.fields.application_id?'编辑申请草稿':item.fields.on_behalf?'代提交草稿':'新申请草稿'),new Date(item.updated_at).toLocaleString(document.documentElement.lang)].join(' · ');
       text.append(title,meta);const actions=document.createElement('div');actions.className='actions';
       const resume=document.createElement('button');resume.type='button';resume.textContent=t(window.SitePreview?.readOnly?'查看草稿':'继续填写');resume.addEventListener('click',()=>restore(item.id));
       const remove=document.createElement('button');remove.type='button';remove.textContent=t('删除');remove.addEventListener('click',async()=>{
@@ -97,7 +97,7 @@ window.FinanceDrafts = (() => {
         if(!response.ok)throw new Error(t('草稿附件恢复失败，请重新打开草稿'));
         const file=new File([await response.blob()],info.original_name,{type:info.content_type});
         files[info.kind+':'+(info.slot||info.kind)]=file;
-        if(!((info.kind==='invoice'?'invoices':'payments') in item.fields))files[info.kind]=file;
+        if(!((info.kind+'s') in item.fields))files[info.kind]=file;
       }));
       await adapter.restore(item.fields,files);
       current={id:item.id,revision:item.revision};restored=files;savedFiles=snapshot().files;conflict=false;

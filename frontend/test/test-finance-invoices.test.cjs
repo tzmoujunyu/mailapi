@@ -81,7 +81,7 @@ test('payment requirement follows the invoice total and retains an existing none
   assert.equal(w.FinanceInvoices.getFields()[0].fields.total,'1000.00');
   w.FinanceInvoices.fill(item);el('fin-inv-recognize').click();await tick();await tick();
   assert.equal(el('finance-payment').required,true);
-  assert.equal(el('finance-amount'),null);assert.equal(el('fin-project-hint'),null);
+  assert.equal(el('finance-amount').disabled,true);assert.equal(el('fin-manual-expense').hidden,true);assert.equal(el('fin-project-hint'),null);
   assert.equal(el('fin-payment-hint').textContent,'若至少一张发票的金额≥1000元，必须提交支付记录');
 });
 
@@ -197,11 +197,11 @@ test('file dragging highlights slots, ignores outside drops and text drags, and 
   assert.equal(w.FinanceInvoices.files('invoice').length,1);
 });
 
-test('empty-only forms cannot submit, slots stop at five and total limit uses only uploaded invoices',t=>{
+test('empty-only forms cannot submit, slots stop at twenty and total limit uses only uploaded invoices',t=>{
   const {w,el}=setup(t);w.FinanceInvoices.fill(null);el('finance-dialog').showModal();
   el('fin-inv-confirm').checked=true;assert.throws(()=>w.FinanceInvoices.getFields(),/至少上传一张/);
-  for(let i=0;i<7;i++)el('fin-invoice-cards').querySelector('[data-invoice-add]').click();
-  assert.equal(el('fin-invoice-cards').querySelectorAll('[data-invoice-slot]').length,5);
+  for(let i=0;i<22;i++)el('fin-invoice-cards').querySelector('[data-invoice-add]').click();
+  assert.equal(el('fin-invoice-cards').querySelectorAll('[data-invoice-slot]').length,20);
   assert.equal(el('fin-invoice-cards').querySelector('[data-invoice-add]').disabled,true);
   const multi={...item,invoices:[{file_id:'a',fields:{...fields,total:'6000.00'}},{file_id:'b',fields:{...fields,number:'20261122000000000002',total:'4000.00'}}],files:[{kind:'payment',id:'receipt',size:8}]};
   w.FinanceInvoices.fill(multi);el('fin-inv-confirm').checked=true;
@@ -209,4 +209,28 @@ test('empty-only forms cannot submit, slots stop at five and total limit uses on
   el('fin-invoice-cards').querySelectorAll('[data-invoice-select]')[1].click();
   el('fin-inv-total').value='4000.01';el('fin-inv-total').dispatchEvent(new w.Event('input'));el('fin-inv-confirm').checked=true;
   assert.throws(()=>w.FinanceInvoices.getFields(),/不能超过 10000/);
+});
+
+test('note thumbnails support preview, removal and twenty images independent of other files',t=>{
+  const {w,el}=setup(t);w.FinanceInvoices.fill(item);el('finance-dialog').showModal();
+  const released=[];w.URL.createObjectURL=file=>'blob:'+file.name;w.URL.revokeObjectURL=url=>released.push(url);
+  let preview;w.FinancePreviews={openFile:async value=>{preview=value;}};
+  const select=(count,type)=>{
+    const files=Array.from({length:count},(_,i)=>new w.File(['image'],i+'.png',{type}));
+    Object.defineProperty(el('finance-note-files'),'files',{configurable:true,value:files});
+    el('finance-note-files').dispatchEvent(new w.Event('change'));
+  };
+  select(1,'application/pdf');assert.match(el('fin-form-status').textContent,/仅支持/);
+  select(21,'image/png');assert.match(el('fin-form-status').textContent,/20/);
+  select(20,'image/png');
+  assert.equal(el('fin-note-images').querySelectorAll('img').length,20);
+  assert.equal(el('finance-note-files').disabled,true);
+  el('fin-note-images').querySelector('img').click();
+  assert.equal(preview.kind,'note');assert.equal(preview.file.name,'0.png');
+  el('fin-note-images').querySelector('[data-note-remove]').click();
+  assert.equal(el('finance-note-files').disabled,false);
+  assert.equal(w.FinanceInvoices.files('note').length,19);
+  assert.equal(w.FinanceInvoices.draft().notes.length,19);
+  el('finance-dialog').close();
+  assert.equal(new Set(released).size,20);
 });

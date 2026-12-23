@@ -242,6 +242,17 @@ body.test-ui-features #view-finance { padding-top:0; }
 #view-finance .fin-upload-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--fin-muted); }
 #view-finance .fin-upload-name:empty { display:none; }
 #view-finance .fin-dialog textarea { min-height:90px; resize:vertical; }
+#view-finance #fin-invoiced-expense { display:contents; }
+#view-finance #fin-manual-expense, #view-finance .fin-note-editor { display:grid; gap:8px; min-width:0; }
+#view-finance .fin-reminder { padding:12px 14px; margin:0 0 5px; background:var(--fin-accent-bg); border-radius:10px; line-height:1.6; }
+#view-finance .fin-note-strip, #view-finance #fin-note-images { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+#view-finance #fin-note-images:empty { display:none; }
+#view-finance .fin-note-strip .fin-upload-control { display:inline-flex; width:auto; font-size:13px; border-style:dashed; }
+#view-finance .fin-note-thumb { position:relative; }
+#view-finance .fin-note-thumb button { padding:0; overflow:hidden; }
+#view-finance .fin-note-thumb img { display:block; width:72px; height:60px; object-fit:cover; }
+#view-finance .fin-note-thumb [data-note-remove] { position:absolute; top:-5px; right:-5px; width:23px; min-height:23px; height:23px; border-radius:50%; background:var(--fin-panel); }
+#view-finance #fin-no-invoice-confirm { width:min(420px,92vw); line-height:1.65; }
 #view-finance .fin-apply-menu { position:relative; }
 #view-finance #finance-open-form[aria-haspopup]::after { content:""; width:7px; height:7px; margin-left:3px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:translateY(-2px) rotate(45deg); }
 #view-finance #fin-apply-options { position:absolute; z-index:20; top:calc(100% + 8px); right:0; width:max-content; min-width:250px; max-width:calc(100vw - 48px); padding:6px; border:1px solid var(--fin-line); border-radius:12px; background:var(--fin-panel); box-shadow:0 8px 24px #0001; }

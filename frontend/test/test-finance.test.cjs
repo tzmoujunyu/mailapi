@@ -206,7 +206,7 @@ test('application notes can be edited and cleared and do not leak into a new app
   w.document.querySelector('[data-edit-finance]').click();el('finance-note').value='';
   el('finance-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
   assert.equal(requests.filter(([,options])=>options.method==='PUT').at(-1)[1].body.get('application_note'),'');
-  el('finance-open-form').click();assert.equal(el('finance-note').value,'');
+  el('finance-open-form').click();el('fin-apply-invoice').click();assert.equal(el('finance-note').value,'');
 });
 test('notes only appear in details and version history as escaped plain text',async t=>{
   const note='用途说明\n<img src=x onerror="alert(1)">',item=application({application_note:note});
@@ -239,20 +239,22 @@ test('admin reimbursement menu names the current payer and supports keyboard dis
   assert.equal(w.document.activeElement,el('fin-apply-other'));
   el('fin-apply-other').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
   assert.equal(el('fin-apply-options').hidden,true);assert.equal(w.document.activeElement,el('finance-open-form'));
-  el('finance-open-form').click();el('fin-apply-self').click();
+  el('finance-open-form').click();el('fin-apply-self').click();el('fin-apply-invoice').click();
   assert.equal(el('finance-dialog').open,true);assert.equal(el('fin-payer-picker').hidden,true);
   assert.equal(el('fin-expense-group').value,'own');
   assert.ok(!requests.some(([url])=>url==='/api/admin/finance/payers'));
   const user=await setup(t);user.el('finance-open-form').click();
+  assert.equal(user.el('finance-dialog').open,false);assert.equal(user.el('fin-apply-options').hidden,false);
+  assert.equal(user.el('fin-apply-other').hidden,true);user.el('fin-apply-invoice').click();
   assert.equal(user.el('finance-dialog').open,true);assert.equal(user.el('fin-apply-options').hidden,true);
-  assert.equal(user.el('finance-open-form').hasAttribute('aria-haspopup'),false);
+  assert.equal(user.el('finance-open-form').getAttribute('aria-haspopup'),'menu');
 });
 test('proxy submission searches payers, uses their groups and sends an explicit owner rather than the administrator',async t=>{
   const {w,el,requests}=await setup(t,{admin:true,groups:[{id:'own',name:'管理员组'}],payers:[
     {id:'alice',username:'alice',note:'财务组',groups:[{id:'a',name:'A'},{id:'b',name:'B'}]},
     {id:'bob',username:'bob',note:'研发组',groups:[{id:'c',name:'C'}]},
   ]});
-  el('finance-open-form').click();el('fin-apply-other').click();await tick();
+  el('finance-open-form').click();el('fin-apply-other').click();el('fin-apply-invoice').click();await tick();
   assert.equal(el('fin-payer-picker').hidden,false);assert.equal(el('fin-payer-user').required,true);
   el('finance-project').value='代提交订阅';
   el('finance-note').value='管理员填写的补充说明';
@@ -278,13 +280,13 @@ test('late payer lists do not change a closed or personal application and failed
   const {w,el,requests}=await setup(t,{admin:true,groups:[{id:'own',name:'自己的组'}]});
   const original=w.fetch;let resolve;
   w.fetch=(url,options)=>url==='/api/admin/finance/payers'?new Promise(done=>{resolve=done;}):original(url,options);
-  el('finance-open-form').click();el('fin-apply-other').click();el('finance-dialog').close();
-  el('finance-open-form').click();el('fin-apply-self').click();
+  el('finance-open-form').click();el('fin-apply-other').click();el('fin-apply-invoice').click();el('finance-dialog').close();
+  el('finance-open-form').click();el('fin-apply-self').click();el('fin-apply-invoice').click();
   resolve({ok:true,json:async()=>({items:[{id:'late',username:'late',groups:[]}]})});await tick();
   assert.equal(el('fin-payer-picker').hidden,true);assert.equal(el('fin-expense-group').value,'own');
   assert.ok(!el('fin-payer-user').textContent.includes('late'));el('finance-dialog').close();
   w.fetch=async(url,options)=>url==='/api/admin/finance/payers'?{ok:false,json:async()=>({detail:'账户加载失败'})}:original(url,options);
-  el('finance-open-form').click();el('fin-apply-other').click();await tick();
+  el('finance-open-form').click();el('fin-apply-other').click();el('fin-apply-invoice').click();await tick();
   assert.match(el('fin-payer-status').textContent,/加载失败/);assert.equal(el('fin-payer-user').disabled,true);
   el('finance-project').value='不能误提交';el('finance-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
   assert.ok(!requests.some(([,o])=>o.method==='POST'));
@@ -293,7 +295,7 @@ test('an unavailable delegated endpoint keeps the chosen payer and never falls b
   const {w,el,requests}=await setup(t,{admin:true,payers:[{id:'alice',username:'alice',note:'',groups:[]}]});
   const original=w.fetch;
   w.fetch=async(url,options={})=>{if(url==='/api/admin/finance/applications'&&options.method==='POST'){requests.push([url,options]);return {ok:false,json:async()=>({detail:'代提交接口暂不可用'})};}return original(url,options);};
-  el('finance-open-form').click();el('fin-apply-other').click();await tick();
+  el('finance-open-form').click();el('fin-apply-other').click();el('fin-apply-invoice').click();await tick();
   el('fin-payer-user').value='alice';el('fin-payer-user').dispatchEvent(new w.Event('change'));
   el('finance-project').value='保留付款人';el('finance-form').dispatchEvent(new w.Event('submit',{cancelable:true}));await tick();
   assert.equal(el('finance-dialog').open,true);assert.equal(el('fin-payer-user').value,'alice');
@@ -602,7 +604,7 @@ test('report export uses all current filters, own scope and the active report ty
 
 test('finance dialogs dismiss on a backdrop click but keep edits open for interior clicks or drags',async t=>{
   const {w,el}=await setup(t);
-  el('finance-open-form').click();
+  el('finance-open-form').click();el('fin-apply-invoice').click();
   const dialog=el('finance-dialog');
   dialog.getBoundingClientRect=()=>({left:100,top:100,right:660,bottom:650});
   const pointer=(type,x,y)=>dialog.dispatchEvent(new w.MouseEvent(type,{clientX:x,clientY:y,bubbles:true}));
