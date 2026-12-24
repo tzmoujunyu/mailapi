@@ -11,10 +11,7 @@
     const canonical = document.documentElement.dataset.passkeyOrigin;
     const originMatches = !canonical || new URL(canonical).origin === location.origin;
     const passkeysAvailable = () => originMatches && window.SiteSecurity.passkeyAvailable();
-    if (!originMatches) {
-      $('origin-hint').hidden = false;
-      $('origin-link').href = new URL('/login', canonical).href;
-    }
+    if (!originMatches) $('origin-link').href = new URL('/login', canonical).href;
     function clearSecrets() {
       for (const input of [password, code, recovery]) { input.value = ''; input.removeAttribute('aria-invalid'); }
       password.type = 'password';
@@ -40,6 +37,7 @@
       $('username').textContent = flow?.username || username.value.trim();
       for (const [name, active] of [['password','password'], ['code','totp'], ['recovery','recovery']]) $(name+'-field').hidden = step !== active;
       $('passkey-hint').hidden = step !== 'passkey';
+      $('origin-hint').hidden = originMatches || !(flow?.step === 'passkey' || flow?.has_passkey);
       $('passkey-hint').querySelector('span').textContent = passkeysAvailable()
         ? '使用指纹、面容、设备 PIN 或安全密钥完成验证。'
         : '此浏览器或地址暂不能使用通行密钥。请更换支持的浏览器，或使用恢复码重新绑定验证方式。';
@@ -120,7 +118,7 @@
         if (!abort.signal.aborted && stamp === sequence && step === 'username') finish(result);
       } catch (error) {
         // A returned credential can outlive its server challenge; do not silently swallow that failure.
-        if (!abort.signal.aborted && stamp === sequence && step === 'username' && error.status) {
+        if (!abort.signal.aborted && stamp === sequence && step === 'username' && error.credentialSubmitted) {
           $('error').textContent = ['login_flow_expired','verification_expired'].includes(error.code)
             ? '通行密钥登录步骤已过期，请输入用户名后继续。'
             : '通行密钥未完成验证，请输入用户名后继续，也可以稍后重试。';

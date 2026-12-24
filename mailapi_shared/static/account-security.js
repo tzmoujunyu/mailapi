@@ -29,7 +29,13 @@
       node('account-security-title').lastChild.textContent = initial ? '先修改初始密码' : state.limited === 'setup' ? '为账户添加登录保护' : state.limited === 'recovery' ? '重新绑定验证方式' : '账户安全';
       node('security-badge').textContent = state.limited ? '等待验证' : state.enforced ? '已启用强验证' : '密码登录';
       node('security-badge').dataset.state = state.limited ? 'pending' : state.enforced ? 'active' : 'inactive';
-      node('security-policy').textContent = initial ? '更改密码后重新登录，再选择验证方式。' : state.limited === 'mfa' ? '' : state.limited === 'recovery' ? '当前仅能重新绑定验证方式。绑定成功后才恢复业务访问。' : state.limited === 'setup' ? '请选择一种方式完成首次设置。绑定后请保存恢复码，方便设备丢失时找回账户。' : state.required ? '管理员必须使用通行密钥，或密码加验证器登录。本人财务资料每次操作需确认身份；财务审核查看完整资料的复核有效期为 10 分钟。' : '建议绑定通行密钥或验证器，启用后登录将要求强验证。恢复码只用于找回验证方式。';
+      node('security-policy').textContent = initial ? '更改密码后重新登录，再选择验证方式。'
+        : state.limited === 'mfa' ? ''
+        : state.limited === 'recovery' ? '当前仅能重新绑定验证方式。绑定成功后才恢复业务访问。'
+        : state.limited === 'setup' ? '请选择一种方式完成首次设置。绑定后请保存恢复码，方便设备丢失时找回账户。'
+        : state.required ? '管理员必须使用通行密钥，或密码加验证器登录。本人财务资料每次操作需确认身份；财务审核查看完整资料的复核有效期为 10 分钟。'
+        : state.enforced ? '登录时需使用已绑定的验证方式。恢复码仅用于重新绑定。'
+        : '可继续使用密码登录。若绑定通行密钥或验证器，之后登录时需使用已绑定的验证方式。';
       node('security-pending').hidden = state.limited !== 'mfa';
       node('security-methods').hidden = Boolean(initial) || state.limited === 'mfa';
       node('security-optional').hidden = state.required || !state.enforced || Boolean(state.limited);
@@ -217,8 +223,12 @@
     await identity.api('/api/auth/security/reset-user', {...verified, target_id:select.value, identity_checked:true}, abort.signal);
     checked.checked = false; status('已重置，该用户下次登录必须重新绑定验证方式。');
   }); });
-  window.AccountSecurity = {canLeave:() => !busy && !dialog?.open};
+  let initialLoad;
+  function ensureLoaded() { return initialLoad ||= load(); }
+  window.AccountSecurity = {ensureLoaded, canLeave:() => !busy && !dialog?.open};
   window.addEventListener('pagehide', () => { abort.abort(); dialog?.close(); });
-  const ready = load();
-  window.WorkspacePage?.waitUntil(ready);
+  if (!root.hidden) {
+    const ready = ensureLoaded();
+    window.WorkspacePage?.waitUntil(ready);
+  }
 })();

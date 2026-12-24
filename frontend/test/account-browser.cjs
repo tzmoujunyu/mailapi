@@ -114,12 +114,27 @@ async function devices() {
     const login = async (width, client = browser) => {
       const page = await client.newPage({viewport:{width,height:800}});
       page.setDefaultTimeout(6500);
+      let securityReads = 0;
+      page.on('request', req => { if (req.url() === url+'/api/auth/security') securityReads++; });
       await page.goto(url+'/login');
       await page.fill('[name=username]', 'user');
       await page.click('#login-submit');
       await page.fill('#login-password', password);
+      assert.equal(await page.locator('#login-passkey-hint:visible, #login-origin-hint:visible, #login-recover:visible').count(),0);
       await page.click('#login-submit');
       await page.waitForURL(location => location.pathname !== '/login');
+      assert(!page.url().includes('#security'));
+      await page.goto(url+'/account');
+      await page.waitForSelector('#account-basics-title');
+      await page.click('.account-settings-nav a[href$=finance]');
+      await page.waitForSelector('#profile-edit');
+      assert.equal(securityReads,0);
+      assert.equal(await page.locator('dialog[open]').count(),0);
+      await page.click('.account-settings-nav a[href$=security]');
+      await page.waitForSelector('#security-add-totp');
+      assert.equal(securityReads,1);
+      assert(await page.isVisible('#security-add-passkey'));
+      assert.equal(await page.locator('dialog[open]').count(),0);
       return page;
     };
     const here = await login(320), other = await login(1024), selected = await login(1024, edge);

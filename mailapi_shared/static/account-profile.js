@@ -160,6 +160,7 @@
       else link.removeAttribute('aria-current');
     }
     if (active !== '#finance') hideCard();
+    if (active === '#security') window.AccountSecurity?.ensureLoaded();
     if (active === '#devices' && node('devices').hidden) window.AccountDevices?.refresh();
     for (const section of page.querySelectorAll('[data-account-section]')) {
       section.hidden = '#' + section.dataset.accountSection !== active;

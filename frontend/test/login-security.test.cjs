@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '../../mailapi_shared/static');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-async function page(t, {handler, passkeyHandler, available=true, conditional=false, initial={step:'username'}}={}) {
+async function page(t, {handler, passkeyHandler, available=true, conditional=false, initial={step:'username'}, origin='http://localhost:8001'}={}) {
   const virtualConsole = new VirtualConsole(), errors=[];
   virtualConsole.on('jsdomError', error => { if (!error.message.includes('navigation')) errors.push(error.message); });
   const html=read('login-security.html').replace(/<!-- LOGIN_\w+ -->/g,'');
@@ -15,7 +15,7 @@ async function page(t, {handler, passkeyHandler, available=true, conditional=fal
   const w=dom.window,d=w.document,calls=[],passkeys=[];
   let serial=0;
   t.after(()=>{w.dispatchEvent(new w.Event('pagehide'));w.close();assert.deepEqual(errors,[]);});
-  d.documentElement.dataset.passkeyOrigin='http://localhost:8001';
+  d.documentElement.dataset.passkeyOrigin=origin;
   w.PublicKeyCredential={isConditionalMediationAvailable:async()=>conditional};
   const attempts=new Map();
   const state={initial, passkeyHandler};
@@ -94,6 +94,21 @@ test('ordinary password account signs in without displaying MFA and clears its p
   assert.equal(el('code-field').hidden,true);
   assert.equal(el('enter').getAttribute('href'),'/');
   assert.equal(d.querySelector('[name="password"]').value,'');
+});
+
+test('an alternate address only shows domain help for an account that uses passkeys',async t=>{
+  const {el,identify,passkeys}=await page(t,{origin:'https://example.com',conditional:true});
+  assert(el('origin-hint').hidden);
+  await identify('plain');
+  assert(el('origin-hint').hidden && el('alternative').hidden && el('recover').hidden);
+  el('change').click(); await tick();
+  await identify('key-user');
+  assert(!el('origin-hint').hidden);
+  assert.equal(el('origin-link').href,'https://example.com/login');
+  assert(!el('password-field').hidden);
+  el('change').click(); await tick();
+  assert(el('origin-hint').hidden);
+  assert.equal(passkeys.length,0);
 });
 
 test('password then TOTP stays in the login card with paste normalization and no second password request',async t=>{
@@ -199,9 +214,21 @@ test('conditional autofill is nonblocking and manual identification cancels its 
   assert.equal(el('password-field').hidden,false);
 });
 
+test('optional passkey discovery failures do not prompt password users',async t=>{
+  for (const stage of ['start','options']) {
+    const fail=()=>{throw Object.assign(new Error('unavailable'),{status:503});};
+    const {el,identify}=await page(t,{conditional:true,handler:(_,body)=>{
+      if (stage==='start' && body?.autofill) fail();
+    },passkeyHandler:fail});
+    assert.equal(el('error').textContent,'');
+    await identify('plain');
+    assert(!el('password-field').hidden);
+  }
+});
+
 test('an expired autofill challenge gives a recoverable message instead of silently doing nothing',async t=>{
   const {el,identify}=await page(t,{conditional:true,passkeyHandler:async()=>{
-    throw Object.assign(new Error('expired'),{status:403,code:'login_flow_expired'});
+    throw Object.assign(new Error('expired'),{status:403,code:'login_flow_expired',credentialSubmitted:true});
   }});
   assert.match(el('error').textContent,/已过期.*输入用户名/);
   assert.equal(el('submit').disabled,false);

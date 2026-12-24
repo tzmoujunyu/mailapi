@@ -53,7 +53,12 @@
       if (error.name === 'ConstraintError') throw new Error('此设备尚未提供所需的安全验证，请先设置 Windows Hello、Touch ID 或设备 PIN，也可以使用手机或安全密钥。');
       throw error;
     } finally { signal?.removeEventListener('abort', cancel); }
-    return api('/api/auth/passkey/verify', {challenge_id:options.challenge_id, credential}, signal);
+    try {
+      return await api('/api/auth/passkey/verify', {challenge_id:options.challenge_id, credential}, signal);
+    } catch (error) {
+      error.credentialSubmitted = true;
+      throw error;
+    }
   }
   async function confirmIdentity(purpose, message, {signal, target = ''} = {}) {
     if (signal?.aborted || window.SitePreview?.readOnly) return null;

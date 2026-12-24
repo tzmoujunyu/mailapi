@@ -158,6 +158,10 @@ test('native passkey exchange decodes options and never includes a website passw
   assert.equal(calls[0].body.purpose, 'finance');
   assert.equal(calls[1].body.credential.response.signature, 'Aw');
   assert.equal(calls[1].body.password, undefined);
+  const fetch = w.fetch;
+  w.fetch = (url,options) => url.endsWith('/verify')
+    ? {ok:false,status:403,json:async () => ({code:'verification_expired'})} : fetch(url,options);
+  await assert.rejects(w.SiteSecurity.passkey(), {code:'verification_expired',credentialSubmitted:true});
 });
 
 test('maintained browser adapter preserves registration requirements and cancellation', async t => {
@@ -354,6 +358,32 @@ for (const limited of ['setup','recovery','mfa']) {
     assert.equal(d.querySelector('.account-page').dataset.limited, limited);
   });
 }
+
+test('optional security settings load only on demand and never take over the current tab', async t => {
+  let resolveSettings;
+  const pending = new Promise(resolve => { resolveSettings = resolve; });
+  const {w,d,el,calls,status} = setup(t, {api:async url => url === '/api/auth/security' ? pending :
+    {user:{username:'fixture',role:'user'},groups:[],finance:{editable:true}}});
+  const startup = [];
+  w.WorkspacePage = {url:w.location.href, waitUntil:p => startup.push(p)};
+  w.eval(read('account-profile.js')); w.eval(read('account-security.js')); await tick();
+  const reads = () => calls.filter(call => call.url === '/api/auth/security').length;
+  const visit = hash => w.WorkspacePage.prepare(new w.URL('/account'+hash,w.location.href));
+  await visit(''); await visit('#finance'); await visit('#devices');
+  assert.equal(reads(),0);
+  await Promise.all(startup);
+  await visit('#security'); await visit('#finance'); await visit('#security'); await visit('#personal');
+  assert.equal(reads(),1);
+  resolveSettings(status); await tick();
+  assert(el('security').hidden);
+  assert.equal(d.querySelector('dialog[open]'),null);
+  await visit('#security');
+  assert.equal(reads(),1);
+  assert.match(el('security-policy').textContent,/可继续使用密码/);
+  assert(!el('security-add-totp').closest('[hidden]'));
+  assert(!el('security-add-passkey').closest('[hidden]'));
+  assert(el('security-steps').hidden && el('security-recovery-section').hidden);
+});
 
 test('account navigation hides financial data on leave and guides restricted users to security', async t => {
   const user = {username:'fixture', role:'manager'};
