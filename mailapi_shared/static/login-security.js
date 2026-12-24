@@ -7,6 +7,7 @@
     const username = form.elements.username, password = form.elements.password;
     const code = form.elements.totp_code, recovery = form.elements.recovery_code;
     let flow = null, step = 'username', verifiedPassword = false, recovering = false;
+    let enterTimer;
     let busy = false, sequence = 0, operation, automatic, pendingFocus = false, autoReady = Promise.resolve();
     const canonical = document.documentElement.dataset.passkeyOrigin;
     const originMatches = !canonical || new URL(canonical).origin === location.origin;
@@ -19,7 +20,7 @@
       $('show-password').setAttribute('aria-label', '显示密码'); $('show-password').title = '显示密码';
     }
     function controls() {
-      if (busy) form.setAttribute('aria-busy', 'true'); else form.removeAttribute('aria-busy');
+      if (busy && step !== 'done') form.setAttribute('aria-busy', 'true'); else form.removeAttribute('aria-busy');
       for (const button of form.querySelectorAll('button')) button.disabled = busy && button.id !== 'login-change';
       if (step === 'passkey' && !passkeysAvailable()) $('submit').disabled = true;
       username.disabled = busy;
@@ -28,12 +29,14 @@
       code.disabled = step !== 'totp' || busy;
       recovery.disabled = step !== 'recovery' || busy;
       const labels = {username:'继续', password:'登录', totp:'验证并登录', passkey:'使用通行密钥', recovery:'恢复验证方式', done:'已验证'};
-      $('submit').textContent = busy ? step === 'passkey' ? '请在设备上完成验证…' : '正在验证…' : labels[step];
+      $('submit').textContent = busy && step !== 'done' ? step === 'passkey' ? '请在设备上完成验证…' : '正在验证…' : labels[step];
     }
     function show(next, focus = true) {
       step = next; clearSecrets(); $('error').textContent = ''; $('status').textContent = '';
+      form.classList.toggle('login-complete', step === 'done');
+      $('submit').hidden = step === 'done';
       $('name-field').hidden = step !== 'username';
-      $('identity').hidden = step === 'username';
+      $('identity').hidden = step === 'username' || step === 'done';
       $('username').textContent = flow?.username || username.value.trim();
       for (const [name, active] of [['password','password'], ['code','totp'], ['recovery','recovery']]) $(name+'-field').hidden = step !== active;
       $('passkey-hint').hidden = step !== 'passkey';
@@ -68,17 +71,19 @@
       automatic?.abort();
       await autoReady.catch(() => {});
     }
-    function finish(data) {
-      const user = data.user;
-      const url = user.must_change_password ? '/account?change_password=1' : user.security_limited ? '/account#security' : '/';
-      flow = null; show('done', false); busy = true; controls();
-      $('enter').href = url; $('enter').hidden = false;
+    function finish({user}) {
+      const url = user?.must_change_password ? '/account?change_password=1' : !user || user.security_limited ? '/account#security' : '/';
+      flow = null; busy = true; show('done', false);
+      $('enter').href = url;
+      enterTimer = setTimeout(() => {
+        $('description').textContent = '页面加载时间较长，请点击下方链接进入网站。';
+        $('enter').hidden = false;
+      }, 15000);
       location.assign(url);
     }
     function apply(progress, {focus = true} = {}) {
       if (['done','setup'].includes(progress.step)) {
-        if (progress.user) finish(progress);
-        else location.assign('/account#security');
+        finish(progress);
         return;
       }
       flow = progress.flow_id ? {...flow, ...progress} : null;
@@ -191,7 +196,7 @@
       code.dispatchEvent(new Event('input', {bubbles:true}));
     });
     code.addEventListener('input', () => { code.value = code.value.replace(/[^0-9]/g, '').slice(0,6); });
-    window.addEventListener('pagehide', () => { sequence++; operation?.abort(); automatic?.abort(); clearSecrets(); });
+    window.addEventListener('pagehide', () => { clearTimeout(enterTimer); sequence++; operation?.abort(); automatic?.abort(); clearSecrets(); });
     window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
     const initialError = $('error').textContent.trim();
     show('username', false);
@@ -199,7 +204,7 @@
     try {
       const state = await request('/api/auth/login/state');
       apply(state, {focus:false});
-      if (initialError) $('error').textContent = initialError;
+      if (initialError && step !== 'done') $('error').textContent = initialError;
     } catch (error) { $('error').textContent = error.message; }
     finally { busy = step === 'done'; controls(); }
     if (!busy) focusCurrent();

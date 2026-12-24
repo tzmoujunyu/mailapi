@@ -93,7 +93,45 @@ test('ordinary password account signs in without displaying MFA and clears its p
   assert.deepEqual({...call[1]},{flow_id:'flow-1',password:'fixture-password'});
   assert.equal(el('code-field').hidden,true);
   assert.equal(el('enter').getAttribute('href'),'/');
+  assert(el('enter').hidden);
+  assert(el('identity').hidden && el('submit').hidden);
+  assert.equal(el('form').hasAttribute('aria-busy'),false);
+  assert.equal(el('title').textContent,'验证成功');
   assert.equal(d.querySelector('[name="password"]').value,'');
+});
+
+test('only a stalled redirect offers the matching link after 15 seconds',async t=>{
+  const {w,el,identify,submit}=await page(t,{handler:url=>url==='/api/auth/login'?{user:{must_change_password:true}}:undefined});
+  await identify('plain');
+  let delayed;
+  w.setTimeout=(fn,ms)=>{delayed={fn,ms};return 1;};
+  el('password').value='fixture';submit();await tick();
+  assert.equal(delayed.ms,15000);
+  assert(el('enter').hidden);
+  assert.equal(el('description').textContent,'正在进入网站…');
+  delayed.fn();
+  assert(!el('enter').hidden);
+  assert.match(el('description').textContent,/加载时间较长.*点击/);
+  assert.equal(el('enter').getAttribute('href'),'/account?change_password=1');
+});
+
+test('leaving after passkey verification cancels the fallback timer',async t=>{
+  const {w,el,identify,submit}=await page(t);
+  await identify('key-user');
+  const timers=new Map();
+  w.setTimeout=(fn,ms)=>{timers.set(1,ms);return 1;};
+  w.clearTimeout=id=>timers.delete(id);
+  submit();await tick();
+  assert.equal(timers.get(1),15000);
+  w.dispatchEvent(new w.Event('pagehide'));
+  assert.equal(timers.size,0);
+  assert(el('enter').hidden);
+});
+
+test('resuming required security setup uses the same success view and restricted destination',async t=>{
+  const {el}=await page(t,{initial:{step:'setup',username:'manager'}});
+  assert.equal(el('enter').getAttribute('href'),'/account#security');
+  assert(el('enter').hidden && el('submit').hidden);
 });
 
 test('an alternate address only shows domain help for an account that uses passkeys',async t=>{
@@ -167,6 +205,9 @@ test('repeated submits make one request and failures permit a retry without reta
   assert.equal(p.d.querySelector('[name="password"]').value,'');
   assert.equal(p.el('submit').disabled,false);
   assert.equal(p.el('password-field').hidden,false);
+  assert(p.el('enter').hidden);
+  p.el('password').dispatchEvent(new p.w.Event('input',{bubbles:true}));
+  assert.equal(p.el('error').textContent,'');
 });
 
 test('switching accounts ignores a late password response and cancels the old flow',async t=>{

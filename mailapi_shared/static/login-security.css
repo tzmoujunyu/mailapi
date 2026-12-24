@@ -32,8 +32,26 @@ body.test-ui-page.test-ui-login .login-main [data-account-first] .login-otp, [da
 [data-account-first] .login-method-hint { display:flex; gap:10px; padding:14px; border:1px solid var(--theme-border,#e4e4e7); border-radius:8px; background:var(--theme-surface-muted,#f4f4f5); color:var(--theme-muted,#71717a); font-size:13px; line-height:1.7; }
 [data-account-first] #login-origin-hint { display:block; }
 [data-account-first] #login-origin-link { display:block; margin-top:6px; color:var(--theme-link,#5145dc); }
-[data-account-first] .login-error { padding:10px 12px; border:1px solid var(--theme-danger-border,#fecaca); border-radius:8px; color:var(--theme-danger-text,#b91c1c); background:var(--theme-danger-bg,#fff1f2); }
+[data-account-first] .login-error { display:flex; gap:9px; padding:10px 12px; border:1px solid var(--theme-danger-border,#fecaca); border-radius:8px; color:var(--theme-danger-text,#b91c1c); background:var(--theme-danger-bg,#fff1f2); }
+[data-account-first] .login-error::before {
+  content:"×" / ""; flex:none; width:18px; height:18px; margin-top:2px; border:1.5px solid currentColor;
+  border-radius:50%; font:600 16px/15px Arial,sans-serif; text-align:center;
+}
 [data-account-first] :is(.login-error,.login-status,.login-reference):empty { display:none; }
+[data-account-first] .login-check, .login-complete :is(.login-mark,.login-reference,.login-footer) { display:none; }
+[data-account-first].login-complete { text-align:center; }
+[data-account-first].login-complete .login-check {
+  display:block; width:60px; height:60px; margin:6px auto 18px; padding:13px; border-radius:50%; stroke-width:2.5;
+  color:var(--theme-success-text,#15803d); background:var(--theme-success-bg,#dcfce7);
+}
+[data-account-first].login-complete #login-description { margin:8px auto 6px; font-size:14px; }
+[data-account-first] #login-enter { display:inline-block; padding:12px; color:var(--theme-link,#5145dc); font-size:14px; font-weight:600; text-underline-offset:4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .login-complete .login-check, [data-account-first] .login-error::before { animation:login-result .3s ease-out; }
+  .login-complete .login-check path { stroke-dasharray:1; animation:login-tick .32s ease-out; }
+}
+@keyframes login-result { from { transform:scale(.72); } 65% { transform:scale(1.07); } }
+@keyframes login-tick { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
 [data-account-first] .login-reference { font-size:11px; }
 [data-account-first] .login-footer { margin:24px 0 0; padding-top:18px; border-top:1px solid var(--theme-border,#e4e4e7); font-size:12px; text-align:center; }
 @media(max-width:480px) { body.test-ui-page.test-ui-login .login-main form[data-account-first] { padding:25px 22px; } }
