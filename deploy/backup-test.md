@@ -53,8 +53,9 @@ any eventual production recovery. Integrity verification is not a full login tes
 ## Consistency, scheduling and retention
 
 Snapshots use SQLite's backup API and compare `data_version` on the same open
-connections before/after copying. Entire ordinary-file inventories and hashes are
-compared before/after, and copied hashes must match. A changed source retries at
+connections immediately before and after copying the databases. Ordinary files
+are staged first. Their inventories and hashes are compared across the database
+snapshot, and copied hashes must match. A changed source retries at
 most three times; ongoing writes can cause a safe failure. Application-level
 multi-file transactions not yet completed before a snapshot cannot be inferred.
 
@@ -65,9 +66,11 @@ an abrupt process/host crash may leave a private temporary directory for manual
 inspection. Allow space for source snapshots and isolated verification copies.
 
 `run-due` is a standalone scheduler tick: daily 03:00 and Sunday 03:30 in
-`Asia/Shanghai`. It catches up one latest missed period and does not repeat an
-attempt in that period, including failed attempts. A manual `create` or `verify`
-can retry after a failure. The two systemd files are examples only; do not install
+`Asia/Shanghai`. It catches up one latest missed period. Only a snapshot that
+exhausted its source-change retries is retried, after successive waits of 5,
+15 and 60 minutes within that period. Success or any other error ends automatic
+attempts for the period. A manual `create` or `verify` can retry after a failure.
+The two systemd files are examples only; do not install
 or enable them for production in this change.
 
 The application adapter `operational_backup_status.configure(app)` optionally runs

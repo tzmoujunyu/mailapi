@@ -18,6 +18,10 @@ MAGIC = b'MAILAPI-BACKUP-1\0'
 CHUNK = 1024 * 1024
 
 
+class SnapshotBusy(RuntimeError):
+    """The source changed on every snapshot attempt."""
+
+
 def digest(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -97,12 +101,19 @@ def snapshot(sources, required_databases, destination, *, attempts=3, excluded_f
                 raise ValueError('Backup encryption key must not enter the archive')
             if not set(required_databases).issubset(databases):
                 raise ValueError('A required SQLite database is missing or invalid')
+            identities = [(files[name].stat().st_dev, files[name].stat().st_ino) for name in databases]
+            # File hashes span the DB snapshot. Only require quiet databases during
+            # the SQLite copies, not while copying attachments and gateway logs.
+            hashes = {name: digest(path) for name, path in files.items() if name not in databases}
+            for name in hashes:
+                target = destination / name
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                shutil.copyfile(files[name], target)
+                target.chmod(0o600)
             with ExitStack() as stack:
                 readers = [stack.enter_context(closing(sqlite3.connect(
                     files[name].resolve().as_uri() + '?mode=ro', uri=True, timeout=5))) for name in databases]
-                identities = [(files[name].stat().st_dev, files[name].stat().st_ino) for name in databases]
                 before = [db.execute('PRAGMA data_version').fetchone()[0] for db in readers]
-                hashes = {name: digest(path) for name, path in files.items() if name not in databases}
                 deadline = time.monotonic() + 60
                 def progress(*unused):
                     if time.monotonic() > deadline:
@@ -114,17 +125,12 @@ def snapshot(sources, required_databases, destination, *, attempts=3, excluded_f
                         db.backup(writer, pages=256, sleep=.05, progress=progress)
                         writer.execute('PRAGMA journal_mode=DELETE')  # Standalone copy; never alter source WAL mode.
                     target.chmod(0o600)
-                for name in hashes:
-                    target = destination / name
-                    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    shutil.copyfile(files[name], target)
-                    target.chmod(0o600)
-                final_files, final_databases = inventory(sources)
-                final_hashes = {name: digest(path) for name, path in final_files.items() if name not in final_databases}
                 after = [db.execute('PRAGMA data_version').fetchone()[0] for db in readers]
-                final_identities = [(final_files[name].stat().st_dev, final_files[name].stat().st_ino) for name in final_databases]
-                stable = (before == after and identities == final_identities and databases == final_databases and hashes == final_hashes and
-                          all(digest(destination / name) == value for name, value in hashes.items()))
+            final_files, final_databases = inventory(sources)
+            final_hashes = {name: digest(path) for name, path in final_files.items() if name not in final_databases}
+            final_identities = [(final_files[name].stat().st_dev, final_files[name].stat().st_ino) for name in final_databases]
+            stable = (before == after and identities == final_identities and databases == final_databases and hashes == final_hashes and
+                      all(digest(destination / name) == value for name, value in hashes.items()))
             if stable:
                 for name in databases:
                     database_integrity(destination / name)
@@ -134,7 +140,7 @@ def snapshot(sources, required_databases, destination, *, attempts=3, excluded_f
                 return manifest
         except FileNotFoundError:
             pass  # Concurrent file replacement/deletion: repeat the whole snapshot.
-    raise RuntimeError('Source kept changing; no consistent backup was created')
+    raise SnapshotBusy('Source kept changing; no consistent backup was created')
 
 
 def encrypt_archive(snapshot_dir, output, key):

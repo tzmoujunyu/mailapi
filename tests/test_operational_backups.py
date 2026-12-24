@@ -200,6 +200,7 @@ db.close()
         self.assertFalse(list(self.manager.directory.glob('.snapshot-*')))
         event = read_status(self.manager.directory)['events'][0]
         self.assertFalse(event['success'])
+        self.assertEqual(event['reason'], 'source_changed')
         self.assertEqual(event['action'], 'backup')
         self.assertNotIn(str(self.root), json.dumps(event))
         self.assertEqual(event['id'], read_status(self.manager.directory)['events'][0]['id'])
@@ -271,6 +272,61 @@ db.close()
             result = self.manager.run_due(self.now)
             self.assertEqual(result, {'backup': {'success': False}})
             self.assertEqual(self.manager.run_due(self.now + timedelta(minutes=1)), {})
+            self.assertEqual(self.manager.run_due(self.now + timedelta(hours=2)), {})
+
+    def test_busy_snapshot_retries_across_restarts_and_stops_after_success(self):
+        self.manager.create(self.now - timedelta(hours=1))
+        self.manager.verify(self.now - timedelta(hours=1))
+        with patch.object(io, 'snapshot', side_effect=io.SnapshotBusy('private file name')):
+            self.assertFalse(self.manager.run_due(self.now)['backup']['success'])
+        status = read_status(self.manager.directory)
+        self.assertEqual(status['events'][-1]['reason'], 'source_changed')
+        self.assertNotIn('private file name', json.dumps(status))
+        manager = BackupManager(self.config)
+        self.assertEqual(manager.run_due(self.now + timedelta(minutes=4)), {})
+        self.assertEqual(manager.run_due(self.now + timedelta(minutes=5))['backup']['databases'], 4)
+        self.assertEqual(manager.run_due(self.now + timedelta(hours=2)), {})
+        self.assertEqual(len(manager._catalog()), 2)
+
+    def test_busy_snapshot_backoff_is_bounded_and_resets_next_day(self):
+        self.manager.create(self.now - timedelta(hours=1))
+        self.manager.verify(self.now - timedelta(hours=1))
+        with patch.object(io, 'snapshot', side_effect=io.SnapshotBusy()):
+            for minute in (0, 5, 20, 80):
+                self.assertFalse(self.manager.run_due(self.now + timedelta(minutes=minute))['backup']['success'])
+                self.assertEqual(self.manager.run_due(self.now + timedelta(minutes=minute + 1)), {})
+            self.assertEqual(self.manager.run_due(self.now + timedelta(hours=12)), {})
+        self.assertIn('backup', self.manager.run_due(self.now + timedelta(days=1)))
+
+    def test_commits_before_database_copy_use_latest_consistent_snapshot(self):
+        original = io.shutil.copyfile
+        def copy(source, target):
+            result = original(source, target)
+            if source == self.invoice:
+                with sqlite3.connect(self.data / 'resources.sqlite3') as db:
+                    db.execute("UPDATE entries SET value='refreshed'")
+            return result
+        with patch.object(io.shutil, 'copyfile', side_effect=copy) as copier:
+            self.manager.create(self.now)
+        self.assertEqual(sum(c.args[0] == self.invoice for c in copier.call_args_list), 1)
+        restored = self.manager.restore_root / 'committed'
+        self.manager.restore(restored)
+        with sqlite3.connect(restored / 'data/resources.sqlite3') as db:
+            self.assertEqual(db.execute('SELECT value FROM entries').fetchone()[0], 'refreshed')
+
+    def test_database_commit_between_database_copies_retries_all_files(self):
+        original = Path.chmod
+        copies = []
+        def chmod(path, mode, **kwargs):
+            if path.name == 'resources.sqlite3' and path.is_relative_to(self.manager.directory):
+                copies.append(path)
+                if len(copies) == 1:
+                    with sqlite3.connect(self.data / 'resources.sqlite3') as db:
+                        db.execute("UPDATE entries SET value='changed during copy'")
+            return original(path, mode, **kwargs)
+        with patch.object(Path, 'chmod', chmod):
+            self.manager.create(self.now)
+        self.assertEqual(len(copies), 2)
 
     def test_missing_db_source_symlink_and_hard_link_to_backup_key_fail(self):
         missing = self.data / 'resources.sqlite3'

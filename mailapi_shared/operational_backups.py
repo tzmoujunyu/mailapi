@@ -15,6 +15,7 @@ from . import operational_backup_io as io
 UTC = timezone.utc
 BEIJING = ZoneInfo('Asia/Shanghai')
 DB_NAMES = ('site_accounts.sqlite3', 'resources.sqlite3', 'test_features.sqlite3')
+BUSY_RETRY_MINUTES = (5, 15, 60)
 
 
 def validate_environment(config):
@@ -43,16 +44,23 @@ def read_status(directory):
     if not path.exists():
         return {'format': 1, 'events': []}
     raw = json.loads(path.read_text())
-    return {'format': 1, 'events': [{key: event[key] for key in
-            ('id', 'time', 'action', 'success', 'summary')} for event in raw.get('events', [])],
+    events = []
+    for event in raw.get('events', []):
+        item = {key: event[key] for key in ('id', 'time', 'action', 'success', 'summary')}
+        if event.get('reason') == 'source_changed':
+            item['reason'] = 'source_changed'
+        events.append(item)
+    return {'format': 1, 'events': events,
             'last_success': raw.get('last_success', {}), 'last_attempt': raw.get('last_attempt', {})}
 
 
-def _append_event(directory, action, success, now):
+def _append_event(directory, action, success, now, *, source_changed=False):
     status = read_status(directory)
     event = {'id': uuid.uuid4().hex, 'time': now.isoformat(), 'action': action, 'success': success,
              'summary': ('备份完成' if action == 'backup' else '隔离恢复校验完成') if success else
                         ('备份失败，请管理员检查备份任务' if action == 'backup' else '隔离恢复校验失败，请管理员检查备份')}
+    if source_changed:
+        event.update(reason='source_changed', summary='备份期间数据持续变化，未生成快照')
     status['events'] = (status['events'] + [event])[-100:]
     status.setdefault('last_attempt', {})[action] = event['time']
     if success:
@@ -188,8 +196,8 @@ class BackupManager:
                 self._retention(now)
                 self._event('backup', True, now)
                 return {'name': name, 'databases': len(manifest['databases']), 'files': len(manifest['files'])}
-            except Exception:
-                self._event('backup', False, now)
+            except Exception as exc:
+                _append_event(self.directory, 'backup', False, now, source_changed=isinstance(exc, io.SnapshotBusy))
                 raise
 
     def _restore(self, destination, entry):
@@ -245,9 +253,17 @@ class BackupManager:
             status = read_status(self.directory)
             last_time = status.get('last_attempt', {}).get(action)
             last = datetime.fromisoformat(last_time) if last_time else None
-            if last is None or last < due:
-                try:
-                    results[action] = method(now)
-                except Exception:
-                    results[action] = {'success': False}
+            if last is not None and last >= due:
+                if action != 'backup':
+                    continue
+                attempts = [event for event in status['events'] if event['action'] == action
+                            and datetime.fromisoformat(event['time']) >= due]
+                if (not attempts or len(attempts) > len(BUSY_RETRY_MINUTES)
+                        or not all(e.get('reason') == 'source_changed' for e in attempts)
+                        or now < last + timedelta(minutes=BUSY_RETRY_MINUTES[len(attempts) - 1])):
+                    continue
+            try:
+                results[action] = method(now)
+            except Exception:
+                results[action] = {'success': False}
         return results
