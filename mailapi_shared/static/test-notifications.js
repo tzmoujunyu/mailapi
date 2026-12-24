@@ -123,7 +123,7 @@
     panel.querySelector('[data-finance-page]').textContent=financePage+' / '+Math.max(1,Math.ceil(financeTotal/20));renderCount();
   }
   async function loadFinance(page=financePage,quiet=false){
-    if (quiet && (document.hidden || financeAbort)) return;
+    if (quiet && (document.hidden || financeAbort || window.SiteSecurity?.changingSession)) return;
     financeAbort?.abort();const abort=new AbortController(),seq=++financeSeq;financeAbort=abort;
     const requested=quiet&&financePage>1?1:page;
     try{

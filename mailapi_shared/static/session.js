@@ -1,6 +1,15 @@
 (() => {
-  let cancelVerification;
+  let cancelVerification, sessionChanges = 0, loginPending = false;
   window.SiteSecurity = {
+    // The old cookie can expire before the response setting its replacement arrives.
+    get changingSession() { return sessionChanges > 0; },
+    beginSessionChange() {
+      sessionChanges++;
+      return rotated => {
+        if (rotated) loginPending = false;
+        if (--sessionChanges === 0 && loginPending) window.location.assign('/login');
+      };
+    },
     confirmPassword(message, {signal} = {}) {
       if (signal?.aborted) return Promise.resolve(null);
       cancelVerification?.();
@@ -34,7 +43,10 @@
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (...args) => {
     const response = await nativeFetch(...args);
-    if (response.status === 401) window.location.assign('/login');
+    if (response.status === 401) {
+      if (sessionChanges) loginPending = true;
+      else window.location.assign('/login');
+    }
     if (response.status === 403 && typeof response.clone === 'function') {
       const data = await response.clone().json().catch(() => ({}));
       if (data.code === 'password_change_required' && location.pathname !== '/account') window.location.assign('/account?change_password=1');

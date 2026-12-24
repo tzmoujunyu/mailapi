@@ -29,6 +29,27 @@ test('password confirmation escapes its message and clears credentials after sub
   assert.equal(w.localStorage.length, 0);
 });
 
+test('early and late 401s keep their status but cannot interrupt a replacement session', async () => {
+  const redirects = [];
+  const window = {location:{assign:url => redirects.push(url)}, fetch:async () => ({status:401})};
+  new Function('window','fetch',source)(window, async () => ({ok:false}));
+  const stale = window.fetch('/api/finance/notifications');
+  const finish = window.SiteSecurity.beginSessionChange();
+  assert.equal((await stale).status,401);
+  assert.equal((await window.fetch('/api/auth/me')).status,401);
+  assert.equal(window.SiteSecurity.changingSession,true);
+  assert.deepEqual(redirects,[]);
+  finish(true);
+  assert.equal(window.SiteSecurity.changingSession,false);
+  assert.deepEqual(redirects,[]);
+
+  const failed = window.SiteSecurity.beginSessionChange();
+  assert.equal((await window.fetch('/api/auth/security/manage')).status,401);
+  assert.deepEqual(redirects,[]);
+  failed(false);
+  assert.deepEqual(redirects,['/login']);
+});
+
 test('cancellation, abort and replacement erase inputs and never share a password between operations', async t => {
   const w = setup(t), controller = new w.AbortController();
   const first = w.SiteSecurity.confirmPassword('first', {signal:controller.signal});

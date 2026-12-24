@@ -25,11 +25,12 @@ async function check(channel, username) {
       await page.click('#login-submit');
     };
     const authenticator = username === 'otp_manager';
+    const voluntary = username === 'user';
     const enroll = async recovery => {
-      await page.waitForSelector('#security-steps');
-      assert(!await page.isVisible('.account-settings-nav'));
+      await page.waitForSelector(voluntary ? '#security-add-passkey' : '#security-steps');
+      assert.equal(await page.isVisible('.account-settings-nav'), voluntary);
       assert(!await page.isVisible('#profile-edit'));
-      assert.equal(await page.locator('.account-page').getAttribute('data-limited'), recovery ? 'recovery' : 'setup');
+      assert.equal(await page.locator('.account-page').getAttribute('data-limited'), voluntary ? '' : recovery ? 'recovery' : 'setup');
       await page.click(authenticator ? '#security-add-totp' : '#security-add-passkey');
       if (recovery) await page.click('dialog[open] [data-methods] button');
       else {
@@ -42,10 +43,31 @@ async function check(channel, username) {
           {input:setup,encoding:'utf8'}).trim();
         await page.fill('dialog.account-security-dialog[open] input[name=code]', otp);
       }
+      // Hold a background response from the old session until the codes are on screen.
+      let reply;
+      if (voluntary) {
+        const pending = new Promise(resolve => { reply = resolve; });
+        await page.route('**/api/finance/notifications?page=1', async route => {
+          await pending;
+          await route.fulfill({status:401,json:{detail:'expired'}});
+        }, {times:1});
+        await Promise.all([
+          page.waitForRequest(url+'/api/finance/notifications?page=1'),
+          page.evaluate(() => { window.dispatchEvent(new Event('focus')); }),
+        ]);
+      }
       await page.click('dialog.account-security-dialog[open] button[type=submit]');
       await page.waitForSelector('dialog[open] pre');
       const codes = (await page.textContent('dialog[open] pre')).trim().split(/\s+/);
       assert.equal(new Set(codes).size, 10);
+      if (voluntary) {
+        const stale = page.waitForResponse(url+'/api/finance/notifications?page=1');
+        reply();
+        assert.equal((await stale).status(),401);
+        await page.keyboard.press('Escape');
+        await page.click('dialog[open] button[type=submit]');
+        assert.equal(await page.locator('dialog[open] pre').count(),1);
+      }
       if (recovery) {
         await page.evaluate(() => window.SiteLanguage.set('en'));
         assert(!/\p{Script=Han}/u.test(await page.innerText('dialog[open]')), 'Untranslated recovery instructions');
@@ -57,10 +79,10 @@ async function check(channel, username) {
       await download.delete();
       assert(!await page.isChecked('dialog[open] input[type=checkbox]'));
       await page.check('dialog[open] input[type=checkbox]');
-      await page.waitForFunction(label => document.querySelector('.security-progress [aria-current]')?.textContent === label, recovery ? 'Done' : '完成');
+      if (!voluntary) await page.waitForFunction(label => document.querySelector('.security-progress [aria-current]')?.textContent === label, recovery ? 'Done' : '完成');
       await page.click('dialog[open] [type=submit]');
       await page.waitForSelector(authenticator ? '#security-remove-totp' : '.account-security-key');
-      assert(!await page.isVisible('#security-optional'));
+      assert.equal(await page.isVisible('#security-optional'),voluntary);
       return codes;
     };
     await page.goto(url+'/login');
@@ -72,6 +94,13 @@ async function check(channel, username) {
       assert(!await page.isVisible('#security-methods'));
       assert(!await page.isVisible('.account-settings-nav'));
       console.log(channel, 'initial password takes precedence');
+      return;
+    }
+    if (voluntary) {
+      await page.waitForURL(location => location.pathname !== '/login');
+      await page.goto(url+'/account#security', {waitUntil:'networkidle'});
+      await enroll(false);
+      console.log(channel, 'voluntary enrollment preserved codes across a delayed 401');
       return;
     }
     const codes = await enroll(false);
@@ -159,6 +188,8 @@ async function devices() {
     await here.waitForSelector('#device-list li:nth-child(2):last-child');
     assert.equal(await target.count(), 0);
     assert.equal((await selected.request.get(url+'/api/auth/me')).status(),401);
+    await selected.evaluate(() => { void fetch('/api/auth/me'); });
+    await selected.waitForURL(url+'/login');
     assert.equal((await other.request.get(url+'/api/auth/me')).status(),200);
     assert.equal((await here.request.get(url+'/api/auth/me')).status(),200);
     await here.click('#device-revoke-others');
@@ -176,6 +207,7 @@ async function devices() {
 
 (async () => {
   await devices();
+  await check('chrome', 'user');
   await check('chrome', 'initial');
   await check('chrome', 'manager');
   await check('msedge', 'finance_manager');

@@ -142,9 +142,18 @@
         releaseDownload(); message.textContent = '未能发起下载，请重试，或手动保存上方恢复码。'; message.dataset.error = 'true';
       } finally { link?.remove(); }
     });
-    view.addEventListener('cancel', event => event.preventDefault());
-    view.querySelector('form').addEventListener('submit', event => { event.preventDefault(); view.close(); });
     values.fill('');
+    return new Promise(resolve => {
+      let saved = false;
+      view.addEventListener('cancel', event => event.preventDefault());
+      view.querySelector('form').addEventListener('submit', event => {
+        event.preventDefault();
+        if (!view.querySelector('input[type=checkbox]').checked) return;
+        saved = true;
+        view.close();
+      });
+      view.addEventListener('close', () => resolve(saved), {once:true});
+    });
   }
   async function run(callback) {
     if (busy) return;
@@ -153,14 +162,17 @@
     finally { if (!abort.signal.aborted) controls(false); }
   }
   async function proof(message = '管理验证方式需要先确认身份。') { return identity.confirmIdentity('security.manage', message, {signal:abort.signal}); }
-  async function complete(data) {
-    // The session cookie has rotated. Update the restricted navigation guard before the download.
-    if (data.user) identity.updateSessionUser?.(data.user);
-    if (data.recovery_codes) codes(data.recovery_codes);
-    if (data.user && !data.user.security_limited) {
-      if (dialog?.open) dialog.addEventListener('close', () => location.reload(), {once:true});
-      else location.reload();
-    } else await load();
+  async function complete(request, view) {
+    const finish = identity.beginSessionChange?.();
+    let data;
+    try {
+      data = await request;
+      view?.close();
+      if (data.user) identity.updateSessionUser?.(data.user);
+      if (data.recovery_codes?.length && !await codes(data.recovery_codes)) return;
+      if (data.user && !data.user.security_limited) location.reload();
+      else await load();
+    } finally { finish?.(Boolean(data?.user)); }
   }
   node('security-add-passkey').addEventListener('click', () => run(async () => {
     let verified = await proof(); if (!verified) return;
@@ -175,8 +187,7 @@
       try {
         if (!verified) verified = await proof('请重新确认身份，再次添加通行密钥。');
         if (!verified) return;
-        const data = await identity.passkey({purpose:'register', ...verified, name:view.querySelector('input').value, signal:deviceAbort.signal});
-        view.close(); await complete(data);
+        await complete(identity.passkey({purpose:'register', ...verified, name:view.querySelector('input').value, signal:deviceAbort.signal}), view);
       } catch (error) { if (view.open) { verified = null; view.querySelector('[role="status"]').textContent = error.message; submit.textContent = '重新验证并重试'; } }
       finally { if (view.open) submit.disabled = false; }
     });
@@ -192,25 +203,24 @@
     view.querySelector('form').addEventListener('submit', async event => {
       event.preventDefault(); const submit = view.querySelector('[type="submit"]'); if (submit.disabled) return;
       submit.disabled = true;
-      try { const data = await identity.api('/api/auth/security/totp/verify', {setup_id:setup.setup_id, code:view.querySelector('input').value}, setupAbort.signal); view.close(); await complete(data); }
+      try { await complete(identity.api('/api/auth/security/totp/verify', {setup_id:setup.setup_id, code:view.querySelector('input').value}, setupAbort.signal), view); }
       catch (error) { if (view.open) { view.querySelector('input').value = ''; view.querySelector('[role="status"]').textContent = error.message + ' 请关闭后重新绑定。'; } }
     });
   }));
   async function manage(action, credential_id) {
     return run(async () => {
       const verified = await proof(action === 'disable' ? '确认关闭强验证：此操作将移除全部验证方式、恢复码，并退出其他会话。以后使用网站密码登录，请确认仍记得密码。' : '管理验证方式需要先确认身份。'); if (!verified) return;
-      const data = await identity.api('/api/auth/security/manage', {...verified, action, credential_id}, abort.signal);
-      await complete(data);
+      await complete(identity.api('/api/auth/security/manage', {...verified, action, credential_id}, abort.signal));
     });
   }
   node('security-remove-totp').addEventListener('click', () => manage('remove_totp'));
   node('security-disable').addEventListener('click', () => manage('disable'));
   node('security-regenerate').addEventListener('click', () => manage('recovery_codes'));
-  node('security-login-passkey').addEventListener('click', () => run(async () => { const data = await identity.passkey({purpose:'complete', signal:abort.signal}); await complete(data); }));
+  node('security-login-passkey').addEventListener('click', () => run(() => complete(identity.passkey({purpose:'complete', signal:abort.signal}))));
   for (const [id, endpoint] of [['security-login-code', 'complete'], ['security-recover', 'recover']]) {
     node(id).addEventListener('submit', event => { event.preventDefault(); run(async () => {
       const input = event.target.querySelector('input');
-      try { const data = await identity.api(`/api/auth/security/${endpoint}`, {code:input.value}, abort.signal); await complete(data); }
+      try { await complete(identity.api(`/api/auth/security/${endpoint}`, {code:input.value}, abort.signal)); }
       finally { input.value = ''; }
     }); });
   }
@@ -226,6 +236,11 @@
   let initialLoad;
   function ensureLoaded() { return initialLoad ||= load(); }
   window.AccountSecurity = {ensureLoaded, canLeave:() => !busy && !dialog?.open};
+  window.addEventListener('beforeunload', event => {
+    if (dialog?.open && dialog.querySelector('[data-download-codes]')) {
+      event.preventDefault(); event.returnValue = '';
+    }
+  });
   window.addEventListener('pagehide', () => { abort.abort(); dialog?.close(); });
   if (!root.hidden) {
     const ready = ensureLoaded();

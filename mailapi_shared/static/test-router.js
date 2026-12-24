@@ -236,7 +236,7 @@ export function createWorkspaceRouter({loadController = name => import(window.Si
       controllerRequest?.catch(() => {});
       const sessionUrl = scoped('/api/auth/me');
       const session = await fetch(sessionUrl.pathname + sessionUrl.search, {cache: 'no-store', signal: pending.signal});
-      if (token !== sequence) return true;
+      if (token !== sequence || window.SiteSecurity?.changingSession) return true;
       if (session.status === 401) { location.assign('/login'); return true; }
       if (!session.ok) throw new Error('页面加载失败，请重试');
       const identity = await session.json();
@@ -257,7 +257,7 @@ export function createWorkspaceRouter({loadController = name => import(window.Si
       if (current !== view) {
         if (!view) {
           const response = await documentRequest;
-          if (token !== sequence) return true;
+          if (token !== sequence || window.SiteSecurity?.changingSession) return true;
           if (new URL(response.url || url, location.href).pathname === '/login') {
             location.assign('/login');
             return true;
