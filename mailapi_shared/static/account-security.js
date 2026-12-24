@@ -1,4 +1,5 @@
 (() => {
+  const t = value => window.SiteLanguage?.t(value) || value;
   const root = document.getElementById('security');
   if (!root || document.documentElement.dataset.accountSecurity !== 'enabled' || window.SitePreview?.readOnly || document.documentElement.dataset.userPreviewId) return;
   if (!window.AccountProfile?.setLimited) root.hidden = false;
@@ -50,6 +51,7 @@
       for (const key of state.passkeys) {
         const row = document.createElement('div'); row.className = 'account-security-key';
         const text = document.createElement('div'), title = document.createElement('strong'), small = document.createElement('small');
+        title.dataset.i18nSkip = '';
         title.textContent = key.name;
         small.textContent = key.last_used_at ? `最近使用 ${new Date(key.last_used_at).toLocaleString(document.documentElement.lang || 'zh-CN', {hour12:false})}` : '尚未用于登录';
         text.append(title, small);
@@ -115,14 +117,14 @@
       try {
         releaseDownload();
         const username = node('profile-username')?.textContent.trim();
-        const text = ['MILVLG 账户恢复码（请保密）', `网站：${location.origin}`,
-          ...(username && username !== '—' ? [`账户：${username}`] : []), `保存时间：${new Date().toISOString()}`, '',
-          view.querySelector('pre').textContent, '', '使用方法：',
+        const text = [t('MILVLG 账户恢复码（请保密）'), t('网站：') + location.origin,
+          ...(username && username !== '—' ? [t('账户：') + username] : []), t('保存时间：') + new Date().toISOString(), '',
+          view.querySelector('pre').textContent, '', ...['使用方法：',
           '1. 在上述网站登录页输入用户名，选择“无法验证？恢复验证方式”。',
           '2. 输入网站密码，再输入其中一条完整恢复码。',
           '3. 重新绑定通行密钥或验证器，保存新生成的恢复码。', '',
           '恢复码不能直接进入业务页面。使用后旧验证方式和整批旧恢复码会失效。',
-          '重新生成恢复码也会让旧码全部失效。请妥善保管，不要发送给他人。', ''].join('\r\n');
+          '重新生成恢复码也会让旧码全部失效。请妥善保管，不要发送给他人。'].map(t), ''].join('\r\n');
         downloadUrl = URL.createObjectURL(new Blob(['\ufeff', text], {type:'text/plain;charset=utf-8'}));
         link = document.createElement('a'); link.href = downloadUrl;
         link.download = `MILVLG-recovery-codes-${location.host.replace(/[^a-zA-Z0-9.-]/g, '-')}-${new Date().toISOString().slice(0,10)}.txt`;
@@ -157,6 +159,7 @@
   node('security-add-passkey').addEventListener('click', () => run(async () => {
     let verified = await proof(); if (!verified) return;
     const view = modal('添加通行密钥', '<form><p>保存到系统或密码管理器，以后使用指纹、面容或设备 PIN 登录。</p><label>设备名称<input name="name" maxlength="64" value="我的设备" required autocomplete="off" autofocus></label><div class="account-device-options"><span>macOS · Touch ID / 系统密码</span><span>Windows · Windows Hello</span><span>也可选择手机或安全密钥</span></div><p role="status" aria-live="polite"></p><div class="account-profile-actions"><button type="button" data-cancel>取消</button><button type="submit">继续</button></div></form>');
+    view.querySelector('[name="name"]').value = t('我的设备');
     const deviceAbort = new AbortController();
     view.addEventListener('close', () => deviceAbort.abort(), {once:true});
     view.querySelector('[data-cancel]').addEventListener('click', () => view.close());

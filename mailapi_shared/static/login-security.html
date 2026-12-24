@@ -14,7 +14,7 @@
       <div class="login-mark" aria-hidden="true">M</div>
       <h1 id="login-title">登录账户</h1>
       <p id="login-description">输入用户名，继续验证身份。</p>
-      <div id="login-identity" class="login-identity" hidden><strong id="login-username"></strong><button id="login-change" type="button">切换账号</button></div>
+      <div id="login-identity" class="login-identity" hidden><strong id="login-username" data-i18n-skip></strong><button id="login-change" type="button">切换账号</button></div>
       <label id="login-name-field">用户名<input name="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" autocomplete="username webauthn" maxlength="64" value="<!-- LOGIN_USERNAME -->" required autofocus aria-describedby="login-status login-error"></label>
       <div id="login-password-field" class="login-field" hidden><label for="login-password">密码</label><div class="login-password-input"><input id="login-password" aria-describedby="login-error" name="password" enterkeyhint="go" type="password" autocomplete="current-password" maxlength="128" disabled required><button id="login-show-password" type="button" aria-label="显示密码" aria-pressed="false" title="显示密码"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
       <label id="login-code-field" hidden>验证器动态验证码<input name="totp_code" class="login-otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required disabled aria-describedby="login-description login-error"></label>

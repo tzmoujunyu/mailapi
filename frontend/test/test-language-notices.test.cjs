@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '../../mailapi_shared/static');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 
 test('every test page switches languages and restores its original interface text', async t => {
-  for (const name of ['login.html', 'index.html', 'access.html', 'admin.html', 'test-features.html']) {
+  for (const name of ['login.html', 'login-security.html', 'account-profile.html', 'index.html', 'access.html', 'admin.html', 'test-features.html']) {
     const dom = new JSDOM(read(name), {url: 'http://localhost/login', runScripts: 'outside-only', pretendToBeVisual: true});
     t.after(() => dom.window.close());
     const w = dom.window;
@@ -18,8 +18,68 @@ test('every test page switches languages and restores its original interface tex
     await w.SiteLanguage.set('en');
     assert.equal(w.document.documentElement.lang, 'en');
     assert.notEqual(heading.textContent, original, name);
+    const leftovers = new Set();
+    for (const element of w.document.querySelectorAll('*')) {
+      if (element.closest('script,style,code,[data-language="zh-CN"]')) continue;
+      const labels = [...element.childNodes].filter(node => node.nodeType === 3).map(node => node.data.trim());
+      for (const attr of ['title', 'placeholder', 'aria-label', 'alt']) labels.push(element.getAttribute(attr));
+      for (const label of labels) if (/\p{Script=Han}/u.test(label)) leftovers.add(label);
+    }
+    assert.deepEqual([...leftovers], [], name);
     await w.SiteLanguage.set('zh-CN');
     assert.equal(heading.textContent, original, name);
+  }
+});
+
+test('live security, account and invoice labels round trip without translating account data', async t => {
+  const dom = new JSDOM(read('login-security.html'), {url: 'http://localhost/login', runScripts: 'outside-only', pretendToBeVisual: true});
+  t.after(() => dom.window.close());
+  const w = dom.window;
+  w.eval(read('test-i18n-en.js'));
+  w.eval(read('test-i18n.js'));
+  const name = w.document.getElementById('login-username');
+  name.textContent = '恢复码';
+  const labels = [
+    '剩余 8 个恢复码。只在生成时显示，请离线妥善保存。重新生成会让旧码全部失效。',
+    '最近活动 12:34', '确认退出 Edge · Windows（登录时间 12:34）？其他登录将保留。',
+    '验证过于频繁，请 15 秒后重试', '1–25 / 32 个账户', '发票 2 · 中国普通发票信息', '20 张发票',
+    '退出 Chrome · macOS（登录时间 12:34）', '上次保存 12:34', '排查编号：abc123',
+    '已续用原授权链接。链接剩余 2 分 30 秒。有效期内可关闭后重开同一账号，提交原返回链接；重新获取将作废旧链接。',
+    '已添加 2 把 Key · 跳过重复 1 把；下一步点击“获取模型 / 批量接入”。',
+    '授权记录到期：26.12.10 (原记录已到期)', '已选择 2 / 200 · 找到 42 个模型'
+  ];
+  await w.SiteLanguage.set('en');
+  const nodes = labels.map(label => {
+    const el = w.document.createElement('span');
+    el.textContent = label;
+    w.document.body.append(el);
+    return el;
+  });
+  await new Promise(resolve => w.requestAnimationFrame(() => w.requestAnimationFrame(resolve)));
+  for (const el of nodes) assert.doesNotMatch(el.textContent, /\p{Script=Han}/u);
+  assert.match(nodes[0].textContent, /8 recovery codes/);
+  assert.equal(name.textContent, '恢复码');
+  await w.SiteLanguage.set('zh-CN');
+  assert.deepEqual(nodes.map(el => el.textContent), labels);
+});
+
+test('changing languages keeps invoice data, attachment names and submission locks intact', async t => {
+  const dom = new JSDOM(read('test-features.html'), {url:'http://localhost/test-features', runScripts:'outside-only', pretendToBeVisual:true});
+  t.after(() => dom.window.close());
+  const w = dom.window, el = id => w.document.getElementById(id);
+  for (const script of ['test-i18n-en.js','test-i18n.js','test-finance-invoices.js']) w.eval(read(script));
+  el('finance-dialog').open = true;
+  w.FinanceInvoices.fill({files:[{kind:'invoice', id:'first', original_name:'账户安全'}]});
+  el('fin-inv-number').value = '00001234';
+  el('fin-inv-confirm').checked = true;
+  el('finance-submit').disabled = true;
+  for (const [lang, count] of [['en', '1 invoice'], ['zh-CN', '1 张发票']]) {
+    await w.SiteLanguage.set(lang);
+    assert.equal(el('fin-invoices-count').textContent, count);
+    assert.equal(el('fin-invoice-cards').querySelector('.fin-attachment-name').textContent, '账户安全');
+    assert.equal(el('fin-inv-number').value, '00001234');
+    assert(el('fin-inv-confirm').checked);
+    assert(el('finance-submit').disabled);
   }
 });
 

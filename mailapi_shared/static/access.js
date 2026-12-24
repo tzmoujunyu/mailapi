@@ -156,8 +156,8 @@ function renderUsers() {
     const rowActions = extended ? `<button type="button" data-account-details="${escapeHtml(user.id)}" title="查看账户资料">详情</button><button type="button" data-edit-user="${escapeHtml(user.id)}">${user.role === 'admin' ? '编辑备注' : '编辑'}</button>` : user.role === 'user' ? `<button type="button" data-edit-user="${escapeHtml(user.id)}">编辑</button>` : '';
     const displayName = user.note ? `${user.username}（${user.note}）` : user.username;
     const passwordStatus = user.must_change_password ? ' <small class="muted" data-ui-text>需修改初始密码</small>' : '';
-    const financial = extended ? `<td class="account-col-profile account-admin-column"><span class="account-profile-state profile-${profileState(user)}">${profileLabels[profileState(user)]}</span>${user.profile_summary?.bank_card_masked ? `<small class="account-card-tail">${escapeHtml(user.profile_summary.bank_card_masked)}</small>` : ''}</td><td class="account-col-login account-admin-column account-time">${escapeHtml(accountDate(user.last_login_at))}</td><td class="account-col-created account-admin-column account-time">${escapeHtml(accountDate(user.created_at))}</td>` : '';
-    return `<tr${extended ? ' data-item-action="[data-account-details]" title="查看账户资料"' : user.role === 'user' ? ' data-item-action="[data-edit-user]" title="编辑账户"' : ''}><td>${escapeHtml(displayName)}${passwordStatus}</td><td class="account-col-role"><span class="account-role" data-ui-text>${roleNames[user.role]}</span></td><td class="account-col-group">${tags(memberships.get(user.id).map(group => group.name))}</td><td class="account-col-status"><span class="account-state${user.must_change_password ? ' account-state-pending' : ''}">${user.status && user.status !== 'active' ? '已停用' : user.must_change_password ? '待修改初始密码' : '正常'}</span></td>${financial}<td><div class="actions">${rowActions}</div></td></tr>`;
+    const financial = extended ? `<td class="account-col-profile account-admin-column"><span data-ui-text class="account-profile-state profile-${profileState(user)}">${profileLabels[profileState(user)]}</span>${user.profile_summary?.bank_card_masked ? `<small class="account-card-tail">${escapeHtml(user.profile_summary.bank_card_masked)}</small>` : ''}</td><td class="account-col-login account-admin-column account-time">${escapeHtml(accountDate(user.last_login_at))}</td><td class="account-col-created account-admin-column account-time">${escapeHtml(accountDate(user.created_at))}</td>` : '';
+    return `<tr${extended ? ' data-item-action="[data-account-details]" title="查看账户资料"' : user.role === 'user' ? ' data-item-action="[data-edit-user]" title="编辑账户"' : ''}><td>${escapeHtml(displayName)}${passwordStatus}</td><td class="account-col-role"><span class="account-role" data-ui-text>${roleNames[user.role]}</span></td><td class="account-col-group">${tags(memberships.get(user.id).map(group => group.name))}</td><td class="account-col-status"><span data-ui-text class="account-state${user.must_change_password ? ' account-state-pending' : ''}">${user.status && user.status !== 'active' ? '已停用' : user.must_change_password ? '待修改初始密码' : '正常'}</span></td>${financial}<td><div class="actions">${rowActions}</div></td></tr>`;
   }).join('') || '<tr><td colspan="8" class="accounts-empty"><span>没有匹配的账户，请调整筛选条件。</span></td></tr>';
   byId('accounts-count').textContent = matches.length ? `${(accountPage-1)*size+1}–${Math.min(accountPage*size,matches.length)} / ${matches.length} 个账户` : '0 个账户';
   byId('accounts-page').textContent = `${accountPage} / ${pages}`;
@@ -191,7 +191,7 @@ document.querySelectorAll('[data-account-column]').forEach(input => input.addEve
 function render() {
   if (byId('account-summary-dialog').open) byId('account-summary-dialog').close();
   const groupFilter = byId('accounts-group'), previousGroup = groupFilter.value;
-  groupFilter.innerHTML = '<option value="">全部分组</option><option value="ungrouped">未分组</option>' + groups.map(group => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join('');
+  groupFilter.innerHTML = '<option value="">全部分组</option><option value="ungrouped" data-ui-text>未分组</option>' + groups.map(group => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join('');
   groupFilter.value = previousGroup;
   renderUsers();
   const usersById = new Map(users.map(user => [user.id, user]));
@@ -208,7 +208,8 @@ function render() {
 function openAccountSummary(user) {
   if (!user || currentUser.role !== 'admin') return;
   const dialog = byId('account-summary-dialog'), profile = user.profile_summary, security = user.security_summary;
-  const field = (label, value) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value || '未填写')}</dd></div>`;
+  const field = (label, value, personal = false) => `<div><dt>${escapeHtml(label)}</dt><dd${personal && value ? ' data-i18n-skip' : ''}>${escapeHtml(value || '未填写')}</dd></div>`;
+  byId('account-summary-title').dataset.i18nSkip = '';
   byId('account-summary-title').textContent = user.username;
   byId('account-summary-edit').dataset.userId = user.id;
   byId('account-summary-edit').disabled = Boolean(window.SitePreview?.readOnly);
@@ -217,8 +218,8 @@ function openAccountSummary(user) {
   byId('account-summary-status').textContent = '';
   byId('account-summary-preview').href = '/preview?user_id=' + encodeURIComponent(user.id);
   byId('account-summary-preview').hidden = Boolean(window.SitePreview?.readOnly);
-  byId('account-summary-content').innerHTML = `<section><h3>基本信息</h3><dl class="account-summary-fields">${field('用户名',user.username)}${field('备注',user.note)}${field('角色',roleNames[user.role])}${field('所属分组',groups.filter(group => group.member_ids.includes(user.id)).map(group => group.name).join('、') || '未分组')}${field('账户状态',user.status && user.status !== 'active' ? '已停用' : user.must_change_password ? '待修改初始密码' : '正常')}</dl></section>
-    <section><div class="account-summary-section-head"><h3>财务个人资料</h3><span class="account-profile-state profile-${profileState(user)}">${profileLabels[profileState(user)]}</span></div>${profile ? `<dl class="account-summary-fields">${field('学号（脱敏）',profile.student_number_masked)}${field('银行卡号（尾号）',profile.bank_card_masked)}${field('开户行（脱敏）',profile.bank_name_masked)}${field('资料更新',accountDate(profile.updated_at))}</dl>` : '<p class="muted">请刷新以获取资料摘要。</p>'}<p class="muted">仅展示脱敏资料；完整付款资料请在财务申请详情中核验身份后查看。</p></section>
+  byId('account-summary-content').innerHTML = `<section><h3>基本信息</h3><dl class="account-summary-fields">${field('用户名',user.username,true)}${field('备注',user.note,true)}${field('角色',roleNames[user.role])}${field('所属分组',groups.filter(group => group.member_ids.includes(user.id)).map(group => group.name).join('、') || '未分组',groups.some(group => group.member_ids.includes(user.id)))}${field('账户状态',user.status && user.status !== 'active' ? '已停用' : user.must_change_password ? '待修改初始密码' : '正常')}</dl></section>
+    <section><div class="account-summary-section-head"><h3>财务个人资料</h3><span data-ui-text class="account-profile-state profile-${profileState(user)}">${profileLabels[profileState(user)]}</span></div>${profile ? `<dl class="account-summary-fields">${field('学号（脱敏）',profile.student_number_masked,true)}${field('银行卡号（尾号）',profile.bank_card_masked,true)}${field('开户行（脱敏）',profile.bank_name_masked,true)}${field('资料更新',accountDate(profile.updated_at))}</dl>` : '<p class="muted">请刷新以获取资料摘要。</p>'}<p class="muted">仅展示脱敏资料；完整付款资料请在财务申请详情中核验身份后查看。</p></section>
     <section><h3>账户安全与活动</h3><dl class="account-summary-fields">${field('通行密钥',security ? `${security.passkey_count} 个` : '未提供摘要')}${field('验证器',security ? security.totp_enabled ? '已绑定' : '未绑定' : '未提供摘要')}${field('恢复码',security ? security.recovery_configured ? '已生成' : '未生成' : '未提供摘要')}${field('初始密码',user.must_change_password ? '需要更换' : '无需更换')}${field('创建时间',accountDate(user.created_at))}${field('最近登录',accountDate(user.last_login_at))}${field('密码更新',accountDate(user.password_changed_at))}</dl></section>`;
   dialog.showModal();
 }

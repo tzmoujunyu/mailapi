@@ -152,8 +152,8 @@
       tools.className = 'resource-search-tools';
       const sorts = {original: '原始顺序', quota: '剩余额度从多到少', expiry: '到期时间从近到远'};
       tools.innerHTML = `<div class="resource-search-field"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="${table.prefix}-search-input" type="search" aria-label="${table.title}" placeholder="${table.placeholder}" autocomplete="off"><button type="button" class="resource-search-clear" aria-label="清除搜索关键词" title="清除搜索关键词" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
-        ${table.states.length ? `<label class="resource-filter-field"><span>状态</span><select id="${table.prefix}-status-filter">${table.states.map(value => `<option value="${value}">${stateOptions[value]}</option>`).join('')}</select></label>` : ''}
-        ${table.sorts.length ? `<label class="resource-filter-field"><span>排序</span><select id="${table.prefix}-sort-order">${table.sorts.map(value => `<option value="${value}">${sorts[value]}</option>`).join('')}</select></label>` : ''}
+        ${table.states.length ? `<label class="resource-filter-field"><span>状态</span><select id="${table.prefix}-status-filter">${table.states.map(value => `<option value="${value}" data-ui-text>${stateOptions[value]}</option>`).join('')}</select></label>` : ''}
+        ${table.sorts.length ? `<label class="resource-filter-field"><span>排序</span><select id="${table.prefix}-sort-order">${table.sorts.map(value => `<option value="${value}" data-ui-text>${sorts[value]}</option>`).join('')}</select></label>` : ''}
         <button id="${table.prefix}-filter-reset" type="button" class="small-btn" hidden>重置筛选</button><span class="resource-search-count" role="status" aria-live="polite"></span>`;
       section.querySelector('.page-head, .resource-head').append(tools);
       const input = tools.querySelector('input'), clear = tools.querySelector(`#${table.prefix}-filter-reset`), status = tools.querySelector('[role="status"]');

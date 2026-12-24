@@ -46,13 +46,18 @@ async function check(channel, username) {
       await page.waitForSelector('dialog[open] pre');
       const codes = (await page.textContent('dialog[open] pre')).trim().split(/\s+/);
       assert.equal(new Set(codes).size, 10);
+      if (recovery) {
+        await page.evaluate(() => window.SiteLanguage.set('en'));
+        assert(!/\p{Script=Han}/u.test(await page.innerText('dialog[open]')), 'Untranslated recovery instructions');
+      }
       const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-download-codes]')]);
       const content = readFileSync(await download.path(), 'utf8');
       assert(codes.every(code => content.includes(code)));
+      assert(content.includes(recovery ? 'MILVLG recovery codes' : 'MILVLG 账户恢复码'));
       await download.delete();
       assert(!await page.isChecked('dialog[open] input[type=checkbox]'));
       await page.check('dialog[open] input[type=checkbox]');
-      assert.equal(await page.textContent('.security-progress [aria-current]'), '完成');
+      await page.waitForFunction(label => document.querySelector('.security-progress [aria-current]')?.textContent === label, recovery ? 'Done' : '完成');
       await page.click('dialog[open] [type=submit]');
       await page.waitForSelector(authenticator ? '#security-remove-totp' : '.account-security-key');
       assert(!await page.isVisible('#security-optional'));
@@ -85,6 +90,9 @@ async function check(channel, username) {
     await page.click('.account-settings-nav a[href$=finance]');
     await page.click('#profile-edit');
     await page.fill('#profile-student','1234');
+    await page.evaluate(() => window.SiteLanguage.set('zh-CN'));
+    assert.equal(await page.inputValue('#profile-student'),'1234');
+    assert.equal(await page.textContent('#profile-bank-view'),'未填写');
     await page.click('.account-settings-nav a[href$=personal]');
     await page.click('#profile-keep-editing');
     assert.equal(await page.inputValue('#profile-student'),'1234');

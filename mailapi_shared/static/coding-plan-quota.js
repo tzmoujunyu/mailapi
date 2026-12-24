@@ -11,7 +11,7 @@ function renderQuotaMeter(label, remaining, details, escapeHtml) {
   const title = escapeHtml(label);
   const meterLabel = title.replace(/"/g, '&quot;');
   const notes = details.map(text => `<div class="muted">${escapeHtml(text)}</div>`).join('');
-  return `<div class="quota-cell${percent === 0 ? ' quota-empty' : ''}">
+  return `<div data-ui-text class="quota-cell${percent === 0 ? ' quota-empty' : ''}">
     <div class="quota-head"><span class="quota-title">${title}</span><span class="quota-value">${percent}%</span></div>
     <div class="quota-track" role="meter" aria-label="${meterLabel}剩余比例" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><div class="quota-fill" style="width:${percent}%"></div></div>
     ${notes}
@@ -27,19 +27,19 @@ function codexQuotaHistoryReason(item, now = Date.now() / 1000) {
 
 function renderCodexQuota(item, escapeHtml, formatTime) {
   const usage = item.usage;
-  if (usage?.used_percent == null) return '<span class="muted">未提供</span>';
+  if (usage?.used_percent == null) return '<span class="muted" data-ui-text>未提供</span>';
   const reason = codexQuotaHistoryReason(item);
   const details = usage.resets_at ? [`${reason ? '原重置时间：' : '重置时间：'}${formatTime(usage.resets_at)}`] : [];
   const meter = renderQuotaMeter(reason ? '历史周额度' : '周额度', Math.round(100 - Number(usage.used_percent)), details, escapeHtml);
-  if (!meter) return '<span class="muted">未提供</span>';
+  if (!meter) return '<span class="muted" data-ui-text>未提供</span>';
   const captured = usage.captured_at ? formatTime(usage.captured_at) : '无记录';
-  const updated = `<div class="muted quota-captured">${reason ? '采集于' : '更新于'} ${escapeHtml(captured)}</div>`;
+  const updated = `<div class="muted quota-captured" data-ui-text>${reason ? '采集于' : '更新于'} ${escapeHtml(captured)}</div>`;
   if (!reason) return meter + updated;
-  return `<div class="quota-history" role="note"><span class="quota-history-label">历史数据</span>${meter}${updated}<div class="muted">${escapeHtml(reason)}</div></div>`;
+  return `<div data-ui-text class="quota-history" role="note"><span class="quota-history-label">历史数据</span>${meter}${updated}<div class="muted">${escapeHtml(reason)}</div></div>`;
 }
 
 function renderCodingPlanQuota(item, escapeHtml, formatTime) {
-  if (!item.provider) return '<span class="muted">未设置平台</span>';
+  if (!item.provider) return '<span class="muted" data-ui-text>未设置平台</span>';
 
   const quota = item.quota || {};
   const windows = (quota.windows || []).map(window => {
@@ -47,7 +47,7 @@ function renderCodingPlanQuota(item, escapeHtml, formatTime) {
     const details = timestamp ? [`${formatTime(timestamp)} ${window.period_end_at ? '周期结束' : '重置'}`] : [];
     return renderQuotaMeter(window.label, window.remaining_percent, details, escapeHtml);
   }).join('');
-  const updated = quota.updated_at ? `<div class="muted">更新于 ${escapeHtml(formatTime(quota.updated_at))}</div>` : '';
+  const updated = quota.updated_at ? `<div class="muted" data-ui-text>更新于 ${escapeHtml(formatTime(quota.updated_at))}</div>` : '';
   const error = quota.error ? `<div class="muted" role="status">${escapeHtml(quota.error)}</div>` : '';
   let status = '';
   if (!item.quota_query_enabled) {

@@ -30,6 +30,22 @@ function fixture(t,admin=true,handler){
  return {w,el,calls,submit,overview,station};
 }
 
+test('switching languages translates limits and controls but preserves station and key names',async t=>{
+ const {w,el,station}=fixture(t);
+ w.requestAnimationFrame=callback=>setImmediate(()=>{if(w.document)callback();});
+ station.name='恢复码';station.keys[0].name='保存';
+ await w.ApiOperationsView.refresh();
+ w.document.querySelector('[data-station-open]').click();
+ w.eval(read('test-i18n-en.js'));w.eval(read('test-i18n.js'));
+ await w.SiteLanguage.set('en');
+ assert.equal(el('api-station-heading').textContent,'恢复码');
+ assert.equal(w.document.querySelector('[data-station-key]').textContent,'保存');
+ assert.doesNotMatch(el('api-ops-summary').textContent+el('api-ops-lifetime').textContent,/\p{Script=Han}/u);
+ assert.match(el('api-ops-summary').textContent,/¥0.00023/);
+ await w.SiteLanguage.set('zh-CN');
+ assert.match(el('api-ops-summary').textContent,/本月 Token/);
+});
+
 test('personal costs show supplier CNY and keep admin data private',async t=>{
  const {w,el,calls}=fixture(t,false);await w.ApiOperationsView.refresh();
  assert.equal(el('api-ops-admin').hidden,true);assert.match(el('api-ops-summary').textContent,/¥0.00023/);

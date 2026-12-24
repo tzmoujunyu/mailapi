@@ -371,7 +371,7 @@
           <div class="codex-tip-editor-modes"><label id="codex-tip-body-label">正文</label><div role="group" aria-label="内容视图"><button type="button" data-tip-mode="edit" aria-pressed="true">编辑</button><button type="button" data-tip-mode="preview" aria-pressed="false">阅读预览</button></div></div>
           <div class="codex-tip-editor-shell">
             <div id="codex-tip-toolbar" class="codex-tip-toolbar" role="toolbar" aria-label="正文格式">
-              <select aria-label="段落格式"><option value="paragraph">正文</option><option value="h2">小标题</option><option value="h3">次级标题</option></select>
+              <select aria-label="段落格式"><option value="paragraph" data-ui-text>正文</option><option value="h2" data-ui-text>小标题</option><option value="h3" data-ui-text>次级标题</option></select>
               <span class="tip-toolbar-group"><button type="button" data-tip-action="bold" aria-label="加粗" title="加粗（Ctrl / ⌘ B）" aria-pressed="false"><b>B</b></button><button type="button" data-tip-action="italic" aria-label="斜体" title="斜体（Ctrl / ⌘ I）" aria-pressed="false"><i>I</i></button><button type="button" data-tip-action="link" aria-pressed="false">链接</button><button type="button" data-tip-action="code" aria-pressed="false">行内代码</button></span>
               <span class="tip-toolbar-group"><button type="button" data-tip-action="bulletList" aria-pressed="false" title="无序列表">• 列表</button><button type="button" data-tip-action="orderedList" aria-pressed="false" title="有序列表">1. 列表</button><button type="button" data-tip-action="codeBlock" aria-pressed="false">代码块</button></span>
               <span class="tip-toolbar-group"><button type="button" data-tip-action="image">＋ 图片 / PDF</button><button type="button" data-tip-action="clear">清除格式</button><button type="button" data-tip-action="undo" aria-label="撤销" title="撤销（Ctrl / ⌘ Z）">↶</button><button type="button" data-tip-action="redo" aria-label="重做" title="重做">↷</button></span>
@@ -427,7 +427,7 @@
         <input id="gpt-changes-query" type="search" maxlength="200" placeholder="搜索用户名、字段或日期" aria-label="搜索修改记录" />
         <select id="gpt-changes-source" aria-label="修改记录标签">
           <option value="">全部标签</option><option value="admin">管理员</option><option value="user">用户</option>
-          <option value="system">系统</option><option value="review">已审核</option><option value="restore">恢复</option>
+          <option value="system" data-ui-text>系统</option><option value="review" data-ui-text>已审核</option><option value="restore" data-ui-text>恢复</option>
         </select>
         <button class="btn" type="submit">搜索</button>
       </form>
@@ -520,9 +520,9 @@
         <label>Coding Plan 名称<input id="coding-plan-name" type="text" maxlength="120" placeholder="例如：Kimi" required /></label>
         <label>平台<select id="coding-plan-provider">
           <option value="">仅保存 API Key</option>
-          <option value="zhipu">智谱 GLM Coding Plan（国内）</option>
-          <option value="kimi">Kimi Code（国内）</option>
-          <option value="xiaomi">小米 MiMo Token Plan（国内个人版）</option>
+          <option value="zhipu" data-ui-text>智谱 GLM Coding Plan（国内）</option>
+          <option value="kimi" data-ui-text>Kimi Code（国内）</option>
+          <option value="xiaomi" data-ui-text>小米 MiMo Token Plan（国内个人版）</option>
         </select></label>
         <label>备注<input id="coding-plan-note" type="text" maxlength="500" placeholder="可选" /></label>
         <label>API key<input id="coding-plan-key" type="password" maxlength="4096" autocomplete="new-password" placeholder="新增时必填，修改时留空保留原值" /></label>

@@ -28,14 +28,20 @@
     reveal.setAttribute('aria-pressed', 'false'); reveal.setAttribute('aria-label', t('显示银行卡号')); reveal.title = t('显示银行卡号');
     node('profile-card-view').textContent = saved?.bank_card_masked || t('未填写');
   }
+  function savedTime() {
+    node('profile-saved-at').textContent = saved?.updated_at ? `${t('上次保存')} ${new Date(saved.updated_at).toLocaleString(document.documentElement.lang || 'zh-CN', {hour12:false})}` : '';
+  }
+  document.addEventListener('site:language', savedTime);
   function fill(finance) {
     saved = {student_number:'', bank_name:'', ...finance}; editing = false; cardChanged = false; card.value = ''; hideCard();
     student.value = saved.student_number; bank.value = saved.bank_name;
+    node('profile-student-view').toggleAttribute('data-i18n-skip', Boolean(saved.student_number));
+    node('profile-bank-view').toggleAttribute('data-i18n-skip', Boolean(saved.bank_name));
     node('profile-student-view').textContent = saved.student_number || t('未填写');
     node('profile-bank-view').textContent = saved.bank_name || t('未填写');
     card.placeholder = t(saved.has_bank_card ? '已保存，留空不更改' : '填写银行卡号');
     node('profile-card-hint').textContent = saved.bank_card_masked || t('未填写');
-    node('profile-saved-at').textContent = saved.updated_at ? `${t('上次保存')} ${new Date(saved.updated_at).toLocaleString(document.documentElement.lang || 'zh-CN', {hour12:false})}` : '';
+    savedTime();
     controls();
   }
   async function request(url, options = {}) {
@@ -58,6 +64,7 @@
       node('profile-username').textContent = data.user.username;
       node('profile-initials').textContent = Array.from(data.user.username).slice(0, 2).join('').toUpperCase();
       node('profile-role').textContent = t(roles[data.user.role] || data.user.role);
+      node('profile-groups').toggleAttribute('data-i18n-skip', Boolean(data.groups.length));
       node('profile-groups').textContent = data.groups.map(group => group.name).join('、') || t('暂未加入分组');
       readOnly = Boolean(data.read_only || data.finance.hidden);
       node('profile-read-only').hidden = !readOnly;

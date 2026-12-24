@@ -40,20 +40,34 @@ window.FinanceInvoices = (() => {
     $('finance-submit').disabled=rows.some(entry=>entry.busy);
     $('finance-invoice').required=false;
     $('finance-payment').required=uploaded.some(entry=>amount(entry.fields.total)>=100000)&&!payments.some(entry=>entry.file?.size>0||entry.info?.size>0);
-    $('fin-invoices-count').textContent=`${uploaded.length} ${t('张发票')}`;
+    invoiceCount(uploaded.length);
     $('fin-invoices-total').textContent=money(uploaded.reduce((sum,entry)=>sum+amount(entry.fields.total),0));
     message('fin-inv-status',rows[active]?.status||'');
   }
-  function renderCards(){
-    $('fin-invoice-cards').innerHTML=rows.map((entry,index)=>`<div data-invoice-slot="${esc(entry.key)}" class="fin-attachment-card${index===active?' is-active':''}"><button type="button" role="tab" data-invoice-select="${esc(entry.key)}" aria-selected="${index===active}" tabindex="${index===active?0:-1}" aria-controls="fin-inv-editor"><strong>${t('发票')} ${index+1}</strong><span class="fin-attachment-name" data-i18n-skip>${esc(entry.info?.name||entry.info?.original_name||t('点击选文件或拖入 PDF'))}</span><span class="fin-attachment-action">${entry.busy?t('识别中…'):hasFile(entry)?`${entry.fields.total?esc(money(amount(entry.fields.total))):t('待填写金额')} · ${t('点击预览')}`:t('PDF / JPG / PNG / WebP')}</span></button><button type="button" class="fin-attachment-remove" data-invoice-remove="${esc(entry.key)}" title="${t('移除发票')} ${index+1}" aria-label="${t('移除发票')} ${index+1}">×</button></div>`).join('')+`<button type="button" class="fin-attachment-add" data-invoice-add ${rows.length>=limit?'disabled':''} title="${t('添加发票，最多 20 张')}" aria-label="${t('添加发票，最多 20 张')}"><span aria-hidden="true">＋</span>${t('添加发票')}</button>`;
+  function invoiceCount(count){
+    $('fin-invoices-count').textContent=t(`${count} 张发票`);
+  }
+  function renderCards(labelsOnly=false){
+    $('fin-invoice-cards').innerHTML=rows.map((entry,index)=>`<div data-invoice-slot="${esc(entry.key)}" class="fin-attachment-card${index===active?' is-active':''}"><button type="button" role="tab" data-invoice-select="${esc(entry.key)}" aria-selected="${index===active}" tabindex="${index===active?0:-1}" aria-controls="fin-inv-editor"><strong>${t('发票')} ${index+1}</strong><span class="fin-attachment-name" ${hasFile(entry)?'data-i18n-skip':''}>${esc(entry.info?.name||entry.info?.original_name||t('点击选文件或拖入 PDF'))}</span><span class="fin-attachment-action">${entry.busy?t('识别中…'):hasFile(entry)?`${entry.fields.total?esc(money(amount(entry.fields.total))):t('待填写金额')} · ${t('点击预览')}`:t('PDF / JPG / PNG / WebP')}</span></button><button type="button" class="fin-attachment-remove" data-invoice-remove="${esc(entry.key)}" title="${t('移除发票')} ${index+1}" aria-label="${t('移除发票')} ${index+1}">×</button></div>`).join('')+`<button type="button" class="fin-attachment-add" data-invoice-add ${rows.length>=limit?'disabled':''} title="${t('添加发票，最多 20 张')}" aria-label="${t('添加发票，最多 20 张')}"><span aria-hidden="true">＋</span>${t('添加发票')}</button>`;
     $('fin-payment-cards').innerHTML=payments.map((entry,index)=>`<div class="fin-attachment-card fin-payment-card"><div><strong>${t('支付记录')} ${index+1}</strong><span class="fin-attachment-name" data-i18n-skip>${esc(entry.info?.name||entry.info?.original_name||'')}</span></div><button type="button" class="fin-attachment-remove" data-payment-remove="${esc(entry.key)}" title="${t('移除支付记录')} ${index+1}" aria-label="${t('移除支付记录')} ${index+1}">×</button></div>`).join('');
+    if(labelsOnly)return;
     $('fin-invoice-name').textContent=rows.filter(entry=>entry.info).map(entry=>entry.info.name||entry.info.original_name).join('、');
     $('fin-payment-name').textContent=payments.map(entry=>entry.info?.name||entry.info?.original_name||'').join('、');
     controls();
   }
+  function invoiceLegend(){
+    $('fin-inv-legend').textContent=`${t('发票')} ${active+1} · ${t('中国普通发票信息')}`;
+  }
+  document.addEventListener('site:language',()=>{
+    if(!$('finance-dialog').open)return;
+    invoiceLegend();
+    invoiceCount(rows.filter(hasFile).length);
+    renderNotes();
+    renderCards(true);
+  });
   function showActive(){
     fillValues('fin-inv',rows[active]?.fields);
-    $('fin-inv-legend').textContent=`${t('发票')} ${active+1} · ${t('中国普通发票信息')}`;
+    invoiceLegend();
     message('fin-inv-warning');renderCards();
   }
   function fill(item){
@@ -263,7 +277,7 @@ window.FinanceInvoices = (() => {
   }
   function breakdown(item){
     const invoices=invoiceItems(item);if(!invoices.length)return '';
-    return `<section class="fin-invoice-breakdown"><h4>${t('发票金额明细')}</h4><div class="table-wrap"><table><thead><tr><th>${t('发票')}</th><th>${t('发票号码')}</th><th>${t('开票日期')}</th><th class="fin-money">${t('价税合计（元）')}</th></tr></thead><tbody>${invoices.map((entry,index)=>`<tr><td>${t('发票')} ${index+1}</td><td data-i18n-skip>${esc(entry.fields.number)}</td><td data-i18n-skip>${esc(entry.fields.date)}</td><td class="fin-money">${esc(money(amount(entry.fields.total)))}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="3">${t('合计金额')} · ${invoices.length} ${t('张发票')}</th><td class="fin-money">${esc(money(item.amount_cents??invoices.reduce((sum,entry)=>sum+amount(entry.fields.total),0)))}</td></tr></tfoot></table></div></section>`;
+    return `<section class="fin-invoice-breakdown"><h4>${t('发票金额明细')}</h4><div class="table-wrap"><table><thead><tr><th>${t('发票')}</th><th>${t('发票号码')}</th><th>${t('开票日期')}</th><th class="fin-money">${t('价税合计（元）')}</th></tr></thead><tbody>${invoices.map((entry,index)=>`<tr><td data-ui-text>${t('发票')} ${index+1}</td><td data-i18n-skip>${esc(entry.fields.number)}</td><td data-i18n-skip>${esc(entry.fields.date)}</td><td class="fin-money">${esc(money(amount(entry.fields.total)))}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="3">${t('合计金额')} · ${invoices.length} ${t('张发票')}</th><td class="fin-money">${esc(money(item.amount_cents??invoices.reduce((sum,entry)=>sum+amount(entry.fields.total),0)))}</td></tr></tfoot></table></div></section>`;
   }
   const fieldList=fields=>`<dl class="fin-invoice-details">${Object.entries(names).map(([key,label])=>`<div><dt>${esc(t(label))}</dt><dd data-i18n-skip>${esc(fields?.[key]||'—')}</dd></div>`).join('')}</dl>`;
   const selectedInvoice=()=>invoiceItems(current).find(entry=>entry.file_id===checkFile);
